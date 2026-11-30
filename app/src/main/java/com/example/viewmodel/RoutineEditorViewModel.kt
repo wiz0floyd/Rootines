@@ -183,6 +183,7 @@ class RoutineEditorViewModel(
 
     fun saveRoutine(onSaved: () -> Unit) {
         val current = _state.value
+        if (current.isSaving) return
         val trimmedTitle = current.title.trim()
         if (trimmedTitle.isEmpty()) {
             _state.update { it.copy(errorMessage = "Please enter a name for this routine.") }

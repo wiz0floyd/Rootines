@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -119,6 +120,7 @@ fun RoutineHomeScreen(
     routinesState: UiState<List<Routine>>,
     treeState: TreeGrowthState,
     isCloudMode: Boolean,
+    isSyncingInBackground: Boolean = false,
     userEmail: String?,
     isDarkTheme: Boolean,
     actionMessage: String?,
@@ -248,8 +250,16 @@ fun RoutineHomeScreen(
                         )
                         SketchIconButton(
                             onClick = { showSyncBackupSheet = true },
-                            icon = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.SaveAlt,
-                            contentDescription = stringResource(id = R.string.sync_and_backup),
+                            icon = when {
+                                !isCloudMode -> Icons.Rounded.SaveAlt
+                                isSyncingInBackground -> Icons.Rounded.CloudSync
+                                else -> Icons.Rounded.CloudDone
+                            },
+                            contentDescription = if (isCloudMode && isSyncingInBackground) {
+                                "Syncing routines in background"
+                            } else {
+                                stringResource(id = R.string.sync_and_backup)
+                            },
                             tint = if (isCloudMode) MaterialTheme.colorScheme.primary else sketch.barkBrown,
                             ringColor = if (isCloudMode) sketch.vineGreen else sketch.barkBrown,
                             washColor = if (isCloudMode) PencilBox.Mint.fill else PencilBox.Sky.fill,
@@ -547,6 +557,7 @@ fun RoutineHomeScreen(
             }
             SyncAndBackupSheetContent(
                 isCloudMode = isCloudMode,
+                isSyncingInBackground = isSyncingInBackground,
                 userEmail = userEmail,
                 onExportBackupClick = {
                     exportDocumentLauncher.launch("rootines_backup_$dateStamp.json")

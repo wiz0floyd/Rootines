@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -58,6 +59,7 @@ import com.example.ui.theme.pencilWashBackground
 @Composable
 fun SyncAndBackupSheetContent(
     isCloudMode: Boolean,
+    isSyncingInBackground: Boolean = false,
     userEmail: String?,
     onExportBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit,
@@ -107,7 +109,11 @@ fun SyncAndBackupSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 SketchIconBadge(
-                    icon = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.PhoneAndroid,
+                    icon = when {
+                        !isCloudMode -> Icons.Rounded.PhoneAndroid
+                        isSyncingInBackground -> Icons.Rounded.CloudSync
+                        else -> Icons.Rounded.CloudDone
+                    },
                     contentDescription = null,
                     swatch = modeSwatch,
                     size = 48.dp,
@@ -115,18 +121,18 @@ fun SyncAndBackupSheetContent(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isCloudMode) {
-                            stringResource(id = R.string.cloud_sync_mode)
-                        } else {
-                            stringResource(id = R.string.on_device_mode)
+                        text = when {
+                            !isCloudMode -> stringResource(id = R.string.on_device_mode)
+                            isSyncingInBackground -> "Syncing in background…"
+                            else -> stringResource(id = R.string.cloud_sync_mode)
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = if (isCloudMode) {
-                            userEmail ?: "Signed in with Google"
-                        } else {
-                            "Saved locally on this device. Back up anytime to a JSON file."
+                        text = when {
+                            !isCloudMode -> "Saved locally on this device. Back up anytime to a JSON file."
+                            isSyncingInBackground -> "Saved on this device — uploading to cloud when connected."
+                            else -> userEmail ?: "Signed in with Google"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -80,6 +80,22 @@ class LocalRoutineRepository(
         }
     }
 
+    override suspend fun updateRoutineOrder(
+        userId: String,
+        orderedRoutines: List<Routine>
+    ): Result<Unit> {
+        val orderById = orderedRoutines.mapIndexedNotNull { index, routine ->
+            if (routine.id.isNotBlank()) routine.id to index.coerceIn(0, 1000) else null
+        }.toMap()
+        if (orderById.isEmpty()) return Result.success(Unit)
+        return mutate { current ->
+            current.map { existing ->
+                val nextOrder = orderById[existing.id]
+                if (nextOrder != null) existing.copy(sortOrder = nextOrder) else existing
+            }.sortedBy { it.sortOrder }
+        }
+    }
+
     override suspend fun recordRoutineCompletion(
         userId: String,
         routineId: String,

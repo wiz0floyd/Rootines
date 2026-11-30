@@ -1,15 +1,24 @@
 package com.example.data
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+data class CloudSyncStatus(
+    val hasPendingWrites: Boolean = false,
+    val lastError: String? = null
+)
+
 interface RoutineStore {
     fun observeRoutines(userId: String): Flow<List<Routine>>
+    fun observeSyncStatus(): Flow<CloudSyncStatus> = flowOf(CloudSyncStatus())
+    fun clearSyncError() {}
     suspend fun seedSampleRoutinesIfEmpty(userId: String): Result<Unit>
     suspend fun createRoutine(userId: String, routine: Routine): Result<String>
     suspend fun updateRoutine(userId: String, routine: Routine): Result<Unit>
+    suspend fun updateRoutineOrder(userId: String, orderedRoutines: List<Routine>): Result<Unit>
     suspend fun recordRoutineCompletion(
         userId: String,
         routineId: String,

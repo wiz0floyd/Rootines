@@ -215,6 +215,7 @@ private fun RootinesWorkspace(
 
     val routinesState by listViewModel.routinesState.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
+    val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
     val actionMessage by listViewModel.actionMessage.collectAsStateWithLifecycle()
     val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
     val editorState by editorViewModel.state.collectAsStateWithLifecycle()
@@ -228,6 +229,7 @@ private fun RootinesWorkspace(
                 routinesState = routinesState,
                 treeState = treeState,
                 isCloudMode = isCloudMode,
+                isSyncingInBackground = syncStatus.hasPendingWrites,
                 userEmail = userEmail,
                 isDarkTheme = isDarkTheme,
                 actionMessage = actionMessage,
@@ -295,13 +297,13 @@ private fun RootinesWorkspace(
                 onPreviewChime = editorViewModel::previewChime,
                 onSave = {
                     editorViewModel.saveRoutine {
-                        navController.popBackStack()
+                        navController.popBackStack(ROUTE_HOME, inclusive = false)
                     }
                 },
                 onDeleteRoutine = if (editingId != null) {
                     {
                         listViewModel.deleteRoutine(editingId)
-                        navController.popBackStack()
+                        navController.popBackStack(ROUTE_HOME, inclusive = false)
                     }
                 } else {
                     null

@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.CloudSyncStatus
 import com.example.data.Routine
 import com.example.data.RoutineStore
 import com.example.domain.TreeGrowthEngine
@@ -36,6 +37,20 @@ class RoutineListViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    val syncStatus: StateFlow<CloudSyncStatus> = repository.observeSyncStatus()
+        .onEach { status ->
+            val err = status.lastError
+            if (!err.isNullOrBlank()) {
+                _actionMessage.value = err
+                repository.clearSyncError()
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CloudSyncStatus()
+        )
 
     // Optimistic routine ID order while dragging and persisting sortOrder updates
     private val _pendingOrderIds = MutableStateFlow<List<String>?>(null)
@@ -118,18 +133,9 @@ class RoutineListViewModel(
         if (_pendingOrderIds.value == null) return
 
         viewModelScope.launch {
-            var anyFailed = false
-            orderedList.forEachIndexed { index, routine ->
-                if (routine.sortOrder != index && routine.id.isNotBlank()) {
-                    val res = repository.updateRoutine(
-                        currentUserId,
-                        routine.copy(sortOrder = index)
-                    )
-                    if (res.isFailure) anyFailed = true
-                }
-            }
+            val res = repository.updateRoutineOrder(currentUserId, orderedList)
             _pendingOrderIds.value = null
-            if (anyFailed) {
+            if (res.isFailure) {
                 _actionMessage.value = "Could not save new routine order."
             }
         }
