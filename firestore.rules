@@ -1,0 +1,116 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidThemeKey(key) {
+      return key is string && key in ['sunrise', 'twilight', 'meadow', 'ocean', 'berry', 'sunshine'];
+    }
+
+    function isValidSegmentSample(seg) {
+      return seg is map &&
+             seg.keys().hasAll(['segmentId', 'title', 'iconKey', 'durationSeconds', 'colorKey', 'flexible', 'soundCue']) &&
+             seg.keys().hasOnly(['segmentId', 'title', 'iconKey', 'durationSeconds', 'colorKey', 'flexible', 'soundCue']) &&
+             seg.segmentId is string && seg.segmentId.size() >= 1 && seg.segmentId.size() <= 64 &&
+             seg.title is string && seg.title.size() >= 1 && seg.title.size() <= 40 &&
+             seg.iconKey is string && seg.iconKey.size() >= 1 && seg.iconKey.size() <= 40 &&
+             seg.durationSeconds is int && seg.durationSeconds >= 30 && seg.durationSeconds <= 3600 &&
+             seg.colorKey is string && seg.colorKey.size() >= 1 && seg.colorKey.size() <= 30 &&
+             seg.flexible is bool &&
+             seg.soundCue is string && seg.soundCue.size() >= 1 && seg.soundCue.size() <= 30;
+    }
+
+    function isValidRoutine(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             isValidThemeKey(data.themeKey) &&
+             data.targetTimeEnabled is bool &&
+             data.targetHour is int && data.targetHour >= 0 && data.targetHour <= 23 &&
+             data.targetMinute is int && data.targetMinute >= 0 && data.targetMinute <= 59 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             data.onTimeCompletions is int && data.onTimeCompletions >= 0 && data.onTimeCompletions <= 100000 &&
+             data.totalCompletions is int && data.totalCompletions >= 0 && data.totalCompletions <= 100000 &&
+             data.totalCompletions >= data.onTimeCompletions &&
+             data.lastCompletedOnTime is bool &&
+             (!('lastCompletedAt' in data) || (data.lastCompletedAt is timestamp && data.lastCompletedAt <= request.time)) &&
+             data.segments is list && data.segments.size() >= 1 && data.segments.size() <= 25 &&
+             isValidSegmentSample(data.segments[0]) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/routines/{routineId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(routineId);
+      allow delete: if isOwner(userId) && isValidId(routineId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(routineId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'themeKey', 'targetTimeEnabled',
+                         'targetHour', 'targetMinute', 'sortOrder',
+                         'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
+                         'segments', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'themeKey', 'targetTimeEnabled',
+                         'targetHour', 'targetMinute', 'sortOrder',
+                         'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
+                         'lastCompletedAt', 'segments', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().onTimeCompletions == 0 &&
+                       incoming().totalCompletions == 0 &&
+                       incoming().lastCompletedOnTime == false &&
+                       isValidRoutine(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(routineId) &&
+                       isValidRoutine(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit routine definition & segments
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'themeKey', 'targetTimeEnabled',
+                           'targetHour', 'targetMinute', 'sortOrder',
+                           'segments', 'updatedAt'
+                         ]) ||
+                         // Action 2: Record routine completion & on-time progress
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'onTimeCompletions', 'totalCompletions',
+                             'lastCompletedOnTime', 'lastCompletedAt', 'updatedAt'
+                           ]) &&
+                           incoming().totalCompletions == existing().totalCompletions + 1 &&
+                           (
+                             (incoming().lastCompletedOnTime == true && incoming().onTimeCompletions == existing().onTimeCompletions + 1) ||
+                             (incoming().lastCompletedOnTime == false && incoming().onTimeCompletions == existing().onTimeCompletions)
+                           )
+                         )
+                       );
+    }
+  }
+}

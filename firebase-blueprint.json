@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "Routine": {
+      "title": "Routine",
+      "description": "A customizable toddler visual routine with ordered segments, optional target finish deadline, and on-time gamification counters.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching request.auth.uid."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display name of the routine (1 to 60 characters)."
+        },
+        "themeKey": {
+          "type": "string",
+          "description": "Colored-pencil palette theme key for the routine card.",
+          "enum": ["sunrise", "twilight", "meadow", "ocean", "berry", "sunshine"]
+        },
+        "targetTimeEnabled": {
+          "type": "boolean",
+          "description": "Whether target finish time auto-trimming is enabled for flexible segments."
+        },
+        "targetHour": {
+          "type": "integer",
+          "description": "Target finish clock hour (0-23)."
+        },
+        "targetMinute": {
+          "type": "integer",
+          "description": "Target finish clock minute (0-59)."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Ordering index for routines in the hub (0-1000)."
+        },
+        "onTimeCompletions": {
+          "type": "integer",
+          "description": "Count of times this routine has been completed on time."
+        },
+        "totalCompletions": {
+          "type": "integer",
+          "description": "Total count of times this routine has been completed."
+        },
+        "lastCompletedOnTime": {
+          "type": "boolean",
+          "description": "Whether the most recent completion finished on time."
+        },
+        "lastCompletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp (FieldValue.serverTimestamp()) of the most recent completion."
+        },
+        "segments": {
+          "type": "array",
+          "description": "Ordered list of 1 to 25 embedded RoutineSegment maps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "themeKey",
+        "targetTimeEnabled",
+        "targetHour",
+        "targetMinute",
+        "sortOrder",
+        "onTimeCompletions",
+        "totalCompletions",
+        "lastCompletedOnTime",
+        "segments",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/routines/{routineId}": {
+      "schema": {
+        "$ref": "#/entities/Routine"
+      },
+      "description": "User-owned toddler routines with embedded ordered segments and synced on-time completion progress."
+    }
+  }
+}

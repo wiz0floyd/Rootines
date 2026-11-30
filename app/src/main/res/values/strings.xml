@@ -1,3 +1,37 @@
 <resources>
     <string name="app_name">Rootines</string>
+    <string name="tagline">Grow your daily tree, one happy step at a time</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="sign_in_subtitle">Sync your toddler routines and growing tree across parents\' devices.</string>
+    <string name="sign_out">Sign out</string>
+    <string name="account">Account</string>
+    <string name="your_growing_tree">Your Growing Tree</string>
+    <string name="on_time_count_format">%1$d on time</string>
+    <string name="new_routine">New Routine</string>
+    <string name="start_routine">Start</string>
+    <string name="edit_routine">Edit</string>
+    <string name="all_done_button">All Done!</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="add_one_min">+1 Min</string>
+    <string name="previous_step">Back</string>
+    <string name="exit_timer_title">Stop this routine?</string>
+    <string name="exit_timer_body">Your toddler is in the middle of this routine. Are you sure you want to leave?</string>
+    <string name="keep_going">Keep Going</string>
+    <string name="leave_routine">Leave</string>
+    <string name="save_routine">Save Routine</string>
+    <string name="add_step">Add Step</string>
+    <string name="delete_routine">Delete Routine</string>
+    <string name="bedtime_dark_mode">Bedtime Dark Sketchbook</string>
+    <string name="daylight_mode">Daylight Paper</string>
+    <string name="tree_garden_title">Growing Tree Progress</string>
+    <string name="back_to_routines">Back to Routines</string>
+    <string name="continue_local_only">Continue On-Device Only</string>
+    <string name="local_only_hint">Skip sign-in to keep routines on this device with manual file backup.</string>
+    <string name="sync_and_backup">Sync &amp; Backup</string>
+    <string name="export_backup">Save Backup File (.json)</string>
+    <string name="restore_backup">Restore from Backup File</string>
+    <string name="on_device_mode">On-Device Only</string>
+    <string name="cloud_sync_mode">Cloud Sync Active</string>
 </resources>
