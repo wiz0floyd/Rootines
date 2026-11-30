@@ -3,10 +3,14 @@ package com.example.data
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,7 +19,7 @@ import java.util.UUID
 
 /**
  * Pure on-device file-backed RoutineStore used when the parent skips Google Sign-In.
- * Never touches Firebase Auth or Cloud Firestore.
+ * Never touches Firebase Auth or Cloud Firestore, and keeps all disk I/O off the main thread.
  */
 class LocalRoutineRepository(
     context: Context
@@ -23,14 +27,38 @@ class LocalRoutineRepository(
 
     private val storageFile = File(context.applicationContext.filesDir, FILE_NAME)
     private val mutex = Mutex()
-    private val routinesFlow = MutableStateFlow<List<Routine>>(loadInitialFromDisk())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var loadedFromDisk = false
+    private val routinesFlow = MutableStateFlow<List<Routine>?>(null)
+    private val customIconsFlow = MutableStateFlow<List<CustomSketchIcon>>(emptyList())
 
-    override fun observeRoutines(userId: String): Flow<List<Routine>> = routinesFlow.asStateFlow()
+    init {
+        ioScope.launch {
+            mutex.withLock {
+                ensureLoadedLocked()
+            }
+        }
+    }
+
+    private suspend fun ensureLoadedLocked() {
+        if (loadedFromDisk) return
+        val bundle = withContext(Dispatchers.IO) { loadInitialFromDisk() }
+        routinesFlow.value = bundle.routines
+        customIconsFlow.value = bundle.customIcons
+        loadedFromDisk = true
+    }
+
+    override fun observeRoutines(userId: String): Flow<List<Routine>> =
+        routinesFlow.filterNotNull()
+
+    override fun observeCustomIcons(userId: String): Flow<List<CustomSketchIcon>> =
+        customIconsFlow.asStateFlow()
 
     override suspend fun seedSampleRoutinesIfEmpty(userId: String): Result<Unit> =
-        mutate { current ->
-            if (current.isNotEmpty() || storageFile.exists()) {
-                return@mutate current
+        mutateRoutines { current ->
+            val fileExists = withContext(Dispatchers.IO) { storageFile.exists() }
+            if (current.isNotEmpty() || fileExists) {
+                return@mutateRoutines current
             }
             listOf(
                 DefaultRoutines.morningPreschool(LOCAL_USER_ID).copy(id = "local_morning_preschool"),
@@ -52,7 +80,7 @@ class LocalRoutineRepository(
             totalCompletions = 0,
             lastCompletedOnTime = false
         )
-        val res = mutate { current -> (current + toAdd).sortedBy { it.sortOrder } }
+        val res = mutateRoutines { current -> (current + toAdd).sortedBy { it.sortOrder } }
         return res.map { newId }
     }
 
@@ -61,7 +89,7 @@ class LocalRoutineRepository(
         if (routine.id.isBlank() || title.isEmpty() || routine.segments.isEmpty()) {
             return Result.failure(IllegalArgumentException("Invalid routine update payload."))
         }
-        return mutate { current ->
+        return mutateRoutines { current ->
             current.map { existing ->
                 if (existing.id == routine.id) {
                     existing.copy(
@@ -71,6 +99,7 @@ class LocalRoutineRepository(
                         targetHour = routine.targetHour.coerceIn(0, 23),
                         targetMinute = routine.targetMinute.coerceIn(0, 59),
                         sortOrder = routine.sortOrder.coerceIn(0, 1000),
+                        oneTime = routine.oneTime,
                         segments = routine.segments.take(25)
                     )
                 } else {
@@ -88,7 +117,7 @@ class LocalRoutineRepository(
             if (routine.id.isNotBlank()) routine.id to index.coerceIn(0, 1000) else null
         }.toMap()
         if (orderById.isEmpty()) return Result.success(Unit)
-        return mutate { current ->
+        return mutateRoutines { current ->
             current.map { existing ->
                 val nextOrder = orderById[existing.id]
                 if (nextOrder != null) existing.copy(sortOrder = nextOrder) else existing
@@ -100,7 +129,7 @@ class LocalRoutineRepository(
         userId: String,
         routineId: String,
         finishedOnTime: Boolean
-    ): Result<Unit> = mutate { current ->
+    ): Result<Unit> = mutateRoutines { current ->
         current.map { existing ->
             if (existing.id == routineId) {
                 existing.copy(
@@ -115,11 +144,42 @@ class LocalRoutineRepository(
     }
 
     override suspend fun deleteRoutine(userId: String, routineId: String): Result<Unit> =
-        mutate { current -> current.filterNot { it.id == routineId } }
+        mutateRoutines { current -> current.filterNot { it.id == routineId } }
+
+    override suspend fun saveCustomIcon(
+        userId: String,
+        icon: CustomSketchIcon
+    ): Result<CustomSketchIcon> {
+        val validatedLabel = icon.label.trim().take(30).ifBlank { "My Drawing" }
+        val validatedStrokes = icon.strokesData.trim().take(SketchStrokeCodec.MAX_ENCODED_LENGTH)
+        if (validatedStrokes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Drawing cannot be empty."))
+        }
+        val docId = if (icon.id.matches(Regex("^[a-zA-Z0-9_\\-]{1,30}$"))) {
+            icon.id
+        } else {
+            "drw_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        }
+        val saved = CustomSketchIcon(
+            id = docId,
+            userId = LOCAL_USER_ID,
+            label = validatedLabel,
+            strokesData = validatedStrokes
+        )
+        return mutateIcons { current ->
+            listOf(saved) + current.filterNot { it.id == docId }
+        }.map { saved }
+    }
+
+    override suspend fun deleteCustomIcon(userId: String, iconId: String): Result<Unit> =
+        mutateIcons { current -> current.filterNot { it.id == iconId } }
 
     override suspend fun exportBackupJson(userId: String): Result<String> = try {
-        val snapshot = mutex.withLock { routinesFlow.value }
-        Result.success(RoutineBackupCodec.encode(snapshot))
+        val (routines, icons) = mutex.withLock {
+            ensureLoadedLocked()
+            (routinesFlow.value ?: emptyList()) to customIconsFlow.value
+        }
+        Result.success(RoutineBackupCodec.encode(routines, icons))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -127,21 +187,36 @@ class LocalRoutineRepository(
     }
 
     override suspend fun importBackupJson(userId: String, json: String): Result<Int> = try {
-        val decoded = RoutineBackupCodec.decode(json, LOCAL_USER_ID)
-            .sortedBy { it.sortOrder }
-        mutate { decoded }.map { decoded.size }
+        val bundle = RoutineBackupCodec.decodeBundle(json, LOCAL_USER_ID)
+        val sortedRoutines = bundle.routines.sortedBy { it.sortOrder }
+        mutex.withLock {
+            ensureLoadedLocked()
+            val mergedIcons = (bundle.customIcons + customIconsFlow.value)
+                .distinctBy { it.id }
+            withContext(Dispatchers.IO) {
+                writeAtomically(sortedRoutines, mergedIcons)
+            }
+            routinesFlow.value = sortedRoutines
+            customIconsFlow.value = mergedIcons
+        }
+        Result.success(sortedRoutines.size)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Result.failure(e)
     }
 
-    private suspend fun mutate(transform: (List<Routine>) -> List<Routine>): Result<Unit> =
+    private suspend fun mutateRoutines(
+        transform: suspend (List<Routine>) -> List<Routine>
+    ): Result<Unit> =
         try {
             mutex.withLock {
-                val updated = transform(routinesFlow.value)
+                ensureLoadedLocked()
+                val current = routinesFlow.value ?: emptyList()
+                val updated = transform(current)
+                val icons = customIconsFlow.value
                 withContext(Dispatchers.IO) {
-                    writeAtomically(updated)
+                    writeAtomically(updated, icons)
                 }
                 routinesFlow.value = updated
             }
@@ -153,20 +228,44 @@ class LocalRoutineRepository(
             Result.failure(e)
         }
 
-    private fun loadInitialFromDisk(): List<Routine> {
-        if (!storageFile.exists()) return emptyList()
+    private suspend fun mutateIcons(
+        transform: suspend (List<CustomSketchIcon>) -> List<CustomSketchIcon>
+    ): Result<Unit> = try {
+        mutex.withLock {
+            ensureLoadedLocked()
+            val updatedIcons = transform(customIconsFlow.value)
+            val routines = routinesFlow.value ?: emptyList()
+            withContext(Dispatchers.IO) {
+                writeAtomically(routines, updatedIcons)
+            }
+            customIconsFlow.value = updatedIcons
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed saving local custom icons", e)
+        Result.failure(e)
+    }
+
+    private fun loadInitialFromDisk(): RoutineBackupBundle {
+        if (!storageFile.exists()) return RoutineBackupBundle(emptyList(), emptyList())
         return try {
             val content = storageFile.readText()
-            if (content.isBlank()) emptyList()
-            else RoutineBackupCodec.decode(content, LOCAL_USER_ID).sortedBy { it.sortOrder }
+            if (content.isBlank()) {
+                RoutineBackupBundle(emptyList(), emptyList())
+            } else {
+                val bundle = RoutineBackupCodec.decodeBundle(content, LOCAL_USER_ID)
+                bundle.copy(routines = bundle.routines.sortedBy { it.sortOrder })
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Could not parse local routines file; starting fresh", e)
-            emptyList()
+            RoutineBackupBundle(emptyList(), emptyList())
         }
     }
 
-    private fun writeAtomically(routines: List<Routine>) {
-        val json = RoutineBackupCodec.encode(routines)
+    private fun writeAtomically(routines: List<Routine>, customIcons: List<CustomSketchIcon>) {
+        val json = RoutineBackupCodec.encode(routines, customIcons)
         val tmpFile = File(storageFile.parentFile, "$FILE_NAME.tmp")
         tmpFile.writeText(json)
         if (!tmpFile.renameTo(storageFile)) {

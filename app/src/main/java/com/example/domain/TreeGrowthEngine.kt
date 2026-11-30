@@ -3,6 +3,7 @@ package com.example.domain
 import androidx.annotation.DrawableRes
 import com.example.R
 import com.example.data.RoutineSegment
+import kotlin.math.min
 
 enum class TreeStage(
     val title: String,
@@ -63,7 +64,27 @@ data class TreeGrowthState(
     val remainingToNextStage: Int
 )
 
+/**
+ * Dynamic flexible schedule plan computed against a target finish deadline.
+ *
+ * - [effectiveDurations] maps upcoming flexible segment IDs to their adjusted duration in seconds.
+ * - [effectiveItemCounts] maps upcoming counted flexible segment IDs (e.g., Books 4 x 5 min)
+ *   to their adjusted whole-item count (rounded down).
+ * - [shrunkSegmentIds] contains upcoming flexible segments still active (> 0) but shortened below
+ *   their full planned duration/count.
+ * - [trimmedSegmentIds] contains upcoming flexible segments dropped completely (0 items or below
+ *   minimum floor) only after shrinking cannot fit the deadline.
+ */
+data class FlexSchedulePlan(
+    val effectiveDurations: Map<String, Int> = emptyMap(),
+    val effectiveItemCounts: Map<String, Int> = emptyMap(),
+    val shrunkSegmentIds: Set<String> = emptySet(),
+    val trimmedSegmentIds: Set<String> = emptySet()
+)
+
 object TreeGrowthEngine {
+
+    const val MIN_CONTINUOUS_FLEX_SECONDS = 60
 
     fun evaluate(totalOnTimeCompletions: Int, totalCompletions: Int): TreeGrowthState {
         val safeOnTime = totalOnTimeCompletions.coerceAtLeast(0)
@@ -89,15 +110,241 @@ object TreeGrowthEngine {
     }
 
     /**
-     * Dynamically determines which upcoming flexible segments (e.g. Books 1–4) must be trimmed
-     * when running late against a target finish deadline.
+     * Dynamically schedules upcoming flexible segments against a target finish deadline:
      *
-     * Trims from the LAST flexible segment backward (Book 4 -> Book 3 -> Book 2 -> Book 1)
-     * until remaining required + remaining active flexible segments fit within the remaining
-     * wall-clock seconds before the target deadline.
-     *
-     * Because this is recalculated dynamically, finishing an earlier step faster reclaims time
-     * and automatically restores previously trimmed flexible steps!
+     * 1. **Shrink before deleting**:
+     *    - **Counted flexible segments** (e.g. Books: 4 x 5 min = 20 min) step down in whole items
+     *      using floor(availableTime / unitSeconds), rounded down, keeping at least 1 whole item
+     *      whenever possible before dropping to 0.
+     *    - **Continuous flexible segments** (e.g. Play Time: 10 min) shrink evenly down to a
+     *      60-second (1-minute) minimum floor before being dropped.
+     * 2. **Drop only when minimums exceed available time**: Drops from the last flexible segment
+     *    backward until the remaining flexible segments fit within the available flex budget,
+     *    then redistributes any remaining flex budget fairly across surviving flexible steps.
+     * 3. **Auto-recovery**: Finishing an earlier step early increases available budget, immediately
+     *    restoring trimmed steps and growing shrunk durations/item counts back toward full!
+     */
+    fun computeFlexSchedule(
+        segments: List<RoutineSegment>,
+        currentIndex: Int,
+        remainingCurrentSegmentSeconds: Int,
+        completedIds: Set<String>,
+        secondsUntilTargetDeadline: Int?
+    ): FlexSchedulePlan {
+        if (segments.isEmpty()) return FlexSchedulePlan()
+
+        val upcomingFlex = segments.indices
+            .filter { idx ->
+                idx > currentIndex &&
+                    segments[idx].segmentId !in completedIds &&
+                    segments[idx].flexible
+            }
+            .map { segments[it] }
+
+        if (upcomingFlex.isEmpty()) return FlexSchedulePlan()
+
+        // No deadline active -> every upcoming flex segment keeps its full duration & item count
+        if (secondsUntilTargetDeadline == null) {
+            return FlexSchedulePlan(
+                effectiveDurations = upcomingFlex.associate { it.segmentId to it.effectivePlannedSeconds },
+                effectiveItemCounts = upcomingFlex.filter { it.isCountedFlex }
+                    .associate { it.segmentId to it.flexUnitCount }
+            )
+        }
+
+        val requiredRemaining = remainingCurrentSegmentSeconds.coerceAtLeast(0) +
+            segments.indices
+                .filter { idx ->
+                    idx > currentIndex &&
+                        segments[idx].segmentId !in completedIds &&
+                        !segments[idx].flexible
+                }
+                .sumOf { segments[it].effectivePlannedSeconds }
+
+        val availableFlexBudget = (secondsUntilTargetDeadline - requiredRemaining).coerceAtLeast(0)
+        val totalPlannedFlex = upcomingFlex.sumOf { it.effectivePlannedSeconds }
+
+        if (availableFlexBudget >= totalPlannedFlex) {
+            return FlexSchedulePlan(
+                effectiveDurations = upcomingFlex.associate { it.segmentId to it.effectivePlannedSeconds },
+                effectiveItemCounts = upcomingFlex.filter { it.isCountedFlex }
+                    .associate { it.segmentId to it.flexUnitCount }
+            )
+        }
+
+        // Drop from the last flexible segment backward only when minimums cannot all fit
+        val activeFlex = upcomingFlex.toMutableList()
+        val trimmedIds = mutableSetOf<String>()
+        var allocation: Map<String, Pair<Int, Int>>? = null // id -> (effectiveSeconds, effectiveItemCount)
+
+        while (activeFlex.isNotEmpty()) {
+            val attempt = tryAllocateFlexBudget(activeFlex, availableFlexBudget)
+            if (attempt != null) {
+                allocation = attempt
+                break
+            }
+            val dropped = activeFlex.removeAt(activeFlex.lastIndex)
+            trimmedIds.add(dropped.segmentId)
+        }
+
+        val effectiveDurations = mutableMapOf<String, Int>()
+        val effectiveCounts = mutableMapOf<String, Int>()
+        val shrunkIds = mutableSetOf<String>()
+
+        for (seg in upcomingFlex) {
+            if (seg.segmentId in trimmedIds) {
+                effectiveDurations[seg.segmentId] = 0
+                if (seg.isCountedFlex) {
+                    effectiveCounts[seg.segmentId] = 0
+                }
+            } else {
+                val pair = allocation?.get(seg.segmentId)
+                val effSec = pair?.first ?: seg.effectivePlannedSeconds
+                val effCount = pair?.second ?: seg.flexUnitCount
+                effectiveDurations[seg.segmentId] = effSec
+                if (seg.isCountedFlex) {
+                    effectiveCounts[seg.segmentId] = effCount
+                    if (effCount < seg.flexUnitCount) {
+                        shrunkIds.add(seg.segmentId)
+                    }
+                } else if (effSec < seg.effectivePlannedSeconds) {
+                    shrunkIds.add(seg.segmentId)
+                }
+            }
+        }
+
+        return FlexSchedulePlan(
+            effectiveDurations = effectiveDurations,
+            effectiveItemCounts = effectiveCounts,
+            shrunkSegmentIds = shrunkIds,
+            trimmedSegmentIds = trimmedIds
+        )
+    }
+
+    private fun tryAllocateFlexBudget(
+        activeFlex: List<RoutineSegment>,
+        budgetSeconds: Int
+    ): Map<String, Pair<Int, Int>>? {
+        if (activeFlex.isEmpty()) return emptyMap()
+
+        // Minimum alive duration for each flex step:
+        // - Counted flex: 1 full item (flexUnitSeconds)
+        // - Continuous flex: 60s (or full duration if step is shorter than 60s)
+        val minimums = activeFlex.associate { seg ->
+            val minSec = if (seg.isCountedFlex) {
+                seg.flexUnitSeconds
+            } else {
+                min(seg.effectivePlannedSeconds, MIN_CONTINUOUS_FLEX_SECONDS)
+            }
+            seg.segmentId to minSec
+        }
+
+        val totalMin = minimums.values.sum()
+        if (totalMin > budgetSeconds) return null
+
+        // Single counted flex segment fast path: exact floor division rounded down!
+        if (activeFlex.size == 1 && activeFlex[0].isCountedFlex) {
+            val seg = activeFlex[0]
+            val count = (budgetSeconds / seg.flexUnitSeconds).coerceIn(1, seg.flexUnitCount)
+            return mapOf(seg.segmentId to (count * seg.flexUnitSeconds to count))
+        }
+
+        // Single continuous flex segment fast path
+        if (activeFlex.size == 1) {
+            val seg = activeFlex[0]
+            val eff = budgetSeconds.coerceIn(minimums.getValue(seg.segmentId), seg.effectivePlannedSeconds)
+            return mapOf(seg.segmentId to (eff to 1))
+        }
+
+        // Start every active step at its minimum alive duration
+        val allocatedSec = minimums.toMutableMap()
+        val allocatedCount = activeFlex.associate { seg ->
+            seg.segmentId to if (seg.isCountedFlex) 1 else 1
+        }.toMutableMap()
+
+        var surplus = budgetSeconds - totalMin
+        val totalHeadroom = activeFlex.sumOf { seg ->
+            (seg.effectivePlannedSeconds - minimums.getValue(seg.segmentId)).coerceAtLeast(0)
+        }
+
+        if (surplus > 0 && totalHeadroom > 0) {
+            // Pass 1: Allocate proportional share of surplus; counted flex rounds DOWN to whole units
+            val plannedRatio = (surplus.toDouble() / totalHeadroom.toDouble()).coerceIn(0.0, 1.0)
+            for (seg in activeFlex) {
+                val base = allocatedSec.getValue(seg.segmentId)
+                val headroom = (seg.effectivePlannedSeconds - base).coerceAtLeast(0)
+                if (headroom == 0) continue
+                val share = (headroom * plannedRatio).toInt().coerceAtMost(surplus)
+                if (seg.isCountedFlex) {
+                    val extraItems = (share / seg.flexUnitSeconds)
+                        .coerceIn(0, seg.flexUnitCount - allocatedCount.getValue(seg.segmentId))
+                    if (extraItems > 0) {
+                        val used = extraItems * seg.flexUnitSeconds
+                        allocatedCount[seg.segmentId] = allocatedCount.getValue(seg.segmentId) + extraItems
+                        allocatedSec[seg.segmentId] = allocatedSec.getValue(seg.segmentId) + used
+                        surplus -= used
+                    }
+                } else {
+                    allocatedSec[seg.segmentId] = base + share
+                    surplus -= share
+                }
+            }
+
+            // Pass 2: Redistribute any leftover seconds (e.g., from floor-rounded counted flex)
+            // First award any extra whole items to counted flex steps in order if budget allows
+            var addedItem = true
+            while (surplus > 0 && addedItem) {
+                addedItem = false
+                for (seg in activeFlex) {
+                    if (!seg.isCountedFlex) continue
+                    val currentCount = allocatedCount.getValue(seg.segmentId)
+                    if (currentCount < seg.flexUnitCount && surplus >= seg.flexUnitSeconds) {
+                        allocatedCount[seg.segmentId] = currentCount + 1
+                        allocatedSec[seg.segmentId] = allocatedSec.getValue(seg.segmentId) + seg.flexUnitSeconds
+                        surplus -= seg.flexUnitSeconds
+                        addedItem = true
+                    }
+                }
+            }
+
+            // Then give any remaining seconds evenly to continuous flex steps with headroom
+            val continuousWithRoom = activeFlex.filter {
+                !it.isCountedFlex && allocatedSec.getValue(it.segmentId) < it.effectivePlannedSeconds
+            }
+            if (surplus > 0 && continuousWithRoom.isNotEmpty()) {
+                var remainingPool = surplus
+                val open = continuousWithRoom.toMutableList()
+                while (remainingPool > 0 && open.isNotEmpty()) {
+                    val shareEach = (remainingPool / open.size).coerceAtLeast(1)
+                    val iter = open.iterator()
+                    var distributedAny = false
+                    while (iter.hasNext() && remainingPool > 0) {
+                        val seg = iter.next()
+                        val room = seg.effectivePlannedSeconds - allocatedSec.getValue(seg.segmentId)
+                        if (room <= 0) {
+                            iter.remove()
+                            continue
+                        }
+                        val grant = min(min(shareEach, room), remainingPool)
+                        allocatedSec[seg.segmentId] = allocatedSec.getValue(seg.segmentId) + grant
+                        remainingPool -= grant
+                        distributedAny = true
+                        if (allocatedSec.getValue(seg.segmentId) >= seg.effectivePlannedSeconds) {
+                            iter.remove()
+                        }
+                    }
+                    if (!distributedAny) break
+                }
+            }
+        }
+
+        return activeFlex.associate { seg ->
+            seg.segmentId to (allocatedSec.getValue(seg.segmentId) to allocatedCount.getValue(seg.segmentId))
+        }
+    }
+
+    /**
+     * Convenience helper returning IDs of completely trimmed flexible segments.
      */
     fun computeTrimmedSegmentIds(
         segments: List<RoutineSegment>,
@@ -105,34 +352,13 @@ object TreeGrowthEngine {
         remainingCurrentSegmentSeconds: Int,
         completedIds: Set<String>,
         secondsUntilTargetDeadline: Int?
-    ): Set<String> {
-        if (secondsUntilTargetDeadline == null || segments.isEmpty()) return emptySet()
-
-        val upcomingIndices = segments.indices.filter { idx ->
-            idx > currentIndex && segments[idx].segmentId !in completedIds
-        }
-        if (upcomingIndices.isEmpty()) return emptySet()
-
-        val requiredRemaining = remainingCurrentSegmentSeconds.coerceAtLeast(0) +
-            upcomingIndices
-                .filter { !segments[it].flexible }
-                .sumOf { segments[it].durationSeconds }
-
-        val flexibleUpcomingIndices = upcomingIndices.filter { segments[it].flexible }
-        if (flexibleUpcomingIndices.isEmpty()) return emptySet()
-
-        var totalNeeded = requiredRemaining + flexibleUpcomingIndices.sumOf { segments[it].durationSeconds }
-        val trimmed = mutableSetOf<String>()
-
-        // Trim from last flexible segment backward (e.g., Book 4 trims first, then Book 3...)
-        for (idx in flexibleUpcomingIndices.reversed()) {
-            if (totalNeeded <= secondsUntilTargetDeadline) break
-            val seg = segments[idx]
-            trimmed.add(seg.segmentId)
-            totalNeeded -= seg.durationSeconds
-        }
-        return trimmed
-    }
+    ): Set<String> = computeFlexSchedule(
+        segments = segments,
+        currentIndex = currentIndex,
+        remainingCurrentSegmentSeconds = remainingCurrentSegmentSeconds,
+        completedIds = completedIds,
+        secondsUntilTargetDeadline = secondsUntilTargetDeadline
+    ).trimmedSegmentIds
 
     fun formatDurationMinutesSeconds(totalSeconds: Int): String {
         val safe = totalSeconds.coerceAtLeast(0)
@@ -142,13 +368,19 @@ object TreeGrowthEngine {
     }
 
     fun formatDurationHuman(totalSeconds: Int): String {
-        val mins = (totalSeconds.coerceAtLeast(0) + 30) / 60
-        return if (mins < 60) {
-            "${mins.coerceAtLeast(1)} min"
-        } else {
-            val h = mins / 60
-            val m = mins % 60
-            if (m == 0) "${h}h" else "${h}h ${m}m"
+        val safe = totalSeconds.coerceAtLeast(0)
+        if (safe == 0) return "0m"
+        if (safe < 60) return "${safe}s"
+        val mins = safe / 60
+        val remSecs = safe % 60
+        return when {
+            mins < 60 && remSecs == 0 -> "$mins min"
+            mins < 60 -> "${mins}m ${remSecs}s"
+            else -> {
+                val h = mins / 60
+                val m = mins % 60
+                if (m == 0) "${h}h" else "${h}h ${m}m"
+            }
         }
     }
 }

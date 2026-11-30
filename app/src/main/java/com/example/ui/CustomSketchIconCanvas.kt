@@ -1,0 +1,592 @@
+package com.example.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.CustomSketchIcon
+import com.example.data.CustomSketchStroke
+import com.example.data.SketchPoint
+import com.example.data.SketchStrokeCodec
+import com.example.data.SketchStrokeWidth
+import com.example.domain.MaterialIconCatalog
+import com.example.ui.theme.ColoredPencilSwatchCircle
+import com.example.ui.theme.GraphiteInkLight
+import com.example.ui.theme.LocalSketchbookColors
+import com.example.ui.theme.PencilBox
+import com.example.ui.theme.SketchCardLight
+import com.example.ui.theme.SketchPrimaryButton
+import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.pencilBorder
+import kotlin.math.hypot
+
+data class SketchPencilColorOption(
+    val key: String,
+    val label: String,
+    val fill: Color,
+    val stroke: Color,
+    val checkTint: Color = Color(0xFFFFFDF7)
+)
+
+object SketchPencilPalette {
+    val Ink = SketchPencilColorOption(
+        key = "ink",
+        label = "Graphite",
+        fill = GraphiteInkLight,
+        stroke = Color(0xFF1A1715),
+        checkTint = Color(0xFFFFFDF7)
+    )
+    val Eraser = SketchPencilColorOption(
+        key = "eraser",
+        label = "Paper Eraser",
+        fill = SketchCardLight,
+        stroke = Color(0xFFB5A790),
+        checkTint = GraphiteInkLight
+    )
+
+    val all: List<SketchPencilColorOption> = buildList {
+        add(Ink)
+        PencilBox.all.forEach { swatch ->
+            add(
+                SketchPencilColorOption(
+                    key = swatch.key,
+                    label = swatch.label,
+                    fill = swatch.fill,
+                    stroke = swatch.stroke,
+                    checkTint = swatch.onFill
+                )
+            )
+        }
+        add(Eraser)
+    }
+
+    fun colorFor(key: String): Color = when (key) {
+        "ink" -> GraphiteInkLight
+        "eraser" -> SketchCardLight
+        else -> PencilBox.fromKey(key).fill
+    }
+
+    fun coreColorFor(key: String): Color = when (key) {
+        "ink" -> Color(0xFF1F1C1A)
+        "eraser" -> SketchCardLight
+        else -> PencilBox.fromKey(key).stroke
+    }
+}
+
+/**
+ * Renders either a user-drawn custom sketchbook icon (when iconKey starts with "sketch_")
+ * or a built-in Material rounded icon from [MaterialIconCatalog].
+ */
+@Composable
+fun StepIconArtwork(
+    iconKey: String,
+    customIconsByKey: Map<String, CustomSketchIcon>,
+    tint: Color,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    val customIcon = if (CustomSketchIcon.isCustomIconKey(iconKey)) {
+        customIconsByKey[iconKey]
+    } else {
+        null
+    }
+
+    if (customIcon != null && customIcon.strokesData.isNotBlank()) {
+        CustomSketchArtwork(
+            strokesData = customIcon.strokesData,
+            contentDescription = contentDescription ?: customIcon.label,
+            modifier = modifier
+        )
+    } else {
+        Icon(
+            imageVector = MaterialIconCatalog.iconFor(iconKey),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+    }
+}
+
+/**
+ * Draws a saved [CustomSketchIcon] using authentic dual-pass colored-pencil strokes.
+ */
+@Composable
+fun CustomSketchArtwork(
+    strokesData: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
+) {
+    val strokes = remember(strokesData) { SketchStrokeCodec.decode(strokesData) }
+    val semanticModifier = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+
+    Canvas(modifier = semanticModifier) {
+        for (stroke in strokes) {
+            drawColoredPencilStroke(stroke)
+        }
+    }
+}
+
+private fun DrawScope.drawColoredPencilStroke(stroke: CustomSketchStroke) {
+    if (stroke.points.isEmpty()) return
+    val baseDim = size.minDimension.coerceAtLeast(1f)
+    val widthSpec = SketchStrokeWidth.fromCode(stroke.widthCode)
+    val strokePx = (baseDim * widthSpec.widthFraction).coerceAtLeast(2.2f)
+    val outerColor = SketchPencilPalette.colorFor(stroke.colorKey)
+    val coreColor = SketchPencilPalette.coreColorFor(stroke.colorKey)
+    val isEraser = stroke.colorKey == "eraser"
+
+    if (stroke.points.size == 1) {
+        val pt = stroke.points[0]
+        val center = Offset(pt.x * size.width, pt.y * size.height)
+        if (!isEraser) {
+            drawCircle(
+                color = outerColor.copy(alpha = 0.32f),
+                radius = strokePx * 0.72f,
+                center = center
+            )
+        }
+        drawCircle(
+            color = if (isEraser) outerColor else outerColor.copy(alpha = 0.92f),
+            radius = strokePx * 0.52f,
+            center = center
+        )
+        return
+    }
+
+    val path = Path().apply {
+        val first = stroke.points.first()
+        moveTo(first.x * size.width, first.y * size.height)
+        for (i in 1 until stroke.points.size) {
+            val prev = stroke.points[i - 1]
+            val curr = stroke.points[i]
+            val midX = ((prev.x + curr.x) * 0.5f) * size.width
+            val midY = ((prev.y + curr.y) * 0.5f) * size.height
+            quadraticTo(
+                prev.x * size.width,
+                prev.y * size.height,
+                midX,
+                midY
+            )
+        }
+        val last = stroke.points.last()
+        lineTo(last.x * size.width, last.y * size.height)
+    }
+
+    if (isEraser) {
+        drawPath(
+            path = path,
+            color = outerColor,
+            style = Stroke(width = strokePx * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    } else {
+        // Soft colored-pencil wax feathering under-pass
+        drawPath(
+            path = path,
+            color = outerColor.copy(alpha = 0.34f),
+            style = Stroke(width = strokePx * 1.38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Rich colored-pencil pigment main pass
+        drawPath(
+            path = path,
+            color = outerColor.copy(alpha = 0.92f),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Subtle deeper pencil grain core
+        drawPath(
+            path = path,
+            color = coreColor.copy(alpha = 0.38f),
+            style = Stroke(width = strokePx * 0.42f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/**
+ * Interactive kid-friendly colored-pencil Sketchpad sheet for drawing custom step icons.
+ */
+@Composable
+fun SketchIconDrawerSheetContent(
+    initialLabel: String = "",
+    onCancel: () -> Unit,
+    onSaveDrawing: (label: String, strokesData: String) -> Unit
+) {
+    val sketch = LocalSketchbookColors.current
+    var label by remember { mutableStateOf(initialLabel) }
+    var selectedColorKey by remember { mutableStateOf("coral") }
+    var selectedWidth by remember { mutableStateOf(SketchStrokeWidth.MEDIUM) }
+
+    val committedStrokes = remember { mutableStateListOf<CustomSketchStroke>() }
+    var activePoints by remember { mutableStateOf<List<SketchPoint>>(emptyList()) }
+
+    val hasDrawing = committedStrokes.isNotEmpty() || activePoints.isNotEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Brush,
+                contentDescription = null,
+                tint = PencilBox.fromKey(
+                    if (selectedColorKey == "ink" || selectedColorKey == "eraser") "coral" else selectedColorKey
+                ).stroke,
+                modifier = Modifier.size(28.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Draw Your Own Icon",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = "Use colored pencils to sketch anything for your routine!",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Square cold-press cream sketchbook drawing canvas
+        Box(
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(28.dp))
+                .background(SketchCardLight)
+                .pencilBorder(
+                    color = sketch.barkBrown.copy(alpha = 0.85f),
+                    cornerRadius = 28.dp,
+                    strokeWidth = 2.8.dp,
+                    seed = 4.1f
+                )
+                .testTag("sketchpad_canvas")
+                .pointerInput(selectedColorKey, selectedWidth) {
+                    detectTapGestures { offset ->
+                        val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        if (committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
+                            committedStrokes.add(
+                                CustomSketchStroke(
+                                    colorKey = selectedColorKey,
+                                    widthCode = selectedWidth.code,
+                                    points = listOf(SketchPoint(nx, ny))
+                                )
+                            )
+                        }
+                    }
+                }
+                .pointerInput(selectedColorKey, selectedWidth) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            activePoints = listOf(SketchPoint(nx, ny))
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val last = activePoints.lastOrNull()
+                            if (last == null || hypot(nx - last.x, ny - last.y) >= 0.012f) {
+                                activePoints = activePoints + SketchPoint(nx, ny)
+                            }
+                        },
+                        onDragEnd = {
+                            if (activePoints.isNotEmpty() && committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
+                                committedStrokes.add(
+                                    CustomSketchStroke(
+                                        colorKey = selectedColorKey,
+                                        widthCode = selectedWidth.code,
+                                        points = activePoints
+                                    )
+                                )
+                            }
+                            activePoints = emptyList()
+                        },
+                        onDragCancel = {
+                            activePoints = emptyList()
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Subtle dashed circular medallion guide so drawings frame nicely inside badges
+                val guideRadius = size.minDimension * 0.43f
+                drawCircle(
+                    color = Color(0xFFD6C7AF).copy(alpha = 0.45f),
+                    radius = guideRadius,
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                    )
+                )
+
+                for (stroke in committedStrokes) {
+                    drawColoredPencilStroke(stroke)
+                }
+                if (activePoints.isNotEmpty()) {
+                    drawColoredPencilStroke(
+                        CustomSketchStroke(
+                            colorKey = selectedColorKey,
+                            widthCode = selectedWidth.code,
+                            points = activePoints
+                        )
+                    )
+                }
+            }
+
+            if (!hasDrawing) {
+                Text(
+                    text = "Draw here with your finger!",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFF9C8F7C),
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+        }
+
+        // Colored-pencil color tray
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SketchPencilPalette.all.forEach { option ->
+                ColoredPencilSwatchCircle(
+                    fillColor = option.fill,
+                    strokeColor = option.stroke,
+                    selected = selectedColorKey == option.key,
+                    label = option.label,
+                    checkTint = option.checkTint,
+                    onClick = { selectedColorKey = option.key },
+                    modifier = Modifier.testTag("sketch_color_${option.key}")
+                )
+            }
+        }
+
+        // Tip size + Undo / Clear controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SketchStrokeWidth.entries.forEach { widthOption ->
+                val isSelected = selectedWidth == widthOption
+                val dotSize = when (widthOption) {
+                    SketchStrokeWidth.FINE -> 8.dp
+                    SketchStrokeWidth.MEDIUM -> 14.dp
+                    SketchStrokeWidth.CHUNKY -> 21.dp
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { selectedWidth = widthOption }
+                        .pencilBorder(
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            cornerRadius = 16.dp,
+                            strokeWidth = 2.dp
+                        )
+                        .testTag("sketch_size_${widthOption.code}")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(dotSize)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selectedColorKey == "eraser") {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        SketchPencilPalette.colorFor(selectedColorKey)
+                                    }
+                                )
+                        )
+                    }
+                }
+            }
+
+            SketchSecondaryButton(
+                onClick = {
+                    if (committedStrokes.isNotEmpty()) {
+                        committedStrokes.removeAt(committedStrokes.lastIndex)
+                    }
+                },
+                enabled = committedStrokes.isNotEmpty(),
+                tintColor = sketch.barkBrown,
+                strokeColor = sketch.barkBrown,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("sketch_undo_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = stringResource(id = R.string.undo_stroke),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            SketchSecondaryButton(
+                onClick = {
+                    committedStrokes.clear()
+                    activePoints = emptyList()
+                },
+                enabled = hasDrawing,
+                tintColor = PencilBox.Coral.fill,
+                strokeColor = PencilBox.Coral.stroke,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("sketch_clear_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteSweep,
+                    contentDescription = stringResource(id = R.string.clear_canvas),
+                    tint = PencilBox.Coral.stroke,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it.take(30) },
+            label = { Text("Name your drawing (optional)") },
+            placeholder = { Text("e.g., Cookie, Dino, Rocket") },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sketch_label_input")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SketchSecondaryButton(
+                onClick = onCancel,
+                tintColor = sketch.barkBrown,
+                strokeColor = sketch.barkBrown,
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .height(60.dp)
+                    .weight(0.4f)
+            ) {
+                Text("Cancel", style = MaterialTheme.typography.titleMedium)
+            }
+
+            SketchPrimaryButton(
+                onClick = {
+                    val encoded = SketchStrokeCodec.encode(committedStrokes.toList())
+                    if (encoded.isNotBlank()) {
+                        onSaveDrawing(label.trim().ifBlank { "My Drawing" }, encoded)
+                    }
+                },
+                enabled = committedStrokes.isNotEmpty(),
+                fillColor = MaterialTheme.colorScheme.primary,
+                strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .height(60.dp)
+                    .weight(0.6f)
+                    .testTag("save_drawing_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(id = R.string.save_drawing),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}

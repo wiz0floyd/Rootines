@@ -30,9 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,18 +71,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.CustomSketchIcon
 import com.example.data.RoutineSegment
-import com.example.domain.MaterialIconCatalog
 import com.example.domain.TreeGrowthEngine
 import com.example.ui.theme.ColoredPencilSwatchCircle
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.RoutinePalettes
 import com.example.ui.theme.SketchDivider
-import com.example.ui.theme.SketchIconBadge
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
@@ -90,17 +92,23 @@ import com.example.viewmodel.RoutineEditorState
 @Composable
 fun RoutineEditorScreen(
     state: RoutineEditorState,
+    customIcons: List<CustomSketchIcon>,
+    customIconsByKey: Map<String, CustomSketchIcon>,
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
     onThemeChange: (String) -> Unit,
+    onOneTimeChange: (Boolean) -> Unit,
     onTargetTimeEnabledChange: (Boolean) -> Unit,
     onTargetTimeChange: (Int, Int) -> Unit,
     onMoveSegment: (Int, Int) -> Unit,
     onDuplicateSegment: (Int) -> Unit,
     onDeleteSegment: (Int) -> Unit,
     onUpsertSegment: (RoutineSegment, Int?) -> Unit,
+    onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
+    onDeleteCustomIcon: (String) -> Unit,
     onPreviewChime: (String) -> Unit,
     onSave: () -> Unit,
+    onStartOneTimeNow: () -> Unit,
     onDeleteRoutine: (() -> Unit)?
 ) {
     val sketch = LocalSketchbookColors.current
@@ -119,6 +127,8 @@ fun RoutineEditorScreen(
 
     var editingSegmentIndex by remember { mutableStateOf<Int?>(null) }
     var showSegmentSheet by remember { mutableStateOf(false) }
+    var showSketchpadSheet by remember { mutableStateOf(false) }
+    var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     SketchbookPaperBackground(modifier = Modifier.fillMaxSize()) {
@@ -139,7 +149,11 @@ fun RoutineEditorScreen(
                     },
                     title = {
                         Text(
-                            text = if (state.editingRoutineId == null) "New Routine" else "Edit Routine",
+                            text = when {
+                                state.editingRoutineId != null -> "Edit Routine"
+                                state.oneTime -> "One-Time Adventure"
+                                else -> "New Routine"
+                            },
                             style = MaterialTheme.typography.headlineSmall
                         )
                     },
@@ -170,7 +184,7 @@ fun RoutineEditorScreen(
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SketchSecondaryButton(
@@ -181,44 +195,71 @@ fun RoutineEditorScreen(
                             tintColor = selectedPalette.accent,
                             strokeColor = selectedPalette.stroke,
                             contentColor = MaterialTheme.colorScheme.onSurface,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier
-                                .height(54.dp)
+                                .height(62.dp)
                                 .testTag("add_step_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = null,
-                                tint = selectedPalette.stroke
+                                tint = selectedPalette.stroke,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(id = R.string.add_step),
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.titleMedium
                             )
                         }
 
-                        SketchPrimaryButton(
-                            onClick = onSave,
-                            enabled = !state.isSaving,
-                            fillColor = selectedPalette.accent,
-                            strokeColor = selectedPalette.stroke,
-                            contentColor = Color(0xFFFFFDF7),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp)
-                                .testTag("save_routine_button")
-                        ) {
-                            if (state.isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = Color(0xFFFFFDF7),
-                                    strokeWidth = 2.dp
+                        if (state.oneTime && state.editingRoutineId == null) {
+                            SketchPrimaryButton(
+                                onClick = onStartOneTimeNow,
+                                enabled = !state.isSaving,
+                                fillColor = selectedPalette.accent,
+                                strokeColor = selectedPalette.stroke,
+                                contentColor = Color(0xFFFFFDF7),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(62.dp)
+                                    .testTag("start_one_time_now_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp)
                                 )
-                            } else {
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(id = R.string.save_routine),
+                                    text = stringResource(id = R.string.start_now),
                                     style = MaterialTheme.typography.titleLarge
                                 )
+                            }
+                        } else {
+                            SketchPrimaryButton(
+                                onClick = onSave,
+                                enabled = !state.isSaving,
+                                fillColor = selectedPalette.accent,
+                                strokeColor = selectedPalette.stroke,
+                                contentColor = Color(0xFFFFFDF7),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(62.dp)
+                                    .testTag("save_routine_button")
+                            ) {
+                                if (state.isSaving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        color = Color(0xFFFFFDF7),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(id = R.string.save_routine),
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                }
                             }
                         }
                     }
@@ -289,6 +330,7 @@ fun RoutineEditorScreen(
                                     color = selectedPalette.stroke,
                                     cornerRadius = 26.dp,
                                     strokeWidth = 2.3.dp,
+                                    dashed = state.oneTime,
                                     seed = 0.9f
                                 )
                         ) {
@@ -300,7 +342,12 @@ fun RoutineEditorScreen(
                                     value = state.title,
                                     onValueChange = onTitleChange,
                                     label = { Text("Routine name") },
-                                    placeholder = { Text("e.g. Morning Preschool or Bedtime") },
+                                    placeholder = {
+                                        Text(
+                                            if (state.oneTime) "e.g. Baking Cookies or Craft Time"
+                                            else "e.g. Morning Preschool or Bedtime"
+                                        )
+                                    },
                                     singleLine = true,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
@@ -320,7 +367,7 @@ fun RoutineEditorScreen(
                                         )
                                         Text(
                                             text = selectedPalette.label,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = selectedPalette.stroke
                                         )
                                     }
@@ -345,7 +392,64 @@ fun RoutineEditorScreen(
                         }
                     }
 
-                    // Target Finish Time & Auto-Trim Configuration
+                    // One-Time Routine toggle card
+                    item(key = "one_time_card") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pencilWashBackground(
+                                    paperBase = MaterialTheme.colorScheme.surface,
+                                    washColor = PencilBox.Tangerine.fill,
+                                    cornerRadius = 24.dp,
+                                    hatchAlpha = if (state.oneTime) 0.14f else 0.05f
+                                )
+                                .pencilBorder(
+                                    color = if (state.oneTime) PencilBox.Tangerine.stroke else MaterialTheme.colorScheme.outline,
+                                    cornerRadius = 24.dp,
+                                    strokeWidth = 2.dp,
+                                    dashed = state.oneTime,
+                                    seed = 2.4f
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = PencilBox.Tangerine.stroke
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "One-Time Adventure",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Text(
+                                            text = "Auto-clears after finishing (great for baking cookies!)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = state.oneTime,
+                                    onCheckedChange = onOneTimeChange,
+                                    modifier = Modifier.testTag("one_time_routine_switch")
+                                )
+                            }
+                        }
+                    }
+
+                    // Target Finish Time & Smart Flex Configuration
                     item(key = "target_time_card") {
                         val cardShadow = if (sketch.isDark) Color(0x44080A12) else sketch.barkBrown.copy(alpha = 0.12f)
                         Box(
@@ -390,7 +494,7 @@ fun RoutineEditorScreen(
                                                 style = MaterialTheme.typography.titleMedium
                                             )
                                             Text(
-                                                text = "Running late auto-trims flexible steps",
+                                                text = "Running late shrinks flexible time before dropping steps",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -448,7 +552,7 @@ fun RoutineEditorScreen(
                         }
                     }
 
-                    // Draggable Step Cards (Drag Handle on left, Copy + Delete on right)
+                    // Draggable Step Cards
                     itemsIndexed(
                         items = state.segments,
                         key = { _, seg -> "seg_${seg.segmentId}" }
@@ -466,6 +570,7 @@ fun RoutineEditorScreen(
 
                         EditableSegmentRow(
                             segment = segment,
+                            customIconsByKey = customIconsByKey,
                             totalCount = state.segments.size,
                             isDragging = isDragging,
                             modifier = Modifier
@@ -503,6 +608,26 @@ fun RoutineEditorScreen(
                             onDelete = { onDeleteSegment(index) }
                         )
                     }
+
+                    if (state.oneTime && state.editingRoutineId == null) {
+                        item(key = "save_one_time_later") {
+                            SketchSecondaryButton(
+                                onClick = onSave,
+                                enabled = !state.isSaving,
+                                tintColor = selectedPalette.accent,
+                                strokeColor = selectedPalette.stroke,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .testTag("save_one_time_later_button")
+                            ) {
+                                Text(
+                                    text = "Save to One-Time List for Later",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -517,10 +642,34 @@ fun RoutineEditorScreen(
         ) {
             SegmentEditorSheetContent(
                 initialSegment = initial,
+                customIcons = customIcons,
+                customIconsByKey = customIconsByKey,
+                pendingSelectedIconKey = pendingDrawnIconKey,
+                onConsumePendingIconKey = { pendingDrawnIconKey = null },
+                onOpenSketchpad = { showSketchpadSheet = true },
+                onDeleteCustomIcon = onDeleteCustomIcon,
                 onPreviewChime = onPreviewChime,
                 onSave = { updated ->
                     onUpsertSegment(updated, editingSegmentIndex)
                     showSegmentSheet = false
+                }
+            )
+        }
+    }
+
+    if (showSketchpadSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSketchpadSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            SketchIconDrawerSheetContent(
+                onCancel = { showSketchpadSheet = false },
+                onSaveDrawing = { label, strokesData ->
+                    onSaveCustomIcon(label, strokesData) { saved ->
+                        pendingDrawnIconKey = saved.iconKey
+                    }
+                    showSketchpadSheet = false
                 }
             )
         }
@@ -579,9 +728,9 @@ private fun TargetClockPickerRow(
                         val nextHour = (hour24 + 23) % 24
                         onTimeChange(nextHour, minute)
                     },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(44.dp)
-                ) { Text("-1h", style = MaterialTheme.typography.labelLarge) }
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.height(50.dp)
+                ) { Text("-1h", style = MaterialTheme.typography.titleSmall) }
 
                 Text(
                     text = "%d:%02d %s".format(hour12, minute, if (isPm) "PM" else "AM"),
@@ -595,9 +744,9 @@ private fun TargetClockPickerRow(
                         val nextHour = (hour24 + 1) % 24
                         onTimeChange(nextHour, minute)
                     },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(44.dp)
-                ) { Text("+1h", style = MaterialTheme.typography.labelLarge) }
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.height(50.dp)
+                ) { Text("+1h", style = MaterialTheme.typography.titleSmall) }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -633,6 +782,7 @@ private fun TargetClockPickerRow(
 @Composable
 private fun EditableSegmentRow(
     segment: RoutineSegment,
+    customIconsByKey: Map<String, CustomSketchIcon>,
     totalCount: Int,
     isDragging: Boolean,
     modifier: Modifier = Modifier,
@@ -673,11 +823,10 @@ private fun EditableSegmentRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 4.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Leading drag handle for drag-and-drop ordering
             Box(
                 modifier = dragHandleModifier
                     .size(48.dp)
@@ -692,12 +841,13 @@ private fun EditableSegmentRow(
                 )
             }
 
-            SketchIconBadge(
-                icon = MaterialIconCatalog.iconFor(segment.iconKey),
+            SketchStepIconBadge(
+                iconKey = segment.iconKey,
+                customIconsByKey = customIconsByKey,
                 contentDescription = segment.title,
                 swatch = swatch,
-                size = 44.dp,
-                iconSize = 23.dp,
+                size = 48.dp,
+                iconSize = 25.dp,
                 dashed = segment.flexible
             )
 
@@ -716,8 +866,13 @@ private fun EditableSegmentRow(
                 )
                 Text(
                     text = buildString {
-                        append(TreeGrowthEngine.formatDurationHuman(segment.durationSeconds))
-                        if (segment.flexible) append(" · Flexible")
+                        if (segment.isCountedFlex) {
+                            val unitMin = (segment.flexUnitSeconds / 60).coerceAtLeast(1)
+                            append("${segment.flexUnitCount} × ${unitMin}m (${TreeGrowthEngine.formatDurationHuman(segment.effectivePlannedSeconds)}) · Flex")
+                        } else {
+                            append(TreeGrowthEngine.formatDurationHuman(segment.effectivePlannedSeconds))
+                            if (segment.flexible) append(" · Flexible")
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (segment.flexible) PencilBox.Lavender.stroke else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -726,7 +881,6 @@ private fun EditableSegmentRow(
                 )
             }
 
-            // Copy icon (replaces the old up/down arrows) + Delete icon
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SketchIconButton(
                     onClick = onDuplicate,
@@ -735,7 +889,7 @@ private fun EditableSegmentRow(
                     tint = swatch.stroke,
                     ringColor = swatch.stroke,
                     washColor = swatch.fill,
-                    iconSize = 18.dp,
+                    iconSize = 19.dp,
                     modifier = Modifier.testTag("copy_step_${segment.segmentId}")
                 )
                 SketchIconButton(
@@ -746,7 +900,7 @@ private fun EditableSegmentRow(
                     tint = if (totalCount > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
                     ringColor = if (totalCount > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
                     washColor = if (totalCount > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                    iconSize = 19.dp,
+                    iconSize = 20.dp,
                     modifier = Modifier.testTag("delete_step_${segment.segmentId}")
                 )
             }

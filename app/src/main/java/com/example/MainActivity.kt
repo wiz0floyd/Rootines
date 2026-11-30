@@ -214,6 +214,8 @@ private fun RootinesWorkspace(
     )
 
     val routinesState by listViewModel.routinesState.collectAsStateWithLifecycle()
+    val customIcons by listViewModel.customIcons.collectAsStateWithLifecycle()
+    val customIconsByKey by listViewModel.customIconsByKey.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
     val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
     val actionMessage by listViewModel.actionMessage.collectAsStateWithLifecycle()
@@ -228,6 +230,8 @@ private fun RootinesWorkspace(
             RoutineHomeScreen(
                 routinesState = routinesState,
                 treeState = treeState,
+                currentUserId = currentUserId,
+                customIconsByKey = customIconsByKey,
                 isCloudMode = isCloudMode,
                 isSyncingInBackground = syncStatus.hasPendingWrites,
                 userEmail = userEmail,
@@ -262,6 +266,10 @@ private fun RootinesWorkspace(
                 onCreateRoutine = { nextOrder ->
                     editorViewModel.initNewRoutine(nextOrder)
                     navController.navigate(ROUTE_EDITOR)
+                },
+                onCreateOneTimeTemplate = { template, nextOrder ->
+                    editorViewModel.initOneTimeTemplate(template, nextOrder)
+                    navController.navigate(ROUTE_EDITOR)
                 }
             )
         }
@@ -269,13 +277,19 @@ private fun RootinesWorkspace(
         composable(ROUTE_TIMER) {
             ActiveTimerScreen(
                 state = timerState,
+                customIcons = customIcons,
+                customIconsByKey = customIconsByKey,
                 onMarkStepDone = timerViewModel::markStepDone,
                 onTogglePause = timerViewModel::togglePause,
                 onAddOneMinute = timerViewModel::addOneMinute,
                 onPreviousStep = timerViewModel::goToPreviousStep,
                 onToggleMute = timerViewModel::toggleMute,
+                onUpdateSegmentAppearance = timerViewModel::updateSegmentAppearance,
+                onSaveCustomIcon = listViewModel::saveCustomIcon,
+                onDeleteCustomIcon = listViewModel::deleteCustomIcon,
+                onKeepOneTimeAsDaily = timerViewModel::keepOneTimeAsDaily,
                 onExitRoutine = {
-                    timerViewModel.stopRoutine()
+                    timerViewModel.exitRoutine()
                     navController.popBackStack(ROUTE_HOME, inclusive = false)
                 }
             )
@@ -285,19 +299,49 @@ private fun RootinesWorkspace(
             val editingId = editorState.editingRoutineId
             RoutineEditorScreen(
                 state = editorState,
+                customIcons = customIcons,
+                customIconsByKey = customIconsByKey,
                 onBack = { navController.popBackStack() },
                 onTitleChange = editorViewModel::updateTitle,
                 onThemeChange = editorViewModel::updateThemeKey,
+                onOneTimeChange = editorViewModel::updateOneTime,
                 onTargetTimeEnabledChange = editorViewModel::updateTargetTimeEnabled,
                 onTargetTimeChange = editorViewModel::updateTargetTime,
                 onMoveSegment = editorViewModel::moveSegment,
                 onDuplicateSegment = editorViewModel::duplicateSegment,
                 onDeleteSegment = editorViewModel::deleteSegment,
                 onUpsertSegment = editorViewModel::upsertSegment,
+                onSaveCustomIcon = listViewModel::saveCustomIcon,
+                onDeleteCustomIcon = listViewModel::deleteCustomIcon,
                 onPreviewChime = editorViewModel::previewChime,
                 onSave = {
                     editorViewModel.saveRoutine {
                         navController.popBackStack(ROUTE_HOME, inclusive = false)
+                    }
+                },
+                onStartOneTimeNow = {
+                    editorViewModel.saveAndStartOneTime { oneTimeRoutine ->
+                        val deadlineMillis = if (oneTimeRoutine.targetTimeEnabled) {
+                            val cal = java.util.Calendar.getInstance().apply {
+                                set(java.util.Calendar.HOUR_OF_DAY, oneTimeRoutine.targetHour)
+                                set(java.util.Calendar.MINUTE, oneTimeRoutine.targetMinute)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }
+                            val diff = cal.timeInMillis - System.currentTimeMillis()
+                            if (diff in 60_000L..(6 * 3600_000L)) cal.timeInMillis else null
+                        } else {
+                            null
+                        }
+                        timerViewModel.startRoutine(
+                            routine = oneTimeRoutine,
+                            effectiveTargetEpochMillis = deadlineMillis,
+                            currentTotalOnTime = treeState.totalOnTimeCompletions,
+                            currentTotalCompletions = treeState.totalCompletions
+                        )
+                        navController.navigate(ROUTE_TIMER) {
+                            popUpTo(ROUTE_HOME) { inclusive = false }
+                        }
                     }
                 },
                 onDeleteRoutine = if (editingId != null) {

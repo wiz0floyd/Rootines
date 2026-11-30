@@ -2,7 +2,7 @@
   "entities": {
     "Routine": {
       "title": "Routine",
-      "description": "A customizable toddler visual routine with ordered segments, optional target finish deadline, and on-time gamification counters.",
+      "description": "A customizable toddler visual routine with ordered segments (including combinable counted flex groups), optional target finish deadline, optional one-time flag, and on-time gamification counters.",
       "type": "object",
       "properties": {
         "userId": {
@@ -20,7 +20,7 @@
         },
         "targetTimeEnabled": {
           "type": "boolean",
-          "description": "Whether target finish time auto-trimming is enabled for flexible segments."
+          "description": "Whether target finish time auto-shrinking/trimming is enabled for flexible segments."
         },
         "targetHour": {
           "type": "integer",
@@ -33,6 +33,10 @@
         "sortOrder": {
           "type": "integer",
           "description": "Ordering index for routines in the hub (0-1000)."
+        },
+        "oneTime": {
+          "type": "boolean",
+          "description": "Optional flag indicating a single-use adventure routine (e.g., Baking Cookies) that auto-clears after completion."
         },
         "onTimeCompletions": {
           "type": "integer",
@@ -53,7 +57,7 @@
         },
         "segments": {
           "type": "array",
-          "description": "Ordered list of 1 to 25 embedded RoutineSegment maps."
+          "description": "Ordered list of 1 to 25 embedded RoutineSegment maps (with optional flexUnitCount and flexUnitSeconds for combinable counted flex segments)."
         },
         "createdAt": {
           "type": "string",
@@ -81,6 +85,42 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CustomSketchIcon": {
+      "title": "CustomSketchIcon",
+      "description": "A user-drawn colored-pencil vector icon stored in a reusable per-user sketchbook icon library.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching request.auth.uid."
+        },
+        "label": {
+          "type": "string",
+          "description": "Short name for the drawn icon (1 to 30 characters)."
+        },
+        "strokesData": {
+          "type": "string",
+          "description": "Compact serialized vector stroke paths (1 to 16000 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "label",
+        "strokesData",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -89,6 +129,12 @@
         "$ref": "#/entities/Routine"
       },
       "description": "User-owned toddler routines with embedded ordered segments and synced on-time completion progress."
+    },
+    "/users/{userId}/customIcons/{iconId}": {
+      "schema": {
+        "$ref": "#/entities/CustomSketchIcon"
+      },
+      "description": "User-owned hand-drawn colored-pencil custom step icons."
     }
   }
 }

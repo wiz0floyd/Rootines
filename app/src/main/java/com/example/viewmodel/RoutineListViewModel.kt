@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CloudSyncStatus
+import com.example.data.CustomSketchIcon
 import com.example.data.Routine
 import com.example.data.RoutineStore
 import com.example.domain.TreeGrowthEngine
@@ -50,6 +51,29 @@ class RoutineListViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = CloudSyncStatus()
+        )
+
+    val customIcons: StateFlow<List<CustomSketchIcon>> = repository.observeCustomIcons(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing custom icons", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val customIconsByKey: StateFlow<Map<String, CustomSketchIcon>> = customIcons
+        .map { list -> list.associateBy { it.iconKey } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyMap()
         )
 
     // Optimistic routine ID order while dragging and persisting sortOrder updates
@@ -115,14 +139,51 @@ class RoutineListViewModel(
         }
     }
 
+    fun saveCustomIcon(
+        label: String,
+        strokesData: String,
+        onSaved: (CustomSketchIcon) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveCustomIcon(
+                currentUserId,
+                CustomSketchIcon(
+                    userId = currentUserId,
+                    label = label.trim().take(30).ifBlank { "My Drawing" },
+                    strokesData = strokesData
+                )
+            )
+            if (res.isSuccess) {
+                val saved = res.getOrThrow()
+                onSaved(saved)
+                _actionMessage.value = "Saved drawing \"${saved.label}\"!"
+            } else {
+                _actionMessage.value = "Could not save drawing. Please try again."
+            }
+        }
+    }
+
+    fun deleteCustomIcon(iconId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteCustomIcon(currentUserId, iconId)
+            if (res.isSuccess) {
+                _actionMessage.value = "Drawing removed."
+            } else {
+                _actionMessage.value = "Could not remove drawing."
+            }
+        }
+    }
+
     fun moveRoutineLocally(fromIndex: Int, toIndex: Int) {
         val currentList = (routinesState.value as? UiState.Success)?.data ?: return
+        val dailyList = currentList.filter { !it.oneTime }
+        val oneTimeList = currentList.filter { it.oneTime }
         if (fromIndex == toIndex) return
-        if (fromIndex !in currentList.indices || toIndex !in currentList.indices) return
-        val mutableIds = currentList.map { it.id }.toMutableList()
+        if (fromIndex !in dailyList.indices || toIndex !in dailyList.indices) return
+        val mutableIds = dailyList.map { it.id }.toMutableList()
         val moved = mutableIds.removeAt(fromIndex)
         mutableIds.add(toIndex, moved)
-        _pendingOrderIds.value = mutableIds
+        _pendingOrderIds.value = mutableIds + oneTimeList.map { it.id }
     }
 
     fun commitRoutineOrder() {
@@ -163,6 +224,7 @@ class RoutineListViewModel(
             userId = currentUserId,
             title = copyTitle,
             sortOrder = nextSortOrder,
+            oneTime = false,
             onTimeCompletions = 0,
             totalCompletions = 0,
             lastCompletedOnTime = false,

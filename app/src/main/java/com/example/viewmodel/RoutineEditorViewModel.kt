@@ -22,6 +22,7 @@ data class RoutineEditorState(
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
     val sortOrder: Int = 0,
+    val oneTime: Boolean = false,
     val onTimeCompletions: Int = 0,
     val totalCompletions: Int = 0,
     val segments: List<RoutineSegment> = emptyList(),
@@ -29,7 +30,7 @@ data class RoutineEditorState(
     val errorMessage: String? = null
 ) {
     val totalDurationSeconds: Int
-        get() = segments.sumOf { it.durationSeconds }
+        get() = segments.sumOf { it.effectivePlannedSeconds }
 }
 
 class RoutineEditorViewModel(
@@ -50,6 +51,7 @@ class RoutineEditorViewModel(
             targetHour = 8,
             targetMinute = 0,
             sortOrder = nextSortOrder.coerceIn(0, 1000),
+            oneTime = false,
             segments = listOf(
                 RoutineSegment(
                     segmentId = newSegmentId(),
@@ -73,6 +75,23 @@ class RoutineEditorViewModel(
         )
     }
 
+    fun initOneTimeTemplate(template: Routine, nextSortOrder: Int) {
+        val uniqueSegments = template.segments.map { seg ->
+            seg.copy(segmentId = newSegmentId())
+        }
+        _state.value = RoutineEditorState(
+            editingRoutineId = null,
+            title = template.title,
+            themeKey = template.themeKey,
+            targetTimeEnabled = template.targetTimeEnabled,
+            targetHour = template.targetHour,
+            targetMinute = template.targetMinute,
+            sortOrder = nextSortOrder.coerceIn(0, 1000),
+            oneTime = true,
+            segments = uniqueSegments
+        )
+    }
+
     fun initEditRoutine(routine: Routine) {
         val seenIds = mutableSetOf<String>()
         val uniqueSegments = routine.segments.map { seg ->
@@ -91,6 +110,7 @@ class RoutineEditorViewModel(
             targetHour = routine.targetHour,
             targetMinute = routine.targetMinute,
             sortOrder = routine.sortOrder,
+            oneTime = routine.oneTime,
             onTimeCompletions = routine.onTimeCompletions,
             totalCompletions = routine.totalCompletions,
             segments = uniqueSegments
@@ -116,6 +136,10 @@ class RoutineEditorViewModel(
                 targetMinute = minute.coerceIn(0, 59)
             )
         }
+    }
+
+    fun updateOneTime(enabled: Boolean) {
+        _state.update { it.copy(oneTime = enabled) }
     }
 
     fun moveSegment(fromIndex: Int, toIndex: Int) {
@@ -159,10 +183,19 @@ class RoutineEditorViewModel(
 
     fun upsertSegment(segment: RoutineSegment, editIndex: Int?) {
         _state.update { current ->
+            val safeUnitCount = if (segment.flexible) segment.flexUnitCount.coerceIn(1, 12) else 1
+            val safeUnitSec = if (safeUnitCount > 1) segment.flexUnitSeconds.coerceIn(30, 3600) else 0
+            val safeDuration = if (safeUnitCount > 1 && safeUnitSec >= 30) {
+                (safeUnitCount * safeUnitSec).coerceIn(30, 7200)
+            } else {
+                segment.durationSeconds.coerceIn(30, 7200)
+            }
             val sanitized = segment.copy(
                 segmentId = segment.segmentId.ifBlank { newSegmentId() },
                 title = segment.title.trim().take(40).ifBlank { "Step" },
-                durationSeconds = segment.durationSeconds.coerceIn(30, 3600)
+                durationSeconds = safeDuration,
+                flexUnitCount = safeUnitCount,
+                flexUnitSeconds = safeUnitSec
             )
             val mutable = current.segments.toMutableList()
             if (editIndex != null && editIndex in mutable.indices) {
@@ -182,15 +215,47 @@ class RoutineEditorViewModel(
     }
 
     fun saveRoutine(onSaved: () -> Unit) {
+        saveRoutineInternal(startImmediately = false) { _ -> onSaved() }
+    }
+
+    fun saveAndStartOneTime(onReadyToStart: (Routine) -> Unit) {
+        saveRoutineInternal(startImmediately = true, onReady = onReadyToStart)
+    }
+
+    private fun saveRoutineInternal(
+        startImmediately: Boolean,
+        onReady: (Routine) -> Unit
+    ) {
         val current = _state.value
         if (current.isSaving) return
-        val trimmedTitle = current.title.trim()
+        val trimmedTitle = current.title.trim().ifBlank {
+            if (startImmediately && current.oneTime) "One-Time Adventure" else ""
+        }
         if (trimmedTitle.isEmpty()) {
             _state.update { it.copy(errorMessage = "Please enter a name for this routine.") }
             return
         }
         if (current.segments.isEmpty()) {
             _state.update { it.copy(errorMessage = "Please add at least one step.") }
+            return
+        }
+
+        // For an unsaved one-time routine started immediately, we can launch directly without
+        // cluttering the saved list (unless the user taps "Keep as Daily Routine" at the end!).
+        if (startImmediately && current.oneTime && current.editingRoutineId == null) {
+            val ephemeralRoutine = Routine(
+                id = "",
+                userId = currentUserId,
+                title = trimmedTitle,
+                themeKey = current.themeKey,
+                targetTimeEnabled = current.targetTimeEnabled,
+                targetHour = current.targetHour,
+                targetMinute = current.targetMinute,
+                sortOrder = current.sortOrder,
+                oneTime = true,
+                segments = current.segments
+            )
+            onReady(ephemeralRoutine)
             return
         }
 
@@ -204,27 +269,41 @@ class RoutineEditorViewModel(
             targetHour = current.targetHour,
             targetMinute = current.targetMinute,
             sortOrder = current.sortOrder,
+            oneTime = current.oneTime,
             onTimeCompletions = current.onTimeCompletions,
             totalCompletions = current.totalCompletions,
             segments = current.segments
         )
 
         viewModelScope.launch {
-            val result = if (current.editingRoutineId == null) {
-                repository.createRoutine(currentUserId, routineModel).map { Unit }
+            if (current.editingRoutineId == null) {
+                val createRes = repository.createRoutine(currentUserId, routineModel)
+                if (createRes.isSuccess) {
+                    val savedId = createRes.getOrThrow()
+                    _state.update { it.copy(isSaving = false) }
+                    onReady(routineModel.copy(id = savedId))
+                } else {
+                    _state.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = createRes.exceptionOrNull()?.localizedMessage
+                                ?: "Could not save routine. Please check your connection."
+                        )
+                    }
+                }
             } else {
-                repository.updateRoutine(currentUserId, routineModel)
-            }
-            if (result.isSuccess) {
-                _state.update { it.copy(isSaving = false) }
-                onSaved()
-            } else {
-                _state.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = result.exceptionOrNull()?.localizedMessage
-                            ?: "Could not save routine. Please check your connection."
-                    )
+                val updateRes = repository.updateRoutine(currentUserId, routineModel)
+                if (updateRes.isSuccess) {
+                    _state.update { it.copy(isSaving = false) }
+                    onReady(routineModel)
+                } else {
+                    _state.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = updateRes.exceptionOrNull()?.localizedMessage
+                                ?: "Could not save routine. Please check your connection."
+                        )
+                    }
                 }
             }
         }

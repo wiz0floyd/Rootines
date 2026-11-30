@@ -34,4 +34,13 @@
     <string name="restore_backup">Restore from Backup File</string>
     <string name="on_device_mode">On-Device Only</string>
     <string name="cloud_sync_mode">Cloud Sync Active</string>
+    <string name="one_time_routine">One-Time</string>
+    <string name="one_time_adventures">One-Time Adventures</string>
+    <string name="start_now">Start Now</string>
+    <string name="keep_as_daily_routine">Keep as Daily Routine</string>
+    <string name="customize_card">Customize</string>
+    <string name="draw_your_own">Draw Icon</string>
+    <string name="save_drawing">Save Drawing</string>
+    <string name="clear_canvas">Clear</string>
+    <string name="undo_stroke">Undo</string>
 </resources>

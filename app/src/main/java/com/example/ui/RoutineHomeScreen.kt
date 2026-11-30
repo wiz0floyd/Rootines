@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
@@ -89,8 +90,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.CustomSketchIcon
 import com.example.data.Routine
-import com.example.domain.MaterialIconCatalog
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
 import com.example.ui.theme.LocalSketchbookColors
@@ -101,6 +102,7 @@ import com.example.ui.theme.SketchIconBadge
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.TreeCanopyStarOverlay
 import com.example.ui.theme.pencilBorder
@@ -119,6 +121,8 @@ import java.util.Locale
 fun RoutineHomeScreen(
     routinesState: UiState<List<Routine>>,
     treeState: TreeGrowthState,
+    currentUserId: String,
+    customIconsByKey: Map<String, CustomSketchIcon>,
     isCloudMode: Boolean,
     isSyncingInBackground: Boolean = false,
     userEmail: String?,
@@ -136,7 +140,8 @@ fun RoutineHomeScreen(
     onDuplicateRoutine: (Routine) -> Unit,
     onMoveRoutine: (Int, Int) -> Unit,
     onCommitRoutineOrder: () -> Unit,
-    onCreateRoutine: (Int) -> Unit
+    onCreateRoutine: (Int) -> Unit,
+    onCreateOneTimeTemplate: (Routine, Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -147,6 +152,7 @@ fun RoutineHomeScreen(
 
     var showSyncBackupSheet by remember { mutableStateOf(false) }
     var showTreeGardenSheet by remember { mutableStateOf(false) }
+    var showOneTimeStarterSheet by remember { mutableStateOf(false) }
     var routinePendingStart by remember { mutableStateOf<Routine?>(null) }
 
     val exportDocumentLauncher = rememberLauncherForActivityResult(
@@ -197,12 +203,14 @@ fun RoutineHomeScreen(
     }
 
     val routineList = (routinesState as? UiState.Success)?.data ?: emptyList()
-    val routineKeys = remember(routineList) {
-        routineList.map { "routine_${it.id.ifBlank { it.title }}" }
+    val dailyRoutines = remember(routineList) { routineList.filter { !it.oneTime } }
+    val oneTimeRoutines = remember(routineList) { routineList.filter { it.oneTime } }
+    val dailyRoutineKeys = remember(dailyRoutines) {
+        dailyRoutines.map { "routine_${it.id.ifBlank { it.title }}" }
     }
     val dragDropState = rememberLazyColumnDragDropState(
         listState = listState,
-        keys = routineKeys,
+        keys = dailyRoutineKeys,
         onMove = onMoveRoutine,
         onDragEnd = onCommitRoutineOrder
     )
@@ -224,8 +232,8 @@ fun RoutineHomeScreen(
                                 icon = Icons.Rounded.Park,
                                 contentDescription = null,
                                 swatch = PencilBox.Mint,
-                                size = 40.dp,
-                                iconSize = 22.dp
+                                size = 42.dp,
+                                iconSize = 24.dp
                             )
                             Text(
                                 text = stringResource(id = R.string.app_name),
@@ -269,25 +277,55 @@ fun RoutineHomeScreen(
                 )
             },
             floatingActionButton = {
-                SketchPrimaryButton(
-                    onClick = { onCreateRoutine(routineList.size) },
-                    fillColor = MaterialTheme.colorScheme.primary,
-                    strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    cornerRadius = 24.dp,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                    modifier = Modifier.testTag("new_routine_fab")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(id = R.string.new_routine),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    SketchPrimaryButton(
+                        onClick = { showOneTimeStarterSheet = true },
+                        fillColor = PencilBox.Tangerine.fill,
+                        strokeColor = PencilBox.Tangerine.stroke,
+                        contentColor = PencilBox.Tangerine.onFill,
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .height(60.dp)
+                            .testTag("one_time_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cookie,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(id = R.string.one_time_routine),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    SketchPrimaryButton(
+                        onClick = { onCreateRoutine(routineList.size) },
+                        fillColor = MaterialTheme.colorScheme.primary,
+                        strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .height(60.dp)
+                            .testTag("new_routine_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(id = R.string.new_routine),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -383,7 +421,7 @@ fun RoutineHomeScreen(
                                             style = MaterialTheme.typography.headlineSmall,
                                             color = MaterialTheme.colorScheme.onBackground
                                         )
-                                        if (routineList.size > 1) {
+                                        if (dailyRoutines.size > 1) {
                                             Text(
                                                 text = "Drag handle to reorder",
                                                 style = MaterialTheme.typography.bodySmall,
@@ -392,14 +430,14 @@ fun RoutineHomeScreen(
                                         }
                                     }
                                     Text(
-                                        text = "${routineList.size} saved",
+                                        text = "${dailyRoutines.size} saved",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
 
-                            if (routineList.isEmpty()) {
+                            if (dailyRoutines.isEmpty()) {
                                 item(key = "empty_routines") {
                                     Box(
                                         modifier = Modifier
@@ -434,7 +472,7 @@ fun RoutineHomeScreen(
                                                 style = MaterialTheme.typography.titleLarge
                                             )
                                             Text(
-                                                text = "Tap New Routine below to build steps with icons and chimes.",
+                                                text = "Tap New Routine or One-Time below to build steps with icons and chimes.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -443,7 +481,7 @@ fun RoutineHomeScreen(
                                 }
                             } else {
                                 items(
-                                    items = routineList,
+                                    items = dailyRoutines,
                                     key = { "routine_${it.id.ifBlank { it.title }}" }
                                 ) { routine ->
                                     val itemKey = "routine_${routine.id.ifBlank { routine.title }}"
@@ -459,7 +497,8 @@ fun RoutineHomeScreen(
 
                                     RoutineCard(
                                         routine = routine,
-                                        showDragHandle = routineList.size > 1,
+                                        customIconsByKey = customIconsByKey,
+                                        showDragHandle = dailyRoutines.size > 1,
                                         isDragging = isDragging,
                                         modifier = Modifier
                                             .then(if (!isDragging) Modifier.animateItem() else Modifier)
@@ -487,6 +526,67 @@ fun RoutineHomeScreen(
                                                 onDragCancel = { dragDropState.endDrag() }
                                             )
                                         },
+                                        onStart = {
+                                            if (!routine.targetTimeEnabled) {
+                                                onStartRoutine(routine, null)
+                                            } else {
+                                                val scheduled = todayTargetEpochMillis(
+                                                    routine.targetHour,
+                                                    routine.targetMinute
+                                                )
+                                                val diffMs = scheduled - System.currentTimeMillis()
+                                                if (diffMs in 60_000L..(3 * 3600_000L)) {
+                                                    onStartRoutine(routine, scheduled)
+                                                } else {
+                                                    routinePendingStart = routine
+                                                }
+                                            }
+                                        },
+                                        onDuplicate = { onDuplicateRoutine(routine) },
+                                        onEdit = { onEditRoutine(routine) }
+                                    )
+                                }
+                            }
+
+                            if (oneTimeRoutines.isNotEmpty()) {
+                                item(key = "one_time_section_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Bottom
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = stringResource(id = R.string.one_time_adventures),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
+                                            Text(
+                                                text = "Auto-clears when finished unless kept",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "${oneTimeRoutines.size} ready",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PencilBox.Tangerine.stroke
+                                        )
+                                    }
+                                }
+
+                                items(
+                                    items = oneTimeRoutines,
+                                    key = { "onetime_${it.id.ifBlank { it.title }}" }
+                                ) { routine ->
+                                    RoutineCard(
+                                        routine = routine,
+                                        customIconsByKey = customIconsByKey,
+                                        showDragHandle = false,
+                                        isDragging = false,
+                                        modifier = Modifier.animateItem(),
                                         onStart = {
                                             if (!routine.targetTimeEnabled) {
                                                 onStartRoutine(routine, null)
@@ -541,6 +641,22 @@ fun RoutineHomeScreen(
                 onStartWithDeadline = { deadlineMillis ->
                     routinePendingStart = null
                     onStartRoutine(pending, deadlineMillis)
+                }
+            )
+        }
+    }
+
+    if (showOneTimeStarterSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOneTimeStarterSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            OneTimeStarterSheetContent(
+                userId = currentUserId,
+                onSelectTemplate = { template ->
+                    showOneTimeStarterSheet = false
+                    onCreateOneTimeTemplate(template, routineList.size)
                 }
             )
         }
@@ -700,6 +816,7 @@ private fun GrowingTreeHeroCard(
 @Composable
 private fun RoutineCard(
     routine: Routine,
+    customIconsByKey: Map<String, CustomSketchIcon>,
     showDragHandle: Boolean,
     isDragging: Boolean,
     modifier: Modifier = Modifier,
@@ -732,6 +849,7 @@ private fun RoutineCard(
                 color = if (isDragging) MaterialTheme.colorScheme.primary else palette.stroke,
                 cornerRadius = 28.dp,
                 strokeWidth = if (isDragging) 3.dp else 2.5.dp,
+                dashed = routine.oneTime,
                 seed = routine.id.hashCode().toFloat()
             )
             .testTag("routine_card_${routine.id}")
@@ -740,7 +858,7 @@ private fun RoutineCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -755,7 +873,7 @@ private fun RoutineCard(
                     if (showDragHandle) {
                         Box(
                             modifier = dragHandleModifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .testTag("drag_routine_${routine.id}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -763,7 +881,7 @@ private fun RoutineCard(
                                 imageVector = Icons.Rounded.DragIndicator,
                                 contentDescription = "Drag to reorder ${routine.title}",
                                 tint = palette.stroke.copy(alpha = 0.72f),
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -779,8 +897,16 @@ private fun RoutineCard(
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
                         ) {
+                            if (routine.oneTime) {
+                                InfoPill(
+                                    icon = Icons.Rounded.Cookie,
+                                    text = "One-Time",
+                                    tint = PencilBox.Tangerine.stroke
+                                )
+                            }
                             InfoPill(
                                 icon = Icons.Rounded.Timer,
                                 text = TreeGrowthEngine.formatDurationHuman(routine.totalDurationSeconds),
@@ -805,32 +931,34 @@ private fun RoutineCard(
                 }
 
                 // On-time stars badge
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
-                        .pencilBorder(
-                            color = sketch.starStroke.copy(alpha = 0.65f),
-                            cornerRadius = 14.dp,
-                            strokeWidth = 1.5.dp
-                        )
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (!routine.oneTime) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                            .pencilBorder(
+                                color = sketch.starStroke.copy(alpha = 0.65f),
+                                cornerRadius = 14.dp,
+                                strokeWidth = 1.5.dp
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = "On-time completions",
-                            tint = sketch.starGold,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "${routine.onTimeCompletions}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "On-time completions",
+                                tint = sketch.starGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "${routine.onTimeCompletions}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -846,7 +974,7 @@ private fun RoutineCard(
                     Canvas(
                         modifier = Modifier
                             .matchParentSize()
-                            .padding(horizontal = 18.dp)
+                            .padding(horizontal = 20.dp)
                     ) {
                         val cy = size.height / 2f
                         drawLine(
@@ -865,19 +993,36 @@ private fun RoutineCard(
                 ) {
                     routine.segments.forEach { seg ->
                         val swatch = PencilBox.fromKey(seg.colorKey)
-                        SketchIconBadge(
-                            icon = MaterialIconCatalog.iconFor(seg.iconKey),
-                            contentDescription = seg.title,
-                            swatch = swatch,
-                            size = 42.dp,
-                            iconSize = 21.dp,
-                            dashed = seg.flexible
-                        )
+                        Box {
+                            SketchStepIconBadge(
+                                iconKey = seg.iconKey,
+                                customIconsByKey = customIconsByKey,
+                                contentDescription = seg.title,
+                                swatch = swatch,
+                                size = 46.dp,
+                                iconSize = 23.dp,
+                                dashed = seg.flexible
+                            )
+                            if (seg.isCountedFlex) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = swatch.stroke,
+                                    modifier = Modifier.align(Alignment.BottomEnd)
+                                ) {
+                                    Text(
+                                        text = "×${seg.flexUnitCount}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFFFDF7),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Action row: giant tactile Start button + Copy icon + Edit button
+            // Action row: oversized kid-friendly Start button + Copy icon + Edit button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -888,21 +1033,21 @@ private fun RoutineCard(
                     fillColor = palette.accent,
                     strokeColor = palette.stroke,
                     contentColor = Color(0xFFFFFDF7),
-                    cornerRadius = 18.dp,
+                    cornerRadius = 22.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .height(66.dp)
                         .testTag("start_routine_${routine.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(id = R.string.start_routine),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.headlineSmall
                     )
                 }
 
@@ -913,7 +1058,9 @@ private fun RoutineCard(
                     tint = palette.stroke,
                     ringColor = palette.stroke,
                     washColor = palette.accent,
-                    iconSize = 20.dp,
+                    buttonSize = 58.dp,
+                    ringSize = 50.dp,
+                    iconSize = 23.dp,
                     modifier = Modifier.testTag("copy_routine_${routine.id}")
                 )
 
@@ -922,22 +1069,22 @@ private fun RoutineCard(
                     tintColor = palette.accent,
                     strokeColor = palette.stroke,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
-                        .height(54.dp)
+                        .height(60.dp)
                         .testTag("edit_routine_${routine.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = stringResource(id = R.string.edit_routine),
                         tint = palette.stroke,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(id = R.string.edit_routine),
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.titleMedium
                     )
                 }
             }

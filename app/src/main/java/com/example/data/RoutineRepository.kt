@@ -110,6 +110,9 @@ class RoutineRepository(
     private fun routinesCollection(userId: String) =
         db.collection("users").document(userId).collection("routines")
 
+    private fun customIconsCollection(userId: String) =
+        db.collection("users").document(userId).collection("customIcons")
+
     override fun observeRoutines(userId: String): Flow<List<Routine>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/routines"
@@ -135,6 +138,33 @@ class RoutineRepository(
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
+                }
+        )
+    }
+
+    override fun observeCustomIcons(userId: String): Flow<List<CustomSketchIcon>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/customIcons"
+        emitAll(
+            customIconsCollection(uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CustomSketchIcon::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
                 }
         )
     }
@@ -207,6 +237,7 @@ class RoutineRepository(
                 "targetHour" to routine.targetHour.coerceIn(0, 23),
                 "targetMinute" to routine.targetMinute.coerceIn(0, 59),
                 "sortOrder" to routine.sortOrder.coerceIn(0, 1000),
+                "oneTime" to routine.oneTime,
                 "segments" to routine.segments.take(25).map { it.toFirestoreMap() },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -305,6 +336,66 @@ class RoutineRepository(
         }
     }
 
+    override suspend fun saveCustomIcon(
+        userId: String,
+        icon: CustomSketchIcon
+    ): Result<CustomSketchIcon> {
+        var docPath = "users/$userId/customIcons"
+        return try {
+            val uid = requireUserId(userId)
+            val validatedLabel = icon.label.trim().take(30).ifBlank { "My Drawing" }
+            val validatedStrokes = icon.strokesData.trim().take(SketchStrokeCodec.MAX_ENCODED_LENGTH)
+            require(validatedStrokes.isNotEmpty()) { "Drawing cannot be empty." }
+
+            val docId = if (icon.id.matches(Regex("^[a-zA-Z0-9_\\-]{1,30}$"))) {
+                icon.id
+            } else {
+                "drw_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            }
+            val docRef = customIconsCollection(uid).document(docId)
+            docPath = docRef.path
+
+            val payload = mapOf(
+                "userId" to uid,
+                "label" to validatedLabel,
+                "strokesData" to validatedStrokes,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            trackBackgroundSync(docRef.set(payload), OperationType.CREATE, docPath)
+            Result.success(
+                CustomSketchIcon(
+                    id = docId,
+                    userId = uid,
+                    label = validatedLabel,
+                    strokesData = validatedStrokes
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteCustomIcon(userId: String, iconId: String): Result<Unit> {
+        var docPath = "users/$userId/customIcons/$iconId"
+        return try {
+            val uid = requireUserId(userId)
+            require(iconId.isNotBlank()) { "Icon ID is required for delete" }
+            val docRef = customIconsCollection(uid).document(iconId)
+            docPath = docRef.path
+            trackBackgroundSync(docRef.delete(), OperationType.DELETE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun exportBackupJson(userId: String): Result<String> {
         val path = "users/$userId/routines"
         return try {
@@ -320,7 +411,18 @@ class RoutineRepository(
                 Routine::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
-            Result.success(RoutineBackupCodec.encode(routines))
+            val iconsQuery = customIconsCollection(uid).orderBy("createdAt", Query.Direction.DESCENDING)
+            val customIcons = try {
+                val cachedIcons = iconsQuery.get(Source.CACHE).await()
+                val snap = if (!cachedIcons.isEmpty) cachedIcons else iconsQuery.get().await()
+                snap.toObjects(
+                    CustomSketchIcon::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } catch (_: Exception) {
+                emptyList()
+            }
+            Result.success(RoutineBackupCodec.encode(routines, customIcons))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -333,8 +435,8 @@ class RoutineRepository(
         val path = "users/$userId/routines"
         return try {
             val uid = requireUserId(userId)
-            val decoded = RoutineBackupCodec.decode(json, uid)
-            decoded.chunked(400).forEach { chunk ->
+            val bundle = RoutineBackupCodec.decodeBundle(json, uid)
+            bundle.routines.chunked(400).forEach { chunk ->
                 val batch = db.batch()
                 for (routine in chunk) {
                     val validatedTitle = routine.title.trim().take(60)
@@ -345,7 +447,10 @@ class RoutineRepository(
                 }
                 trackBackgroundSync(batch.commit(), OperationType.CREATE, path)
             }
-            Result.success(decoded.size)
+            bundle.customIcons.forEach { icon ->
+                saveCustomIcon(uid, icon)
+            }
+            Result.success(bundle.routines.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -366,6 +471,7 @@ class RoutineRepository(
         "targetHour" to routine.targetHour.coerceIn(0, 23),
         "targetMinute" to routine.targetMinute.coerceIn(0, 59),
         "sortOrder" to routine.sortOrder.coerceIn(0, 1000),
+        "oneTime" to routine.oneTime,
         "onTimeCompletions" to 0,
         "totalCompletions" to 0,
         "lastCompletedOnTime" to false,

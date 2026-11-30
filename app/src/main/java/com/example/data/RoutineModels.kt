@@ -3,9 +3,128 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.util.Locale
 import java.util.UUID
+
+enum class SketchStrokeWidth(val code: String, val label: String, val widthFraction: Float) {
+    FINE("s", "Fine", 0.036f),
+    MEDIUM("m", "Medium", 0.064f),
+    CHUNKY("l", "Chunky", 0.102f);
+
+    companion object {
+        fun fromCode(code: String): SketchStrokeWidth =
+            entries.firstOrNull { it.code == code } ?: MEDIUM
+    }
+}
+
+data class SketchPoint(val x: Float, val y: Float)
+
+data class CustomSketchStroke(
+    val colorKey: String,
+    val widthCode: String = SketchStrokeWidth.MEDIUM.code,
+    val points: List<SketchPoint>
+)
+
+/**
+ * Compact string codec for vector colored-pencil strokes so custom icons serialize cleanly
+ * inside Firestore (avoiding nested arrays), local storage, and JSON backups.
+ * Format: colorKey|widthCode|x,y;x,y#colorKey|widthCode|x,y;x,y
+ */
+object SketchStrokeCodec {
+    private val ALLOWED_COLOR_KEYS = setOf(
+        "coral", "tangerine", "gold", "mint", "sky", "periwinkle", "berry", "lavender", "ink", "eraser"
+    )
+    const val MAX_ENCODED_LENGTH = 16_000
+    const val MAX_STROKES = 60
+    const val MAX_POINTS_PER_STROKE = 64
+
+    fun encode(strokes: List<CustomSketchStroke>): String {
+        val sb = StringBuilder()
+        val boundedStrokes = strokes.take(MAX_STROKES)
+        for (stroke in boundedStrokes) {
+            if (stroke.points.isEmpty()) continue
+            val color = if (stroke.colorKey in ALLOWED_COLOR_KEYS) stroke.colorKey else "ink"
+            val width = SketchStrokeWidth.fromCode(stroke.widthCode).code
+            val part = StringBuilder()
+            part.append(color).append('|').append(width).append('|')
+            val pts = downsample(stroke.points, MAX_POINTS_PER_STROKE)
+            pts.forEachIndexed { idx, pt ->
+                if (idx > 0) part.append(';')
+                val cx = pt.x.coerceIn(0f, 1f)
+                val cy = pt.y.coerceIn(0f, 1f)
+                part.append(String.format(Locale.US, "%.3f,%.3f", cx, cy))
+            }
+            if (sb.isNotEmpty() && sb.length + 1 + part.length > MAX_ENCODED_LENGTH) {
+                break
+            }
+            if (sb.isNotEmpty()) sb.append('#')
+            sb.append(part)
+        }
+        return sb.toString()
+    }
+
+    fun decode(raw: String): List<CustomSketchStroke> {
+        if (raw.isBlank()) return emptyList()
+        val result = mutableListOf<CustomSketchStroke>()
+        val chunks = raw.split('#')
+        for (chunk in chunks) {
+            if (result.size >= MAX_STROKES) break
+            val parts = chunk.split('|')
+            if (parts.size != 3) continue
+            val color = if (parts[0] in ALLOWED_COLOR_KEYS) parts[0] else "ink"
+            val width = SketchStrokeWidth.fromCode(parts[1]).code
+            val points = mutableListOf<SketchPoint>()
+            for (ptStr in parts[2].split(';')) {
+                val coords = ptStr.split(',')
+                if (coords.size != 2) continue
+                val x = coords[0].toFloatOrNull() ?: continue
+                val y = coords[1].toFloatOrNull() ?: continue
+                points.add(SketchPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+            }
+            if (points.isNotEmpty()) {
+                result.add(CustomSketchStroke(colorKey = color, widthCode = width, points = points))
+            }
+        }
+        return result
+    }
+
+    private fun downsample(points: List<SketchPoint>, maxCount: Int): List<SketchPoint> {
+        if (points.size <= maxCount) return points
+        val out = ArrayList<SketchPoint>(maxCount)
+        val step = (points.size - 1).toFloat() / (maxCount - 1).toFloat()
+        for (i in 0 until maxCount) {
+            val idx = (i * step).toInt().coerceIn(0, points.lastIndex)
+            out.add(points[idx])
+        }
+        return out
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CustomSketchIcon(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val label: String = "",
+    val strokesData: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val iconKey: String
+        get() = "$ICON_KEY_PREFIX$id"
+
+    companion object {
+        const val ICON_KEY_PREFIX = "sketch_"
+
+        fun isCustomIconKey(key: String): Boolean = key.startsWith(ICON_KEY_PREFIX)
+
+        fun iconIdFromKey(key: String): String = key.removePrefix(ICON_KEY_PREFIX)
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -16,17 +135,42 @@ data class RoutineSegment(
     val durationSeconds: Int = 180,
     val colorKey: String = "mint",
     val flexible: Boolean = false,
-    val soundCue: String = "chime"
+    val soundCue: String = "chime",
+    val flexUnitCount: Int = 1,
+    val flexUnitSeconds: Int = 0
 ) {
-    fun toFirestoreMap(): Map<String, Any> = mapOf(
-        "segmentId" to segmentId.ifBlank { UUID.randomUUID().toString() },
-        "title" to title.trim().take(40),
-        "iconKey" to iconKey.ifBlank { "star" }.take(40),
-        "durationSeconds" to durationSeconds.coerceIn(30, 3600),
-        "colorKey" to colorKey.ifBlank { "mint" }.take(30),
-        "flexible" to flexible,
-        "soundCue" to soundCue.ifBlank { "chime" }.take(30)
-    )
+    @get:Exclude
+    val isCountedFlex: Boolean
+        get() = flexible && flexUnitCount > 1 && flexUnitSeconds >= 30
+
+    @get:Exclude
+    val effectivePlannedSeconds: Int
+        get() = if (isCountedFlex) {
+            (flexUnitCount * flexUnitSeconds).coerceIn(30, 7200)
+        } else {
+            durationSeconds.coerceIn(30, 7200)
+        }
+
+    fun toFirestoreMap(): Map<String, Any> {
+        val safeUnitCount = if (flexible) flexUnitCount.coerceIn(1, 12) else 1
+        val safeUnitSeconds = if (safeUnitCount > 1) flexUnitSeconds.coerceIn(30, 3600) else 0
+        val safeDuration = if (safeUnitCount > 1 && safeUnitSeconds >= 30) {
+            (safeUnitCount * safeUnitSeconds).coerceIn(30, 7200)
+        } else {
+            durationSeconds.coerceIn(30, 7200)
+        }
+        return mapOf(
+            "segmentId" to segmentId.ifBlank { UUID.randomUUID().toString() },
+            "title" to title.trim().take(40),
+            "iconKey" to iconKey.ifBlank { "star" }.take(40),
+            "durationSeconds" to safeDuration,
+            "colorKey" to colorKey.ifBlank { "mint" }.take(30),
+            "flexible" to flexible,
+            "soundCue" to soundCue.ifBlank { "chime" }.take(30),
+            "flexUnitCount" to safeUnitCount,
+            "flexUnitSeconds" to safeUnitSeconds
+        )
+    }
 }
 
 @Keep
@@ -40,6 +184,7 @@ data class Routine(
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
     val sortOrder: Int = 0,
+    val oneTime: Boolean = false,
     val onTimeCompletions: Int = 0,
     val totalCompletions: Int = 0,
     val lastCompletedOnTime: Boolean = false,
@@ -48,9 +193,11 @@ data class Routine(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    @get:Exclude
     val totalDurationSeconds: Int
-        get() = segments.sumOf { it.durationSeconds }
+        get() = segments.sumOf { it.effectivePlannedSeconds }
 
+    @get:Exclude
     val flexibleSegmentCount: Int
         get() = segments.count { it.flexible }
 
@@ -75,6 +222,7 @@ object DefaultRoutines {
         targetHour = 8,
         targetMinute = 0,
         sortOrder = 0,
+        oneTime = false,
         onTimeCompletions = 0,
         totalCompletions = 0,
         lastCompletedOnTime = false,
@@ -153,6 +301,7 @@ object DefaultRoutines {
         targetHour = 19,
         targetMinute = 30,
         sortOrder = 1,
+        oneTime = false,
         onTimeCompletions = 0,
         totalCompletions = 0,
         lastCompletedOnTime = false,
@@ -203,40 +352,15 @@ object DefaultRoutines {
                 soundCue = "chime"
             ),
             RoutineSegment(
-                segmentId = "b_book_1",
-                title = "Book 1",
+                segmentId = "b_books",
+                title = "Books",
                 iconKey = "book",
-                durationSeconds = 240,
+                durationSeconds = 1200,
                 colorKey = "gold",
                 flexible = true,
-                soundCue = "twinkle"
-            ),
-            RoutineSegment(
-                segmentId = "b_book_2",
-                title = "Book 2",
-                iconKey = "book",
-                durationSeconds = 240,
-                colorKey = "coral",
-                flexible = true,
-                soundCue = "twinkle"
-            ),
-            RoutineSegment(
-                segmentId = "b_book_3",
-                title = "Book 3",
-                iconKey = "book",
-                durationSeconds = 240,
-                colorKey = "mint",
-                flexible = true,
-                soundCue = "twinkle"
-            ),
-            RoutineSegment(
-                segmentId = "b_book_4",
-                title = "Book 4",
-                iconKey = "book",
-                durationSeconds = 240,
-                colorKey = "periwinkle",
-                flexible = true,
-                soundCue = "twinkle"
+                soundCue = "twinkle",
+                flexUnitCount = 4,
+                flexUnitSeconds = 300
             ),
             RoutineSegment(
                 segmentId = "b_lullaby",
@@ -267,4 +391,194 @@ object DefaultRoutines {
             )
         )
     )
+}
+
+object OneTimeTemplates {
+
+    fun bakingCookies(userId: String): Routine = Routine(
+        userId = userId,
+        title = "Baking Cookies",
+        themeKey = "sunshine",
+        targetTimeEnabled = false,
+        oneTime = true,
+        segments = listOf(
+            RoutineSegment(
+                segmentId = newId("bake_wash"),
+                title = "Wash Hands",
+                iconKey = "wash_hands",
+                durationSeconds = 120,
+                colorKey = "sky",
+                flexible = false,
+                soundCue = "bubbles"
+            ),
+            RoutineSegment(
+                segmentId = newId("bake_mix"),
+                title = "Mix the Dough",
+                iconKey = "mixing_bowl",
+                durationSeconds = 600,
+                colorKey = "tangerine",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("bake_shapes"),
+                title = "Roll & Scoop",
+                iconKey = "cookie",
+                durationSeconds = 480,
+                colorKey = "gold",
+                flexible = true,
+                soundCue = "twinkle"
+            ),
+            RoutineSegment(
+                segmentId = newId("bake_oven"),
+                title = "Bake in Oven",
+                iconKey = "oven",
+                durationSeconds = 720,
+                colorKey = "coral",
+                flexible = false,
+                soundCue = "fanfare"
+            ),
+            RoutineSegment(
+                segmentId = newId("bake_cool"),
+                title = "Cool & Tidy",
+                iconKey = "tidy_up",
+                durationSeconds = 300,
+                colorKey = "mint",
+                flexible = true,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("bake_eat"),
+                title = "Eat Cookies!",
+                iconKey = "cookie",
+                durationSeconds = 300,
+                colorKey = "berry",
+                flexible = false,
+                soundCue = "fanfare"
+            )
+        )
+    )
+
+    fun artAndCrafts(userId: String): Routine = Routine(
+        userId = userId,
+        title = "Art & Crafts",
+        themeKey = "berry",
+        targetTimeEnabled = false,
+        oneTime = true,
+        segments = listOf(
+            RoutineSegment(
+                segmentId = newId("art_setup"),
+                title = "Set Up Paper",
+                iconKey = "craft_scissors",
+                durationSeconds = 180,
+                colorKey = "sky",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("art_paint"),
+                title = "Draw & Paint",
+                iconKey = "paint",
+                durationSeconds = 900,
+                colorKey = "berry",
+                flexible = true,
+                soundCue = "twinkle"
+            ),
+            RoutineSegment(
+                segmentId = newId("art_show"),
+                title = "Show & Tell",
+                iconKey = "camera",
+                durationSeconds = 180,
+                colorKey = "gold",
+                flexible = true,
+                soundCue = "twinkle"
+            ),
+            RoutineSegment(
+                segmentId = newId("art_clean"),
+                title = "Wash & Put Away",
+                iconKey = "wash_hands",
+                durationSeconds = 240,
+                colorKey = "mint",
+                flexible = false,
+                soundCue = "bubbles"
+            )
+        )
+    )
+
+    fun tidyUpBlitz(userId: String): Routine = Routine(
+        userId = userId,
+        title = "Tidy-Up Blitz",
+        themeKey = "meadow",
+        targetTimeEnabled = false,
+        oneTime = true,
+        segments = listOf(
+            RoutineSegment(
+                segmentId = newId("tidy_toys"),
+                title = "Pick Up Toys",
+                iconKey = "toys",
+                durationSeconds = 300,
+                colorKey = "mint",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("tidy_books"),
+                title = "Books on Shelf",
+                iconKey = "book",
+                durationSeconds = 180,
+                colorKey = "gold",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("tidy_laundry"),
+                title = "Clothes in Basket",
+                iconKey = "laundry",
+                durationSeconds = 180,
+                colorKey = "sky",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("tidy_dance"),
+                title = "Victory Dance",
+                iconKey = "dance",
+                durationSeconds = 120,
+                colorKey = "berry",
+                flexible = true,
+                soundCue = "fanfare"
+            )
+        )
+    )
+
+    fun blankOneTime(userId: String): Routine = Routine(
+        userId = userId,
+        title = "",
+        themeKey = "ocean",
+        targetTimeEnabled = false,
+        oneTime = true,
+        segments = listOf(
+            RoutineSegment(
+                segmentId = newId("ot_step1"),
+                title = "Get Ready",
+                iconKey = "star",
+                durationSeconds = 300,
+                colorKey = "mint",
+                flexible = false,
+                soundCue = "chime"
+            ),
+            RoutineSegment(
+                segmentId = newId("ot_step2"),
+                title = "Activity Time",
+                iconKey = "sparkle",
+                durationSeconds = 600,
+                colorKey = "gold",
+                flexible = true,
+                soundCue = "twinkle"
+            )
+        )
+    )
+
+    private fun newId(prefix: String): String =
+        "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
 }

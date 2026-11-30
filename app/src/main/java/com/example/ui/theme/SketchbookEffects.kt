@@ -23,9 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -35,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -61,45 +60,44 @@ fun SketchbookPaperBackground(
     val cornerWashBottom = if (sketch.isDark) PencilBox.Gold.fill.copy(alpha = 0.06f) else PencilBox.Gold.fill.copy(alpha = 0.10f)
     val doodleStroke = if (sketch.isDark) sketch.starGold.copy(alpha = 0.14f) else sketch.vineGreen.copy(alpha = 0.13f)
 
+    val grainColor = sketch.pencilGrain
+    val bgBrush = remember(sketch.paperBackground, sketch.paperWarm) {
+        Brush.verticalGradient(
+            colors = listOf(
+                sketch.paperBackground,
+                sketch.paperWarm.copy(alpha = 0.62f),
+                sketch.paperBackground
+            )
+        )
+    }
+
     Box(
         modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        sketch.paperBackground,
-                        sketch.paperWarm.copy(alpha = 0.62f),
-                        sketch.paperBackground
-                    )
+            .background(bgBrush)
+            .drawWithCache {
+                val topCenter = Offset(size.width * 0.88f, size.height * 0.06f)
+                val topRadius = (size.width * 0.62f).coerceAtLeast(1f)
+                val topWashBrush = Brush.radialGradient(
+                    colors = listOf(cornerWashTop, Color.Transparent),
+                    center = topCenter,
+                    radius = topRadius
                 )
-            )
-            .drawBehind {
-                // Soft pastel colored-pencil corner washes
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(cornerWashTop, Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.06f),
-                        radius = size.width * 0.62f
-                    ),
-                    radius = size.width * 0.62f,
-                    center = Offset(size.width * 0.88f, size.height * 0.06f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(cornerWashBottom, Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.92f),
-                        radius = size.width * 0.65f
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.12f, size.height * 0.92f)
+                val bottomCenter = Offset(size.width * 0.12f, size.height * 0.92f)
+                val bottomRadius = (size.width * 0.65f).coerceAtLeast(1f)
+                val bottomWashBrush = Brush.radialGradient(
+                    colors = listOf(cornerWashBottom, Color.Transparent),
+                    center = bottomCenter,
+                    radius = bottomRadius
                 )
 
-                // Cold-press paper fiber texture: fine organic tooth flecks & micro-fibers
-                val grainColor = sketch.pencilGrain
-                val step = 22.dp.toPx()
+                // Batch paper tooth flecks and micro-fibers ONCE per size change into a single Path + Point list
+                val fiberPath = Path()
+                val grainDots = ArrayList<Offset>(256)
+                val step = 30.dp.toPx().coerceAtLeast(24f)
                 var row = 0
-                var y = 10f
+                var y = 12f
                 while (y < size.height) {
-                    var x = if (row % 2 == 0) 8f else 19f
+                    var x = if (row % 2 == 0) 10f else 24f
                     var col = 0
                     while (x < size.width) {
                         val hash = (row * 73 + col * 41 + row * col * 7) and 0x1F
@@ -108,26 +106,15 @@ fun SketchbookPaperBackground(
                         val px = x + dx
                         val py = y + dy
                         if (hash % 4 == 0) {
-                            // Subtle paper fiber hairline
                             val len = (3.5f + (hash % 5)) * density * 0.45f
                             val angle = ((hash * 17) % 180) * PI / 180.0
-                            drawLine(
-                                color = grainColor.copy(alpha = grainColor.alpha * 0.75f),
-                                start = Offset(px, py),
-                                end = Offset(
-                                    px + (cos(angle) * len).toFloat(),
-                                    py + (sin(angle) * len).toFloat()
-                                ),
-                                strokeWidth = 0.8.dp.toPx(),
-                                cap = StrokeCap.Round
+                            fiberPath.moveTo(px, py)
+                            fiberPath.lineTo(
+                                px + (cos(angle) * len).toFloat(),
+                                py + (sin(angle) * len).toFloat()
                             )
                         } else {
-                            val radius = if (hash % 3 == 0) 1.25f else 0.75f
-                            drawCircle(
-                                color = grainColor,
-                                radius = radius,
-                                center = Offset(px, py)
-                            )
+                            grainDots.add(Offset(px, py))
                         }
                         x += step
                         col++
@@ -136,22 +123,21 @@ fun SketchbookPaperBackground(
                     row++
                 }
 
-                // Delicate hand-drawn doodle accents tucked subtly into margins
-                drawHandDrawnStar(
+                val fiberStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
+                val fiberColor = grainColor.copy(alpha = grainColor.alpha * 0.75f)
+                val dotStrokeWidth = 2.0f * density * 0.55f
+
+                // Pre-build margin doodles once
+                val starTopPath = buildHandDrawnStarPath(
                     center = Offset(size.width * 0.91f, size.height * 0.14f),
                     outerRadius = 9.dp.toPx(),
-                    innerRadius = 4.2.dp.toPx(),
-                    fillColor = Color.Transparent,
-                    strokeColor = doodleStroke
+                    innerRadius = 4.2.dp.toPx()
                 )
-                drawHandDrawnStar(
+                val starBottomPath = buildHandDrawnStarPath(
                     center = Offset(size.width * 0.08f, size.height * 0.79f),
                     outerRadius = 7.dp.toPx(),
-                    innerRadius = 3.2.dp.toPx(),
-                    fillColor = Color.Transparent,
-                    strokeColor = doodleStroke
+                    innerRadius = 3.2.dp.toPx()
                 )
-                // Whisper-soft hand-drawn leaf sprig in top-right margin
                 val sprigBase = Offset(size.width - 18.dp.toPx(), size.height * 0.085f)
                 val stemPath = Path().apply {
                     moveTo(sprigBase.x, sprigBase.y)
@@ -162,11 +148,26 @@ fun SketchbookPaperBackground(
                         sprigBase.y + 8.dp.toPx()
                     )
                 }
-                drawPath(
-                    path = stemPath,
-                    color = doodleStroke,
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
+                val starDoodleStroke = Stroke(width = 1.9.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+                val stemStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+
+                onDrawBehind {
+                    drawCircle(brush = topWashBrush, radius = topRadius, center = topCenter)
+                    drawCircle(brush = bottomWashBrush, radius = bottomRadius, center = bottomCenter)
+                    if (grainDots.isNotEmpty()) {
+                        drawPoints(
+                            points = grainDots,
+                            pointMode = PointMode.Points,
+                            color = grainColor,
+                            strokeWidth = dotStrokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    drawPath(path = fiberPath, color = fiberColor, style = fiberStroke)
+                    drawPath(path = starTopPath, color = doodleStroke, style = starDoodleStroke)
+                    drawPath(path = starBottomPath, color = doodleStroke, style = starDoodleStroke)
+                    drawPath(path = stemPath, color = doodleStroke, style = stemStroke)
+                }
             },
         content = content
     )
@@ -281,10 +282,9 @@ fun Modifier.pencilBorder(
     strokeWidth: Dp = 2.4.dp,
     dashed: Boolean = false,
     seed: Float = 0.7f
-): Modifier = composed {
-    if (color == Color.Transparent) return@composed this
-    this.drawWithContent {
-        drawContent()
+): Modifier {
+    if (color == Color.Transparent) return this
+    return this.drawWithCache {
         val cr = cornerRadius.toPx()
         val sw = strokeWidth.toPx()
         val pad = sw * 0.75f
@@ -305,32 +305,24 @@ fun Modifier.pencilBorder(
             phase = seed,
             overshoot = if (dashed) 0f else 4.dp.toPx()
         )
-        // Soft wax feathered under-pass
-        drawPath(
-            path = primaryPath,
-            color = color.copy(alpha = if (dashed) 0.22f else 0.26f),
-            style = Stroke(
-                width = sw * 1.85f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-                pathEffect = dashEffect
-            )
+        val underStroke = Stroke(
+            width = sw * 1.85f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = dashEffect
         )
-        // Crisp hand-drawn pigment core pass
-        drawPath(
-            path = primaryPath,
-            color = color.copy(alpha = if (dashed) 0.75f else 0.92f),
-            style = Stroke(
-                width = sw,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-                pathEffect = dashEffect
-            )
+        val coreStroke = Stroke(
+            width = sw,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = dashEffect
         )
-        // Secondary fine sketchy pencil echo pass (slightly different wobble phase)
-        if (!dashed) {
+        val underColor = color.copy(alpha = if (dashed) 0.22f else 0.26f)
+        val coreColor = color.copy(alpha = if (dashed) 0.75f else 0.92f)
+
+        val secondaryPath = if (!dashed) {
             val echoOffset = sw * 0.52f
-            val secondaryPath = buildOrganicRoundedRectPath(
+            buildOrganicRoundedRectPath(
                 left = pad + echoOffset,
                 top = pad + echoOffset * 0.6f,
                 right = size.width - pad - echoOffset * 0.7f,
@@ -340,22 +332,30 @@ fun Modifier.pencilBorder(
                 phase = seed + 2.3f,
                 overshoot = 0f
             )
-            drawPath(
-                path = secondaryPath,
-                color = color.copy(alpha = 0.36f),
-                style = Stroke(
-                    width = sw * 0.58f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
+        } else {
+            null
+        }
+        val echoStroke = Stroke(
+            width = sw * 0.58f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+        val echoColor = color.copy(alpha = 0.36f)
+
+        onDrawWithContent {
+            drawContent()
+            drawPath(path = primaryPath, color = underColor, style = underStroke)
+            drawPath(path = primaryPath, color = coreColor, style = coreStroke)
+            if (secondaryPath != null) {
+                drawPath(path = secondaryPath, color = echoColor, style = echoStroke)
+            }
         }
     }
 }
 
 /**
  * Draws a warm textured colored-pencil paper fill with soft diagonal wax-pencil shading strokes
- * and a gentle offset hand-shaded cardstock drop shadow behind the card.
+ * and a gentle offset hand-shaded cardstock drop shadow behind the card (fully cached per size).
  */
 fun Modifier.pencilWashBackground(
     paperBase: Color,
@@ -364,84 +364,101 @@ fun Modifier.pencilWashBackground(
     shadowColor: Color = Color.Transparent,
     hatchAlpha: Float = 0.14f,
     accentStripeColor: Color = Color.Transparent
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val cr = cornerRadius.toPx()
-
-    // Soft offset hand-cut cardstock shadow
-    if (shadowColor != Color.Transparent) {
-        val shadowOffset = 3.5.dp.toPx()
-        drawRoundRect(
-            color = shadowColor,
-            topLeft = Offset(shadowOffset, shadowOffset),
-            size = size,
-            cornerRadius = CornerRadius(cr, cr)
-        )
-    }
+    val cornerRad = CornerRadius(cr, cr)
+    val shadowOffset = 3.5.dp.toPx()
 
     val cardClip = Path().apply {
         addRoundRect(
             RoundRect(
                 rect = Rect(Offset.Zero, size),
-                cornerRadius = CornerRadius(cr, cr)
+                cornerRadius = cornerRad
             )
         )
     }
 
-    clipPath(cardClip) {
-        // Warm base paper surface
-        drawRect(color = paperBase)
-
-        // Subtle tinted corner watercolor/pencil blush
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    washColor.copy(alpha = hatchAlpha * 1.35f),
-                    washColor.copy(alpha = hatchAlpha * 0.45f),
-                    washColor.copy(alpha = hatchAlpha * 1.1f)
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
+    val washBrush = if (washColor != Color.Transparent && hatchAlpha > 0f) {
+        Brush.linearGradient(
+            colors = listOf(
+                washColor.copy(alpha = hatchAlpha * 1.35f),
+                washColor.copy(alpha = hatchAlpha * 0.45f),
+                washColor.copy(alpha = hatchAlpha * 1.1f)
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height)
         )
+    } else {
+        null
+    }
 
-        // Authentic diagonal colored-pencil wax shading strokes across the card
-        val spacing = 13.dp.toPx()
+    // Batch diagonal wax strokes into 2 cached Paths instead of 40+ drawLine calls per frame
+    val strongHatchPath = Path()
+    val softHatchPath = Path()
+    val hasHatch = washColor != Color.Transparent && hatchAlpha > 0f
+    if (hasHatch) {
+        val spacing = 14.dp.toPx().coerceAtLeast(12f)
         var sx = -size.height
         var idx = 0
         while (sx < size.width + size.height) {
-            val pressure = if (idx % 3 == 0) 1.0f else if (idx % 2 == 0) 0.65f else 0.42f
-            val strokeW = (2.4f + (idx % 3) * 0.9f).dp.toPx()
             val wobbleY = ((idx * 7) % 11 - 5).dp.toPx()
-            drawLine(
-                color = washColor.copy(alpha = hatchAlpha * 0.72f * pressure),
-                start = Offset(sx, size.height + wobbleY),
-                end = Offset(sx + size.height * 0.62f, wobbleY),
-                strokeWidth = strokeW,
-                cap = StrokeCap.Round
-            )
+            val target = if (idx % 2 == 0) strongHatchPath else softHatchPath
+            target.moveTo(sx, size.height + wobbleY)
+            target.lineTo(sx + size.height * 0.62f, wobbleY)
             sx += spacing
             idx++
         }
+    }
+    val strongHatchStroke = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+    val softHatchStroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+    val strongHatchColor = washColor.copy(alpha = hatchAlpha * 0.68f)
+    val softHatchColor = washColor.copy(alpha = hatchAlpha * 0.40f)
 
-        // Optional hand-colored wax ribbon stripe along the top edge
-        if (accentStripeColor != Color.Transparent) {
-            val stripeHeight = 7.dp.toPx()
-            drawRect(
-                color = accentStripeColor.copy(alpha = 0.78f),
-                topLeft = Offset.Zero,
-                size = Size(size.width, stripeHeight)
-            )
-            // Tiny cream paper-tooth breaks inside the top wax stripe
+    val stripeHeight = 7.dp.toPx()
+    val stripeToothPath = if (accentStripeColor != Color.Transparent) {
+        Path().apply {
             var tx = 6.dp.toPx()
+            val step = 14.dp.toPx().coerceAtLeast(10f)
+            val dx = 5.dp.toPx()
             while (tx < size.width) {
-                drawLine(
-                    color = paperBase.copy(alpha = 0.35f),
-                    start = Offset(tx, 0f),
-                    end = Offset(tx + 5.dp.toPx(), stripeHeight),
-                    strokeWidth = 1.6.dp.toPx(),
-                    cap = StrokeCap.Round
+                moveTo(tx, 0f)
+                lineTo(tx + dx, stripeHeight)
+                tx += step
+            }
+        }
+    } else {
+        null
+    }
+    val stripeToothStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+    val stripeFillColor = accentStripeColor.copy(alpha = 0.78f)
+    val stripeToothColor = paperBase.copy(alpha = 0.35f)
+
+    onDrawBehind {
+        if (shadowColor != Color.Transparent) {
+            drawRoundRect(
+                color = shadowColor,
+                topLeft = Offset(shadowOffset, shadowOffset),
+                size = size,
+                cornerRadius = cornerRad
+            )
+        }
+
+        clipPath(cardClip) {
+            drawRect(color = paperBase)
+            if (washBrush != null) {
+                drawRect(brush = washBrush)
+            }
+            if (hasHatch) {
+                drawPath(path = strongHatchPath, color = strongHatchColor, style = strongHatchStroke)
+                drawPath(path = softHatchPath, color = softHatchColor, style = softHatchStroke)
+            }
+            if (stripeToothPath != null) {
+                drawRect(
+                    color = stripeFillColor,
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, stripeHeight)
                 )
-                tx += 14.dp.toPx()
+                drawPath(path = stripeToothPath, color = stripeToothColor, style = stripeToothStroke)
             }
         }
     }
@@ -455,28 +472,30 @@ fun SketchDivider(
     modifier: Modifier = Modifier,
     color: Color = LocalSketchbookColors.current.barkBrown.copy(alpha = 0.25f)
 ) {
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(8.dp)
-    ) {
-        val midY = size.height / 2f
-        val path = Path().apply {
-            moveTo(2.dp.toPx(), midY)
-            val segs = 18
-            val dx = (size.width - 4.dp.toPx()) / segs
-            for (i in 1..segs) {
-                val x = 2.dp.toPx() + dx * i
-                val y = midY + sin(i * 1.25f) * 1.1.dp.toPx()
-                lineTo(x, y)
+            .drawWithCache {
+                val midY = size.height / 2f
+                val pad = 2.dp.toPx()
+                val amp = 1.1.dp.toPx()
+                val path = Path().apply {
+                    moveTo(pad, midY)
+                    val segs = 18
+                    val dx = (size.width - pad * 2f) / segs
+                    for (i in 1..segs) {
+                        val x = pad + dx * i
+                        val y = midY + sin(i * 1.25f) * amp
+                        lineTo(x, y)
+                    }
+                }
+                val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                onDrawBehind {
+                    drawPath(path = path, color = color, style = stroke)
+                }
             }
-        }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
+    )
 }
 
 /**
@@ -491,53 +510,55 @@ fun MiniPencilProgressBar(
     modifier: Modifier = Modifier
 ) {
     val clamped = progress.coerceIn(0.06f, 1f)
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(16.dp)
-    ) {
-        val r = size.height / 2f
-        val barPath = Path().apply {
-            addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(r, r)))
-        }
-        drawPath(path = barPath, color = trackColor)
+            .drawWithCache {
+                val r = size.height / 2f
+                val cornerRad = CornerRadius(r, r)
+                val barPath = Path().apply {
+                    addRoundRect(RoundRect(Rect(Offset.Zero, size), cornerRad))
+                }
+                val hatchPath = Path().apply {
+                    var sx = -size.height
+                    val step = 9.dp.toPx().coerceAtLeast(8f)
+                    while (sx < size.width + size.height) {
+                        moveTo(sx, size.height)
+                        lineTo(sx + size.height * 0.7f, 0f)
+                        sx += step
+                    }
+                }
+                val hatchStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                val hatchColor = Color.White.copy(alpha = 0.28f)
+                val outline = buildOrganicRoundedRectPath(
+                    left = 1.dp.toPx(),
+                    top = 1.dp.toPx(),
+                    right = size.width - 1.dp.toPx(),
+                    bottom = size.height - 1.dp.toPx(),
+                    cornerRadius = r,
+                    wobbleAmp = 0.55.dp.toPx(),
+                    phase = 1.2f
+                )
+                val outlineStroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val outlineColor = strokeColor.copy(alpha = 0.85f)
 
-        clipPath(barPath) {
-            val fillW = (size.width * clamped).coerceAtLeast(size.height * 0.9f)
-            val fillPath = Path().apply {
-                addRoundRect(RoundRect(0f, 0f, fillW, size.height, CornerRadius(r, r)))
-            }
-            drawPath(path = fillPath, color = fillColor)
-            clipPath(fillPath) {
-                var sx = -size.height
-                while (sx < fillW + size.height) {
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.28f),
-                        start = Offset(sx, size.height),
-                        end = Offset(sx + size.height * 0.7f, 0f),
-                        strokeWidth = 2.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                    sx += 8.dp.toPx()
+                onDrawBehind {
+                    drawPath(path = barPath, color = trackColor)
+                    clipPath(barPath) {
+                        val fillW = (size.width * clamped).coerceAtLeast(size.height * 0.9f)
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset.Zero,
+                            size = Size(fillW, size.height),
+                            cornerRadius = cornerRad
+                        )
+                        drawPath(path = hatchPath, color = hatchColor, style = hatchStroke)
+                    }
+                    drawPath(path = outline, color = outlineColor, style = outlineStroke)
                 }
             }
-        }
-
-        val outline = buildOrganicRoundedRectPath(
-            left = 1.dp.toPx(),
-            top = 1.dp.toPx(),
-            right = size.width - 1.dp.toPx(),
-            bottom = size.height - 1.dp.toPx(),
-            cornerRadius = r,
-            wobbleAmp = 0.55.dp.toPx(),
-            phase = 1.2f
-        )
-        drawPath(
-            path = outline,
-            color = strokeColor.copy(alpha = 0.85f),
-            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
+    )
 }
 
 /**
@@ -551,7 +572,8 @@ fun ColoredPencilCountdownBar(
     strokeColor: Color,
     trackColor: Color,
     isFinalWarning: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    notchCount: Int = 1
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
@@ -572,144 +594,159 @@ fun ColoredPencilCountdownBar(
     val activeFill = if (isFinalWarning) PencilBox.Coral.fill else fillColor
     val activeStroke = if (isFinalWarning) PencilBox.Coral.stroke else strokeColor
 
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
-    ) {
-        val radius = size.height / 2f
-        val barRect = Rect(Offset.Zero, size)
-        val clipBarPath = Path().apply {
-            addRoundRect(RoundRect(barRect, CornerRadius(radius, radius)))
-        }
-
-        // Paper track background
-        drawRoundRect(
-            color = trackColor,
-            cornerRadius = CornerRadius(radius, radius)
-        )
-
-        // Subtle paper hatch inside empty track
-        clipPath(clipBarPath) {
-            val emptyHatchSpacing = 13.dp.toPx()
-            var hx = -size.height
-            while (hx < size.width + size.height) {
-                drawLine(
-                    color = activeStroke.copy(alpha = 0.10f),
-                    start = Offset(hx, size.height),
-                    end = Offset(hx + size.height * 0.7f, 0f),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                hx += emptyHatchSpacing
-            }
-
-            // Filled colored-pencil bar with diagonal wax-crayon shading lines
-            val fillWidth = (size.width * animatedProgress).coerceAtLeast(
-                if (animatedProgress > 0.005f) size.height * 0.55f else 0f
-            )
-            if (fillWidth > 0f) {
-                val fillPath = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            left = 0f,
-                            top = 0f,
-                            right = fillWidth,
-                            bottom = size.height,
-                            cornerRadius = CornerRadius(radius, radius)
-                        )
-                    )
+            .height(48.dp)
+            .drawWithCache {
+                val radius = size.height / 2f
+                val cornerRad = CornerRadius(radius, radius)
+                val clipBarPath = Path().apply {
+                    addRoundRect(RoundRect(Rect(Offset.Zero, size), cornerRad))
                 }
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            activeFill,
-                            activeFill.copy(alpha = 0.88f)
-                        ),
-                        startX = 0f,
-                        endX = fillWidth
-                    )
-                )
-
-                // Diagonal colored-pencil strokes across the filled bar
-                clipPath(fillPath) {
-                    val strokeGap = 10.dp.toPx()
-                    var sx = -size.height
-                    while (sx < fillWidth + size.height) {
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.25f),
-                            start = Offset(sx, size.height),
-                            end = Offset(sx + size.height * 0.65f, 0f),
-                            strokeWidth = 3.5.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = activeStroke.copy(alpha = 0.20f),
-                            start = Offset(sx + 5.dp.toPx(), size.height),
-                            end = Offset(sx + 5.dp.toPx() + size.height * 0.65f, 0f),
-                            strokeWidth = 2.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        sx += strokeGap
+                val emptyHatchPath = Path().apply {
+                    val emptyHatchSpacing = 14.dp.toPx().coerceAtLeast(12f)
+                    var hx = -size.height
+                    while (hx < size.width + size.height) {
+                        moveTo(hx, size.height)
+                        lineTo(hx + size.height * 0.7f, 0f)
+                        hx += emptyHatchSpacing
                     }
-                    // Soft top wax highlight
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.40f),
-                        start = Offset(radius * 0.5f, size.height * 0.22f),
-                        end = Offset((fillWidth - radius * 0.5f).coerceAtLeast(radius * 0.5f), size.height * 0.22f),
-                        strokeWidth = 4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
                 }
+                val emptyHatchStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                val emptyHatchColor = activeStroke.copy(alpha = 0.10f)
 
-                // Playful dancing pencil-dot marker at leading edge
-                val dotCenterX = (fillWidth - radius * 0.45f).coerceIn(radius * 0.45f, size.width - radius * 0.45f)
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.92f),
-                    radius = 7.dp.toPx() * edgePulse,
-                    center = Offset(dotCenterX, size.height / 2f)
+                val fillLightHatch = Path()
+                val fillDarkHatch = Path()
+                val strokeGap = 11.dp.toPx().coerceAtLeast(10f)
+                val shift = 5.dp.toPx()
+                var sx = -size.height
+                while (sx < size.width + size.height) {
+                    fillLightHatch.moveTo(sx, size.height)
+                    fillLightHatch.lineTo(sx + size.height * 0.65f, 0f)
+                    fillDarkHatch.moveTo(sx + shift, size.height)
+                    fillDarkHatch.lineTo(sx + shift + size.height * 0.65f, 0f)
+                    sx += strokeGap
+                }
+                val fillLightStroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                val fillDarkStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                val fillLightColor = Color.White.copy(alpha = 0.25f)
+                val fillDarkColor = activeStroke.copy(alpha = 0.20f)
+                val fillBrush = Brush.horizontalGradient(
+                    colors = listOf(activeFill, activeFill.copy(alpha = 0.88f)),
+                    startX = 0f,
+                    endX = size.width.coerceAtLeast(1f)
                 )
-                drawCircle(
-                    color = activeStroke,
-                    radius = 3.5.dp.toPx(),
-                    center = Offset(dotCenterX, size.height / 2f)
+
+                val sw = 2.6.dp.toPx()
+                val organicBar = buildOrganicRoundedRectPath(
+                    left = sw * 0.5f,
+                    top = sw * 0.5f,
+                    right = size.width - sw * 0.5f,
+                    bottom = size.height - sw * 0.5f,
+                    cornerRadius = radius,
+                    wobbleAmp = 0.85.dp.toPx(),
+                    phase = 0.6f,
+                    overshoot = 4.dp.toPx()
                 )
+                val echoBar = buildOrganicRoundedRectPath(
+                    left = sw * 1.1f,
+                    top = sw * 0.4f,
+                    right = size.width - sw * 1.0f,
+                    bottom = size.height - sw * 0.9f,
+                    cornerRadius = radius,
+                    wobbleAmp = 1.0.dp.toPx(),
+                    phase = 2.9f
+                )
+                val barStroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val echoStroke = Stroke(width = sw * 0.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val barStrokeColor = activeStroke.copy(alpha = 0.92f)
+                val echoStrokeColor = activeStroke.copy(alpha = 0.36f)
+                val notchDash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                val notchWhiteWidth = 4.dp.toPx()
+                val notchStrokeWidth = 2.dp.toPx()
+                val notchInset = 4.dp.toPx()
+                val topHighlightWidth = 4.dp.toPx()
+                val outerDotBase = 7.dp.toPx()
+                val innerDotRadius = 3.5.dp.toPx()
+
+                onDrawBehind {
+                    drawRoundRect(color = trackColor, cornerRadius = cornerRad)
+
+                    clipPath(clipBarPath) {
+                        drawPath(path = emptyHatchPath, color = emptyHatchColor, style = emptyHatchStroke)
+
+                        val fillWidth = (size.width * animatedProgress).coerceAtLeast(
+                            if (animatedProgress > 0.005f) size.height * 0.55f else 0f
+                        )
+                        if (fillWidth > 0f) {
+                            val fillPath = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        left = 0f,
+                                        top = 0f,
+                                        right = fillWidth,
+                                        bottom = size.height,
+                                        cornerRadius = cornerRad
+                                    )
+                                )
+                            }
+                            drawPath(path = fillPath, brush = fillBrush)
+
+                            clipPath(fillPath) {
+                                drawPath(path = fillLightHatch, color = fillLightColor, style = fillLightStroke)
+                                drawPath(path = fillDarkHatch, color = fillDarkColor, style = fillDarkStroke)
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.40f),
+                                    start = Offset(radius * 0.5f, size.height * 0.22f),
+                                    end = Offset((fillWidth - radius * 0.5f).coerceAtLeast(radius * 0.5f), size.height * 0.22f),
+                                    strokeWidth = topHighlightWidth,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+
+                            val dotCenterX = (fillWidth - radius * 0.45f)
+                                .coerceIn(radius * 0.45f, size.width - radius * 0.45f)
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.92f),
+                                radius = outerDotBase * edgePulse,
+                                center = Offset(dotCenterX, size.height / 2f)
+                            )
+                            drawCircle(
+                                color = activeStroke,
+                                radius = innerDotRadius,
+                                center = Offset(dotCenterX, size.height / 2f)
+                            )
+                        }
+
+                        if (notchCount > 1) {
+                            val safeNotches = notchCount.coerceAtMost(12)
+                            for (i in 1 until safeNotches) {
+                                val nx = size.width * (i.toFloat() / safeNotches.toFloat())
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    start = Offset(nx, notchInset),
+                                    end = Offset(nx, size.height - notchInset),
+                                    strokeWidth = notchWhiteWidth,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = activeStroke.copy(alpha = 0.85f),
+                                    start = Offset(nx, notchInset),
+                                    end = Offset(nx, size.height - notchInset),
+                                    strokeWidth = notchStrokeWidth,
+                                    cap = StrokeCap.Round,
+                                    pathEffect = notchDash
+                                )
+                            }
+                        }
+                    }
+
+                    drawPath(path = organicBar, color = barStrokeColor, style = barStroke)
+                    drawPath(path = echoBar, color = echoStrokeColor, style = echoStroke)
+                }
             }
-        }
-
-        // Organic hand-sketched double colored-pencil border around the bar
-        val sw = 2.6.dp.toPx()
-        val organicBar = buildOrganicRoundedRectPath(
-            left = sw * 0.5f,
-            top = sw * 0.5f,
-            right = size.width - sw * 0.5f,
-            bottom = size.height - sw * 0.5f,
-            cornerRadius = radius,
-            wobbleAmp = 0.85.dp.toPx(),
-            phase = 0.6f,
-            overshoot = 4.dp.toPx()
-        )
-        drawPath(
-            path = organicBar,
-            color = activeStroke.copy(alpha = 0.92f),
-            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        val echoBar = buildOrganicRoundedRectPath(
-            left = sw * 1.1f,
-            top = sw * 0.4f,
-            right = size.width - sw * 1.0f,
-            bottom = size.height - sw * 0.9f,
-            cornerRadius = radius,
-            wobbleAmp = 1.0.dp.toPx(),
-            phase = 2.9f
-        )
-        drawPath(
-            path = echoBar,
-            color = activeStroke.copy(alpha = 0.36f),
-            style = Stroke(width = sw * 0.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
+    )
 }
 
 /**
@@ -972,13 +1009,11 @@ fun TreeCanopyStarOverlay(
     }
 }
 
-fun DrawScope.drawHandDrawnStar(
+fun buildHandDrawnStarPath(
     center: Offset,
     outerRadius: Float,
-    innerRadius: Float,
-    fillColor: Color,
-    strokeColor: Color
-) {
+    innerRadius: Float
+): Path {
     val path = Path()
     val points = 5
     for (i in 0 until points * 2) {
@@ -989,6 +1024,17 @@ fun DrawScope.drawHandDrawnStar(
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
+    return path
+}
+
+fun DrawScope.drawHandDrawnStar(
+    center: Offset,
+    outerRadius: Float,
+    innerRadius: Float,
+    fillColor: Color,
+    strokeColor: Color
+) {
+    val path = buildHandDrawnStarPath(center, outerRadius, innerRadius)
     if (fillColor != Color.Transparent) {
         drawPath(path = path, color = fillColor)
     }

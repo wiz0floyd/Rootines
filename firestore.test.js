@@ -25,6 +25,8 @@ function validSegment(overrides = {}) {
     colorKey: "sky",
     flexible: false,
     soundCue: "chime",
+    flexUnitCount: 1,
+    flexUnitSeconds: 0,
     ...overrides,
   };
 }
@@ -39,21 +41,36 @@ function validRoutineCreatePayload(userId, nowOffsetMs = 5000, overrides = {}) {
     targetHour: 19,
     targetMinute: 30,
     sortOrder: 1,
+    oneTime: false,
     onTimeCompletions: 0,
     totalCompletions: 0,
     lastCompletedOnTime: false,
     segments: [
       validSegment(),
       validSegment({
-        segmentId: "seg_book_1",
-        title: "Book 1",
+        segmentId: "seg_books",
+        title: "Books",
         iconKey: "book",
-        durationSeconds: 240,
+        durationSeconds: 1200,
         colorKey: "gold",
         flexible: true,
         soundCue: "twinkle",
+        flexUnitCount: 4,
+        flexUnitSeconds: 300,
       }),
     ],
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validCustomIconPayload(userId, nowOffsetMs = 5000, overrides = {}) {
+  const ts = new Date(Date.now() - nowOffsetMs);
+  return {
+    userId,
+    label: "Cookie",
+    strokesData: "tangerine|m|0.200,0.300;0.500,0.500;0.800,0.300",
     createdAt: ts,
     updatedAt: ts,
     ...overrides,
@@ -84,7 +101,7 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user: cannot list, get, create, update, or delete routines", async () => {
+test("Unauthenticated user: cannot list, get, create, update, or delete routines or customIcons", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("routines").get()
@@ -97,9 +114,20 @@ test("Unauthenticated user: cannot list, get, create, update, or delete routines
       .doc("routine_1")
       .set(validRoutineCreatePayload(ALICE_UID))
   );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("customIcons").get()
+  );
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("customIcons")
+      .doc("drw_cookie1")
+      .set(validCustomIconPayload(ALICE_UID))
+  );
 });
 
-test("Authenticated owner: valid create, list, get, edit update, completion update, and delete succeed", async () => {
+test("Authenticated owner: valid create (with oneTime & counted flex), list, get, edit update, completion update, and delete succeed", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const routineRef = aliceDb
     .collection("users")
@@ -108,7 +136,9 @@ test("Authenticated owner: valid create, list, get, edit update, completion upda
     .doc("bedtime_1");
 
   // 1. Create (mirrors Kotlin RoutineRepository.createRoutine payload — no "id" key)
-  await assertSucceeds(routineRef.set(validRoutineCreatePayload(ALICE_UID)));
+  await assertSucceeds(
+    routineRef.set(validRoutineCreatePayload(ALICE_UID, 5000, { oneTime: true }))
+  );
 
   // 2. List & Get (mirrors Kotlin RoutineRepository.observeRoutines query)
   await assertSucceeds(
@@ -121,7 +151,7 @@ test("Authenticated owner: valid create, list, get, edit update, completion upda
   );
   await assertSucceeds(routineRef.get());
 
-  // 3. Action 1: Edit routine definition (preserves createdAt, userId, counters)
+  // 3. Action 1: Edit routine definition & promote oneTime -> false
   await assertSucceeds(
     routineRef.update({
       title: "Cozy Bedtime",
@@ -130,8 +160,16 @@ test("Authenticated owner: valid create, list, get, edit update, completion upda
       targetHour: 20,
       targetMinute: 0,
       sortOrder: 0,
+      oneTime: false,
       segments: [
-        validSegment({ title: "Brush Teeth", iconKey: "brush_teeth" }),
+        validSegment({
+          title: "Books",
+          iconKey: "sketch_drw_cookie1",
+          durationSeconds: 1500,
+          flexible: true,
+          flexUnitCount: 5,
+          flexUnitSeconds: 300,
+        }),
       ],
       updatedAt: new Date(Date.now() - 1000),
     })
@@ -161,6 +199,66 @@ test("Authenticated owner: valid create, list, get, edit update, completion upda
 
   // 6. Delete
   await assertSucceeds(routineRef.delete());
+});
+
+test("Authenticated owner: customIcons create, list, get, update, and delete succeed; cross-user blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const iconRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("customIcons")
+    .doc("drw_cookie1");
+
+  await assertSucceeds(iconRef.set(validCustomIconPayload(ALICE_UID)));
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("customIcons")
+      .orderBy("createdAt", "desc")
+      .get()
+  );
+  await assertSucceeds(iconRef.get());
+  await assertSucceeds(
+    iconRef.update({
+      label: "Choco Cookie",
+      strokesData: "coral|l|0.100,0.100;0.900,0.900",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob cannot read, update, or delete Alice's custom icon
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bobRef = bobDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("customIcons")
+    .doc("drw_cookie1");
+  await assertFails(bobRef.get());
+  await assertFails(bobRef.delete());
+
+  // Reject ghost keys and empty strokesData on customIcons
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("customIcons")
+      .doc("drw_bad")
+      .set({
+        ...validCustomIconPayload(ALICE_UID),
+        extraKey: "nope",
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("customIcons")
+      .doc("drw_empty")
+      .set(validCustomIconPayload(ALICE_UID, 5000, { strokesData: "" }))
+  );
+
+  await assertSucceeds(iconRef.delete());
 });
 
 test("Cross-user isolation: Bob cannot list, get, create, update, or delete Alice's routines", async () => {
@@ -233,6 +331,15 @@ test("Security & schema validation: rejects ghost keys, @DocumentId id key, futu
   await assertFails(
     col.doc("empty_segs").set(
       validRoutineCreatePayload(ALICE_UID, 5000, { segments: [] })
+    )
+  );
+
+  // Reject out-of-bounds flexUnitCount
+  await assertFails(
+    col.doc("bad_flex_count").set(
+      validRoutineCreatePayload(ALICE_UID, 5000, {
+        segments: [validSegment({ flexUnitCount: 99, flexUnitSeconds: 300 })],
+      })
     )
   );
 
