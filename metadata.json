@@ -1,0 +1,6 @@
+{
+  "name": "Rootines",
+  "description": "Colored-pencil growing-tree visual routine timer for toddlers with customizable segments, Material icons, playful chimes, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
