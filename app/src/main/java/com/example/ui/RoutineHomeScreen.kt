@@ -2,11 +2,14 @@ package com.example.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +36,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Park
@@ -42,16 +47,11 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,26 +70,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.Routine
 import com.example.domain.MaterialIconCatalog
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
-import com.example.domain.TreeStage
 import com.example.ui.theme.LocalSketchbookColors
+import com.example.ui.theme.MiniPencilProgressBar
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.RoutinePalettes
+import com.example.ui.theme.SketchIconBadge
+import com.example.ui.theme.SketchIconButton
+import com.example.ui.theme.SketchPrimaryButton
+import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.TreeCanopyStarOverlay
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -117,16 +131,22 @@ fun RoutineHomeScreen(
     onSignOut: () -> Unit,
     onStartRoutine: (Routine, Long?) -> Unit,
     onEditRoutine: (Routine) -> Unit,
+    onDuplicateRoutine: (Routine) -> Unit,
+    onMoveRoutine: (Int, Int) -> Unit,
+    onCommitRoutineOrder: () -> Unit,
     onCreateRoutine: (Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val sketch = LocalSketchbookColors.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
     var showSyncBackupSheet by remember { mutableStateOf(false) }
     var showTreeGardenSheet by remember { mutableStateOf(false) }
     var routinePendingStart by remember { mutableStateOf<Routine?>(null) }
 
-    // Zero-permission Storage Access Framework (SAF) launcher to save JSON backup
     val exportDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -144,15 +164,10 @@ fun RoutineHomeScreen(
                     } ?: error("Unable to open destination file.")
                 }
             }
-            if (writeResult.isSuccess) {
-                onShowMessage("Backup file saved!")
-            } else {
-                onShowMessage("Could not save backup file.")
-            }
+            onShowMessage(if (writeResult.isSuccess) "Backup file saved!" else "Could not save backup file.")
         }
     }
 
-    // Zero-permission SAF launcher to restore JSON backup
     val importDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -180,6 +195,15 @@ fun RoutineHomeScreen(
     }
 
     val routineList = (routinesState as? UiState.Success)?.data ?: emptyList()
+    val routineKeys = remember(routineList) {
+        routineList.map { "routine_${it.id.ifBlank { it.title }}" }
+    }
+    val dragDropState = rememberLazyColumnDragDropState(
+        listState = listState,
+        keys = routineKeys,
+        onMove = onMoveRoutine,
+        onDragEnd = onCommitRoutineOrder
+    )
 
     SketchbookPaperBackground(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -188,28 +212,19 @@ fun RoutineHomeScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent
-                    ),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Park,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
+                            SketchIconBadge(
+                                icon = Icons.Rounded.Park,
+                                contentDescription = null,
+                                swatch = PencilBox.Mint,
+                                size = 40.dp,
+                                iconSize = 22.dp
+                            )
                             Text(
                                 text = stringResource(id = R.string.app_name),
                                 style = MaterialTheme.typography.headlineMedium,
@@ -218,53 +233,52 @@ fun RoutineHomeScreen(
                         }
                     },
                     actions = {
-                        IconButton(
+                        SketchIconButton(
                             onClick = onToggleTheme,
+                            icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (isDarkTheme) {
+                                stringResource(id = R.string.daylight_mode)
+                            } else {
+                                stringResource(id = R.string.bedtime_dark_mode)
+                            },
+                            tint = if (isDarkTheme) sketch.starGold else sketch.barkBrown,
+                            ringColor = if (isDarkTheme) sketch.starGold else sketch.barkBrown,
+                            washColor = if (isDarkTheme) sketch.starGold else PencilBox.Gold.fill,
                             modifier = Modifier.testTag("toggle_theme_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = if (isDarkTheme) {
-                                    stringResource(id = R.string.daylight_mode)
-                                } else {
-                                    stringResource(id = R.string.bedtime_dark_mode)
-                                },
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                        IconButton(
+                        )
+                        SketchIconButton(
                             onClick = { showSyncBackupSheet = true },
+                            icon = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.SaveAlt,
+                            contentDescription = stringResource(id = R.string.sync_and_backup),
+                            tint = if (isCloudMode) MaterialTheme.colorScheme.primary else sketch.barkBrown,
+                            ringColor = if (isCloudMode) sketch.vineGreen else sketch.barkBrown,
+                            washColor = if (isCloudMode) PencilBox.Mint.fill else PencilBox.Sky.fill,
                             modifier = Modifier.testTag("sync_backup_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.SaveAlt,
-                                contentDescription = stringResource(id = R.string.sync_and_backup),
-                                tint = if (isCloudMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
-                            )
-                        }
+                        )
                     }
                 )
             },
             floatingActionButton = {
-                ExtendedFloatingActionButton(
+                SketchPrimaryButton(
                     onClick = { onCreateRoutine(routineList.size) },
-                    containerColor = MaterialTheme.colorScheme.primary,
+                    fillColor = MaterialTheme.colorScheme.primary,
+                    strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.testTag("new_routine_fab"),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(id = R.string.new_routine),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                )
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    modifier = Modifier.testTag("new_routine_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(id = R.string.new_routine),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
@@ -285,7 +299,7 @@ fun RoutineHomeScreen(
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Opening your sketchbook…",
+                                text = "Growing your routines…",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -298,19 +312,27 @@ fun RoutineHomeScreen(
                                 .widthIn(max = 520.dp)
                                 .fillMaxWidth()
                                 .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier.fillMaxWidth()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pencilWashBackground(
+                                        paperBase = MaterialTheme.colorScheme.errorContainer,
+                                        washColor = MaterialTheme.colorScheme.error,
+                                        cornerRadius = 24.dp,
+                                        hatchAlpha = 0.08f
+                                    )
+                                    .pencilBorder(
+                                        color = MaterialTheme.colorScheme.error,
+                                        cornerRadius = 24.dp
+                                    )
+                                    .padding(20.dp)
                             ) {
                                 Text(
                                     text = routinesState.message,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(20.dp)
+                                    color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         }
@@ -318,6 +340,7 @@ fun RoutineHomeScreen(
 
                     is UiState.Success -> {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier
                                 .widthIn(max = 680.dp)
                                 .fillMaxSize(),
@@ -325,7 +348,7 @@ fun RoutineHomeScreen(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 8.dp,
-                                bottom = 104.dp
+                                bottom = 108.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
@@ -342,13 +365,22 @@ fun RoutineHomeScreen(
                                         .fillMaxWidth()
                                         .padding(horizontal = 4.dp, vertical = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.Bottom
                                 ) {
-                                    Text(
-                                        text = "Daily Routines",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
+                                    Column {
+                                        Text(
+                                            text = "Daily Routines",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        if (routineList.size > 1) {
+                                            Text(
+                                                text = "Drag handle to reorder",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = "${routineList.size} saved",
                                         style = MaterialTheme.typography.labelMedium,
@@ -359,34 +391,40 @@ fun RoutineHomeScreen(
 
                             if (routineList.isEmpty()) {
                                 item(key = "empty_routines") {
-                                    Surface(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .pencilWashBackground(
+                                                paperBase = MaterialTheme.colorScheme.surface,
+                                                washColor = PencilBox.Mint.fill,
+                                                cornerRadius = 26.dp,
+                                                hatchAlpha = 0.08f
+                                            )
                                             .pencilBorder(
                                                 color = MaterialTheme.colorScheme.outline,
                                                 cornerRadius = 26.dp,
                                                 dashed = true
-                                            ),
-                                        shape = RoundedCornerShape(26.dp),
-                                        color = MaterialTheme.colorScheme.surface
+                                            )
+                                            .padding(28.dp)
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(28.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Park,
+                                            SketchIconBadge(
+                                                icon = Icons.Rounded.Park,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(48.dp)
+                                                swatch = PencilBox.Mint,
+                                                size = 64.dp,
+                                                iconSize = 36.dp
                                             )
                                             Text(
                                                 text = "Plant your first routine!",
                                                 style = MaterialTheme.typography.titleLarge
                                             )
                                             Text(
-                                                text = "Tap New Routine below to build steps with fun icons and chimes.",
+                                                text = "Tap New Routine below to build steps with icons and chimes.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -394,9 +432,51 @@ fun RoutineHomeScreen(
                                     }
                                 }
                             } else {
-                                items(routineList, key = { it.id.ifBlank { it.title } }) { routine ->
+                                items(
+                                    items = routineList,
+                                    key = { "routine_${it.id.ifBlank { it.title }}" }
+                                ) { routine ->
+                                    val itemKey = "routine_${routine.id.ifBlank { routine.title }}"
+                                    val isDragging = dragDropState.draggingKey == itemKey
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (isDragging) 1.025f else 1f,
+                                        label = "routine_drag_scale"
+                                    )
+                                    val elevation by animateDpAsState(
+                                        targetValue = if (isDragging) 14.dp else 0.dp,
+                                        label = "routine_drag_elevation"
+                                    )
+
                                     RoutineCard(
                                         routine = routine,
+                                        showDragHandle = routineList.size > 1,
+                                        isDragging = isDragging,
+                                        modifier = Modifier
+                                            .then(if (!isDragging) Modifier.animateItem() else Modifier)
+                                            .zIndex(if (isDragging) 10f else 0f)
+                                            .graphicsLayer {
+                                                translationY = if (isDragging) dragDropState.draggingOffsetY else 0f
+                                                scaleX = scale
+                                                scaleY = scale
+                                                shadowElevation = elevation.toPx()
+                                            },
+                                        dragHandleModifier = Modifier.pointerInput(itemKey) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    dragDropState.startDrag(itemKey)
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val swapped = dragDropState.dragBy(dragAmount.y)
+                                                    if (swapped) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                },
+                                                onDragEnd = { dragDropState.endDrag() },
+                                                onDragCancel = { dragDropState.endDrag() }
+                                            )
+                                        },
                                         onStart = {
                                             if (!routine.targetTimeEnabled) {
                                                 onStartRoutine(routine, null)
@@ -406,8 +486,6 @@ fun RoutineHomeScreen(
                                                     routine.targetMinute
                                                 )
                                                 val diffMs = scheduled - System.currentTimeMillis()
-                                                // If within 3 hours before scheduled goal, launch directly;
-                                                // otherwise let parent pick today's target or start fresh for now
                                                 if (diffMs in 60_000L..(3 * 3600_000L)) {
                                                     onStartRoutine(routine, scheduled)
                                                 } else {
@@ -415,6 +493,7 @@ fun RoutineHomeScreen(
                                                 }
                                             }
                                         },
+                                        onDuplicate = { onDuplicateRoutine(routine) },
                                         onEdit = { onEditRoutine(routine) }
                                     )
                                 }
@@ -494,20 +573,27 @@ private fun GrowingTreeHeroCard(
         animationSpec = tween(600),
         label = "tree_stage_progress"
     )
+    val shadowColor = if (sketch.isDark) Color(0x55080A12) else sketch.vineGreen.copy(alpha = 0.16f)
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .pencilWashBackground(
+                paperBase = MaterialTheme.colorScheme.surface,
+                washColor = PencilBox.Mint.fill,
+                cornerRadius = 28.dp,
+                shadowColor = shadowColor,
+                hatchAlpha = if (sketch.isDark) 0.13f else 0.11f
+            )
             .clip(RoundedCornerShape(28.dp))
             .clickable(onClick = onClick)
             .pencilBorder(
                 color = sketch.vineGreen,
                 cornerRadius = 28.dp,
-                strokeWidth = 2.5.dp
+                strokeWidth = 2.5.dp,
+                seed = 0.4f
             )
-            .testTag("growing_tree_hero_card"),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surface
+            .testTag("growing_tree_hero_card")
     ) {
         Row(
             modifier = Modifier
@@ -516,16 +602,17 @@ private fun GrowingTreeHeroCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Framed colored-pencil growing tree illustration with live twinkling canopy stars
+            // Storybook framed tree illustration with twinkling canopy stars
             Box(
                 modifier = Modifier
                     .size(116.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(Color(0xFFFBF6E9))
                     .pencilBorder(
-                        color = sketch.barkBrown.copy(alpha = 0.45f),
+                        color = sketch.barkBrown.copy(alpha = 0.65f),
                         cornerRadius = 22.dp,
-                        strokeWidth = 2.dp
+                        strokeWidth = 2.dp,
+                        seed = 2.2f
                     )
             ) {
                 Image(
@@ -544,34 +631,29 @@ private fun GrowingTreeHeroCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = sketch.starStroke,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(
-                                    id = R.string.on_time_count_format,
-                                    treeState.totalOnTimeCompletions
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = sketch.starStroke,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                id = R.string.on_time_count_format,
+                                treeState.totalOnTimeCompletions
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
                     }
                 }
 
@@ -593,22 +675,12 @@ private fun GrowingTreeHeroCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Colored-pencil growth bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animatedProgress.coerceAtLeast(0.06f))
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(sketch.vineGreen)
-                    )
-                }
+                MiniPencilProgressBar(
+                    progress = animatedProgress,
+                    fillColor = PencilBox.Mint.fill,
+                    strokeColor = sketch.vineGreen,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
             }
         }
     }
@@ -617,29 +689,46 @@ private fun GrowingTreeHeroCard(
 @Composable
 private fun RoutineCard(
     routine: Routine,
+    showDragHandle: Boolean,
+    isDragging: Boolean,
+    modifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
     onStart: () -> Unit,
+    onDuplicate: () -> Unit,
     onEdit: () -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
     val palette = RoutinePalettes.fromKey(routine.themeKey)
-    val cardBg = if (sketch.isDark) palette.surfaceDark else palette.surfaceLight
+    val cardBase = if (sketch.isDark) palette.surfaceDark else palette.surfaceLight
+    val shadowColor = if (sketch.isDark) {
+        Color(0x55080A12)
+    } else {
+        palette.stroke.copy(alpha = if (isDragging) 0.28f else 0.16f)
+    }
 
-    Surface(
-        modifier = Modifier
+    Box(
+        modifier = modifier
             .fillMaxWidth()
-            .pencilBorder(
-                color = palette.stroke,
+            .pencilWashBackground(
+                paperBase = cardBase,
+                washColor = palette.accent,
                 cornerRadius = 28.dp,
-                strokeWidth = 2.5.dp
+                shadowColor = shadowColor,
+                hatchAlpha = if (sketch.isDark) 0.16f else 0.14f,
+                accentStripeColor = palette.accent
             )
-            .testTag("routine_card_${routine.id}"),
-        shape = RoundedCornerShape(28.dp),
-        color = cardBg
+            .pencilBorder(
+                color = if (isDragging) MaterialTheme.colorScheme.primary else palette.stroke,
+                cornerRadius = 28.dp,
+                strokeWidth = if (isDragging) 3.dp else 2.5.dp,
+                seed = routine.id.hashCode().toFloat()
+            )
+            .testTag("routine_card_${routine.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -647,46 +736,76 @@ private fun RoutineCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = routine.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        InfoPill(
-                            icon = Icons.Rounded.Timer,
-                            text = TreeGrowthEngine.formatDurationHuman(routine.totalDurationSeconds),
-                            tint = palette.stroke
-                        )
-                        if (routine.targetTimeEnabled) {
-                            InfoPill(
-                                icon = Icons.Rounded.Schedule,
-                                text = "By ${routine.formattedTargetTime()}",
-                                tint = palette.stroke
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (showDragHandle) {
+                        Box(
+                            modifier = dragHandleModifier
+                                .size(38.dp)
+                                .testTag("drag_routine_${routine.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = "Drag to reorder ${routine.title}",
+                                tint = palette.stroke.copy(alpha = 0.72f),
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        if (routine.flexibleSegmentCount > 0) {
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = routine.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             InfoPill(
-                                icon = Icons.Rounded.AutoStories,
-                                text = "${routine.flexibleSegmentCount} flex",
-                                tint = PencilBox.Lavender.stroke
+                                icon = Icons.Rounded.Timer,
+                                text = TreeGrowthEngine.formatDurationHuman(routine.totalDurationSeconds),
+                                tint = palette.stroke
                             )
+                            if (routine.targetTimeEnabled) {
+                                InfoPill(
+                                    icon = Icons.Rounded.Schedule,
+                                    text = "By ${routine.formattedTargetTime()}",
+                                    tint = palette.stroke
+                                )
+                            }
+                            if (routine.flexibleSegmentCount > 0) {
+                                InfoPill(
+                                    icon = Icons.Rounded.AutoStories,
+                                    text = "${routine.flexibleSegmentCount} flex",
+                                    tint = PencilBox.Lavender.stroke
+                                )
+                            }
                         }
                     }
                 }
 
                 // On-time stars badge
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .pencilBorder(
+                            color = sketch.starStroke.copy(alpha = 0.65f),
+                            cornerRadius = 14.dp,
+                            strokeWidth = 1.5.dp
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -705,55 +824,64 @@ private fun RoutineCard(
                 }
             }
 
-            // Colorful Material icon preview trail
-            Row(
+            // Stepping-stone icon trail connected by a delicate dotted pencil path
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentAlignment = Alignment.CenterStart
             ) {
-                routine.segments.forEach { seg ->
-                    val swatch = PencilBox.fromKey(seg.colorKey)
-                    Box(
+                if (routine.segments.size > 1) {
+                    Canvas(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(swatch.fill.copy(alpha = 0.22f))
-                            .pencilBorder(
-                                color = swatch.stroke,
-                                cornerRadius = 20.dp,
-                                strokeWidth = 1.6.dp,
-                                dashed = seg.flexible
-                            ),
-                        contentAlignment = Alignment.Center
+                            .matchParentSize()
+                            .padding(horizontal = 18.dp)
                     ) {
-                        Icon(
-                            imageVector = MaterialIconCatalog.iconFor(seg.iconKey),
+                        val cy = size.height / 2f
+                        drawLine(
+                            color = palette.stroke.copy(alpha = 0.30f),
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    routine.segments.forEach { seg ->
+                        val swatch = PencilBox.fromKey(seg.colorKey)
+                        SketchIconBadge(
+                            icon = MaterialIconCatalog.iconFor(seg.iconKey),
                             contentDescription = seg.title,
-                            tint = swatch.stroke,
-                            modifier = Modifier.size(21.dp)
+                            swatch = swatch,
+                            size = 42.dp,
+                            iconSize = 21.dp,
+                            dashed = seg.flexible
                         )
                     }
                 }
             }
 
-            // Action row: giant Start button + Edit button
+            // Action row: giant tactile Start button + Copy icon + Edit button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                SketchPrimaryButton(
                     onClick = onStart,
+                    fillColor = palette.accent,
+                    strokeColor = palette.stroke,
+                    contentColor = Color(0xFFFFFDF7),
+                    cornerRadius = 18.dp,
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
-                        .testTag("start_routine_${routine.id}"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = Color(0xFFFFFDF7)
-                    )
+                        .testTag("start_routine_${routine.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -767,17 +895,33 @@ private fun RoutineCard(
                     )
                 }
 
-                OutlinedButton(
+                SketchIconButton(
+                    onClick = onDuplicate,
+                    icon = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy ${routine.title}",
+                    tint = palette.stroke,
+                    ringColor = palette.stroke,
+                    washColor = palette.accent,
+                    iconSize = 20.dp,
+                    modifier = Modifier.testTag("copy_routine_${routine.id}")
+                )
+
+                SketchSecondaryButton(
                     onClick = onEdit,
+                    tintColor = palette.accent,
+                    strokeColor = palette.stroke,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .height(54.dp)
-                        .testTag("edit_routine_${routine.id}"),
-                    shape = RoundedCornerShape(18.dp)
+                        .testTag("edit_routine_${routine.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = stringResource(id = R.string.edit_routine),
-                        modifier = Modifier.size(20.dp)
+                        tint = palette.stroke,
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -792,13 +936,13 @@ private fun RoutineCard(
 
 @Composable
 private fun InfoPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     text: String,
     tint: Color
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -817,231 +961,6 @@ private fun InfoPill(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-    }
-}
-
-@Composable
-private fun TreeGardenProgressSheet(
-    treeState: TreeGrowthState,
-    routines: List<Routine>,
-    onDismiss: () -> Unit
-) {
-    val sketch = LocalSketchbookColors.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(
-            text = stringResource(id = R.string.tree_garden_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(110.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFFFBF6E9))
-                    .pencilBorder(color = sketch.vineGreen, cornerRadius = 22.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = treeState.stage.illustrationRes),
-                    contentDescription = treeState.stage.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-                TreeCanopyStarOverlay(starCount = treeState.totalOnTimeCompletions)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = treeState.stage.title,
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = "${treeState.totalOnTimeCompletions} on-time finishes (${treeState.totalCompletions} total)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = treeState.stage.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // Growth stages tracker
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TreeStage.entries.forEach { stage ->
-                val unlocked = treeState.totalOnTimeCompletions >= stage.minOnTimeCompletions
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (unlocked) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "${stage.minOnTimeCompletions}★",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = stage.title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (unlocked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        if (routines.isNotEmpty()) {
-            Text(
-                text = "On-Time Stars by Routine",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                routines.forEach { r ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = r.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = sketch.starGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "${r.onTimeCompletions} / ${r.totalCompletions} runs",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = onDismiss,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Text("Keep Growing!", style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun StartDeadlinePromptSheet(
-    routine: Routine,
-    onStartWithDeadline: (Long?) -> Unit
-) {
-    val nowMillis = System.currentTimeMillis()
-    val exactFitMillis = nowMillis + routine.totalDurationSeconds * 1000L
-    val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
-
-    val hasFlexible = routine.flexibleSegmentCount > 0
-    val lateTrimMillis = nowMillis + (routine.totalDurationSeconds - 300).coerceAtLeast(120) * 1000L
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Ready for ${routine.title}?",
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            text = "Your usual goal is ${routine.formattedTargetTime()}. Choose a finish goal for right now so flexible steps trim accurately:",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Button(
-            onClick = { onStartWithDeadline(exactFitMillis) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .testTag("start_goal_exact_fit"),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Text(
-                text = "Finish by ${timeFormatter.format(Date(exactFitMillis))} (On-Time Goal)",
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
-
-        if (hasFlexible) {
-            OutlinedButton(
-                onClick = { onStartWithDeadline(lateTrimMillis) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("start_goal_running_late"),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Text(
-                    text = "Running 5m Late (Goal ${timeFormatter.format(Date(lateTrimMillis))})",
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-
-        OutlinedButton(
-            onClick = { onStartWithDeadline(null) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("start_no_deadline"),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Text(
-                text = "Run Without Clock Goal",
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 

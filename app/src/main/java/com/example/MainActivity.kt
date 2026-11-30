@@ -254,6 +254,9 @@ private fun RootinesWorkspace(
                     editorViewModel.initEditRoutine(routine)
                     navController.navigate(ROUTE_EDITOR)
                 },
+                onDuplicateRoutine = listViewModel::duplicateRoutine,
+                onMoveRoutine = listViewModel::moveRoutineLocally,
+                onCommitRoutineOrder = listViewModel::commitRoutineOrder,
                 onCreateRoutine = { nextOrder ->
                     editorViewModel.initNewRoutine(nextOrder)
                     navController.navigate(ROUTE_EDITOR)
@@ -285,8 +288,7 @@ private fun RootinesWorkspace(
                 onThemeChange = editorViewModel::updateThemeKey,
                 onTargetTimeEnabledChange = editorViewModel::updateTargetTimeEnabled,
                 onTargetTimeChange = editorViewModel::updateTargetTime,
-                onMoveUp = editorViewModel::moveSegmentUp,
-                onMoveDown = editorViewModel::moveSegmentDown,
+                onMoveSegment = editorViewModel::moveSegment,
                 onDuplicateSegment = editorViewModel::duplicateSegment,
                 onDeleteSegment = editorViewModel::deleteSegment,
                 onUpsertSegment = editorViewModel::upsertSegment,

@@ -48,7 +48,12 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.SketchDivider
+import com.example.ui.theme.SketchIconBadge
+import com.example.ui.theme.SketchPrimaryButton
+import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 
 @Composable
 fun SyncAndBackupSheetContent(
@@ -80,39 +85,34 @@ fun SyncAndBackupSheetContent(
         )
 
         // Current storage status card
-        Surface(
+        val modeSwatch = if (isCloudMode) PencilBox.Mint else PencilBox.Sky
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .pencilWashBackground(
+                    paperBase = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    washColor = modeSwatch.fill,
+                    cornerRadius = 20.dp,
+                    hatchAlpha = 0.14f
+                )
                 .pencilBorder(
-                    color = if (isCloudMode) PencilBox.Mint.stroke else PencilBox.Sky.stroke,
+                    color = modeSwatch.stroke,
                     cornerRadius = 20.dp,
                     strokeWidth = 2.dp
-                ),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                )
         ) {
             Row(
                 modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isCloudMode) PencilBox.Mint.fill.copy(alpha = 0.2f)
-                            else PencilBox.Sky.fill.copy(alpha = 0.2f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.PhoneAndroid,
-                        contentDescription = null,
-                        tint = if (isCloudMode) PencilBox.Mint.stroke else PencilBox.Sky.stroke,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                SketchIconBadge(
+                    icon = if (isCloudMode) Icons.Rounded.CloudDone else Icons.Rounded.PhoneAndroid,
+                    contentDescription = null,
+                    swatch = modeSwatch,
+                    size = 48.dp,
+                    iconSize = 26.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isCloudMode) {
@@ -142,18 +142,19 @@ fun SyncAndBackupSheetContent(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        FilledTonalButton(
+        SketchSecondaryButton(
             onClick = {
                 onDismiss()
                 onExportBackupClick()
             },
+            tintColor = PencilBox.Sky.fill,
+            strokeColor = PencilBox.Sky.stroke,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
-                .testTag("export_backup_button"),
-            shape = RoundedCornerShape(18.dp)
+                .testTag("export_backup_button")
         ) {
-            Icon(Icons.Rounded.Download, contentDescription = null)
+            Icon(Icons.Rounded.Download, contentDescription = null, tint = PencilBox.Sky.stroke)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(id = R.string.export_backup),
@@ -161,18 +162,19 @@ fun SyncAndBackupSheetContent(
             )
         }
 
-        OutlinedButton(
+        SketchSecondaryButton(
             onClick = {
                 onDismiss()
                 onRestoreBackupClick()
             },
+            tintColor = PencilBox.Tangerine.fill,
+            strokeColor = PencilBox.Tangerine.stroke,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
-                .testTag("restore_backup_button"),
-            shape = RoundedCornerShape(18.dp)
+                .testTag("restore_backup_button")
         ) {
-            Icon(Icons.Rounded.UploadFile, contentDescription = null)
+            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = PencilBox.Tangerine.stroke)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(id = R.string.restore_backup),
@@ -190,7 +192,7 @@ fun SyncAndBackupSheetContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        HorizontalDivider()
+        SketchDivider()
 
         if (!isCloudMode) {
             if (signInError != null) {
@@ -200,7 +202,7 @@ fun SyncAndBackupSheetContent(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            Button(
+            SketchPrimaryButton(
                 onClick = {
                     signInError = null
                     isSigningIn = true
@@ -223,11 +225,13 @@ fun SyncAndBackupSheetContent(
                     )
                 },
                 enabled = !isSigningIn,
+                fillColor = MaterialTheme.colorScheme.primary,
+                strokeColor = PencilBox.Mint.stroke,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .testTag("sheet_google_sign_in_button"),
-                shape = RoundedCornerShape(18.dp)
+                    .testTag("sheet_google_sign_in_button")
             ) {
                 if (isSigningIn) {
                     CircularProgressIndicator(

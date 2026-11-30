@@ -14,10 +14,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -35,29 +37,42 @@ class RoutineListViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    // Optimistic routine ID order while dragging and persisting sortOrder updates
+    private val _pendingOrderIds = MutableStateFlow<List<String>?>(null)
+
+    private val rawRoutinesFlow = repository.observeRoutines(currentUserId)
+        .onEach { list ->
+            if (list.isEmpty() && !hasAttemptedSeed) {
+                hasAttemptedSeed = true
+                seedDefaults()
+            }
+        }
+        .map<List<Routine>, UiState<List<Routine>>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing routines", rootError)
+            emit(UiState.Error(rootError.message ?: "Unable to load routines right now."))
+        }
+
     val routinesState: StateFlow<UiState<List<Routine>>> =
-        repository.observeRoutines(currentUserId)
-            .onEach { list ->
-                if (list.isEmpty() && !hasAttemptedSeed) {
-                    hasAttemptedSeed = true
-                    seedDefaults()
-                }
+        combine(rawRoutinesFlow, _pendingOrderIds) { state, pendingOrder ->
+            if (state is UiState.Success && pendingOrder != null) {
+                val byId = state.data.associateBy { it.id }
+                val ordered = pendingOrder.mapNotNull { byId[it] } +
+                    state.data.filter { it.id !in pendingOrder }
+                UiState.Success(ordered)
+            } else {
+                state
             }
-            .map<List<Routine>, UiState<List<Routine>>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing routines", rootError)
-                emit(UiState.Error(rootError.message ?: "Unable to load routines right now."))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val treeGrowthState: StateFlow<TreeGrowthState> = routinesState
         .map { state ->
@@ -81,6 +96,82 @@ class RoutineListViewModel(
             val result = repository.seedSampleRoutinesIfEmpty(currentUserId)
             if (result.isFailure) {
                 _actionMessage.value = "Could not load sample routines. Tap + to create one."
+            }
+        }
+    }
+
+    fun moveRoutineLocally(fromIndex: Int, toIndex: Int) {
+        val currentList = (routinesState.value as? UiState.Success)?.data ?: return
+        if (fromIndex == toIndex) return
+        if (fromIndex !in currentList.indices || toIndex !in currentList.indices) return
+        val mutableIds = currentList.map { it.id }.toMutableList()
+        val moved = mutableIds.removeAt(fromIndex)
+        mutableIds.add(toIndex, moved)
+        _pendingOrderIds.value = mutableIds
+    }
+
+    fun commitRoutineOrder() {
+        val orderedList = (routinesState.value as? UiState.Success)?.data ?: run {
+            _pendingOrderIds.value = null
+            return
+        }
+        if (_pendingOrderIds.value == null) return
+
+        viewModelScope.launch {
+            var anyFailed = false
+            orderedList.forEachIndexed { index, routine ->
+                if (routine.sortOrder != index && routine.id.isNotBlank()) {
+                    val res = repository.updateRoutine(
+                        currentUserId,
+                        routine.copy(sortOrder = index)
+                    )
+                    if (res.isFailure) anyFailed = true
+                }
+            }
+            _pendingOrderIds.value = null
+            if (anyFailed) {
+                _actionMessage.value = "Could not save new routine order."
+            }
+        }
+    }
+
+    fun duplicateRoutine(routine: Routine) {
+        val currentList = (routinesState.value as? UiState.Success)?.data ?: emptyList()
+        val baseTitle = routine.title.trim().ifBlank { "Routine" }
+        val suffix = " (Copy)"
+        val copyTitle = if (baseTitle.length + suffix.length <= 60) {
+            "$baseTitle$suffix"
+        } else {
+            "${baseTitle.take(60 - suffix.length).trimEnd()}$suffix"
+        }
+
+        val copiedSegments = routine.segments.map { seg ->
+            seg.copy(
+                segmentId = "seg_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            )
+        }
+        val nextSortOrder = ((currentList.maxOfOrNull { it.sortOrder } ?: -1) + 1).coerceIn(0, 1000)
+
+        val copy = routine.copy(
+            id = "",
+            userId = currentUserId,
+            title = copyTitle,
+            sortOrder = nextSortOrder,
+            onTimeCompletions = 0,
+            totalCompletions = 0,
+            lastCompletedOnTime = false,
+            lastCompletedAt = null,
+            segments = copiedSegments,
+            createdAt = null,
+            updatedAt = null
+        )
+
+        viewModelScope.launch {
+            val result = repository.createRoutine(currentUserId, copy)
+            if (result.isSuccess) {
+                _actionMessage.value = "Copied \"${routine.title}\""
+            } else {
+                _actionMessage.value = "Could not copy routine. Please try again."
             }
         }
     }

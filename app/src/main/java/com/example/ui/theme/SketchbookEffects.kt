@@ -44,11 +44,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Full-bleed sketchbook paper backdrop with subtle hand-drawn colored-pencil tooth grain
- * and warm tinted corner wash.
+ * Full-bleed cold-press watercolor & colored-pencil paper backdrop with subtle paper fibers,
+ * warm tinted pastel washes in the corners, and delicate hand-drawn botanical/star flourishes.
  */
 @Composable
 fun SketchbookPaperBackground(
@@ -56,85 +57,486 @@ fun SketchbookPaperBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
+    val cornerWashTop = if (sketch.isDark) PencilBox.Periwinkle.fill.copy(alpha = 0.08f) else PencilBox.Mint.fill.copy(alpha = 0.09f)
+    val cornerWashBottom = if (sketch.isDark) PencilBox.Gold.fill.copy(alpha = 0.06f) else PencilBox.Gold.fill.copy(alpha = 0.10f)
+    val doodleStroke = if (sketch.isDark) sketch.starGold.copy(alpha = 0.14f) else sketch.vineGreen.copy(alpha = 0.13f)
+
     Box(
         modifier = modifier
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
                         sketch.paperBackground,
-                        sketch.paperWarm.copy(alpha = 0.55f),
+                        sketch.paperWarm.copy(alpha = 0.62f),
                         sketch.paperBackground
                     )
                 )
             )
             .drawBehind {
-                // Subtle warm paper grain & faint sketchbook tooth dots
+                // Soft pastel colored-pencil corner washes
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(cornerWashTop, Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.06f),
+                        radius = size.width * 0.62f
+                    ),
+                    radius = size.width * 0.62f,
+                    center = Offset(size.width * 0.88f, size.height * 0.06f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(cornerWashBottom, Color.Transparent),
+                        center = Offset(size.width * 0.12f, size.height * 0.92f),
+                        radius = size.width * 0.65f
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.12f, size.height * 0.92f)
+                )
+
+                // Cold-press paper fiber texture: fine organic tooth flecks & micro-fibers
                 val grainColor = sketch.pencilGrain
-                val step = 28.dp.toPx()
+                val step = 22.dp.toPx()
                 var row = 0
-                var y = 12f
+                var y = 10f
                 while (y < size.height) {
-                    var x = if (row % 2 == 0) 10f else 24f
+                    var x = if (row % 2 == 0) 8f else 19f
                     var col = 0
                     while (x < size.width) {
-                        val hash = ((row * 73 + col * 37) % 19)
-                        val dx = (hash - 9) * 0.9f
-                        val dy = ((hash * 5) % 11 - 5) * 0.9f
-                        val radius = if (hash % 3 == 0) 1.4f else 0.85f
-                        drawCircle(
-                            color = grainColor,
-                            radius = radius,
-                            center = Offset(x + dx, y + dy)
-                        )
+                        val hash = (row * 73 + col * 41 + row * col * 7) and 0x1F
+                        val dx = (hash - 15) * 0.7f
+                        val dy = (((hash * 5) and 0x0F) - 7) * 0.7f
+                        val px = x + dx
+                        val py = y + dy
+                        if (hash % 4 == 0) {
+                            // Subtle paper fiber hairline
+                            val len = (3.5f + (hash % 5)) * density * 0.45f
+                            val angle = ((hash * 17) % 180) * PI / 180.0
+                            drawLine(
+                                color = grainColor.copy(alpha = grainColor.alpha * 0.75f),
+                                start = Offset(px, py),
+                                end = Offset(
+                                    px + (cos(angle) * len).toFloat(),
+                                    py + (sin(angle) * len).toFloat()
+                                ),
+                                strokeWidth = 0.8.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        } else {
+                            val radius = if (hash % 3 == 0) 1.25f else 0.75f
+                            drawCircle(
+                                color = grainColor,
+                                radius = radius,
+                                center = Offset(px, py)
+                            )
+                        }
                         x += step
                         col++
                     }
                     y += step
                     row++
                 }
+
+                // Delicate hand-drawn doodle accents tucked subtly into margins
+                drawHandDrawnStar(
+                    center = Offset(size.width * 0.91f, size.height * 0.14f),
+                    outerRadius = 9.dp.toPx(),
+                    innerRadius = 4.2.dp.toPx(),
+                    fillColor = Color.Transparent,
+                    strokeColor = doodleStroke
+                )
+                drawHandDrawnStar(
+                    center = Offset(size.width * 0.08f, size.height * 0.79f),
+                    outerRadius = 7.dp.toPx(),
+                    innerRadius = 3.2.dp.toPx(),
+                    fillColor = Color.Transparent,
+                    strokeColor = doodleStroke
+                )
+                // Whisper-soft hand-drawn leaf sprig in top-right margin
+                val sprigBase = Offset(size.width - 18.dp.toPx(), size.height * 0.085f)
+                val stemPath = Path().apply {
+                    moveTo(sprigBase.x, sprigBase.y)
+                    quadraticTo(
+                        sprigBase.x - 16.dp.toPx(),
+                        sprigBase.y - 6.dp.toPx(),
+                        sprigBase.x - 28.dp.toPx(),
+                        sprigBase.y + 8.dp.toPx()
+                    )
+                }
+                drawPath(
+                    path = stemPath,
+                    color = doodleStroke,
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
             },
         content = content
     )
 }
 
 /**
- * Draws an organic double-pass colored-pencil outline around any surface or card.
- * Supports dashed sketchy borders for auto-trimmed flexible steps.
+ * Builds an organic hand-sketched rounded rectangle path whose edges gently wobble like a real
+ * colored pencil moving across textured drawing paper, with slight corner overlap.
+ */
+fun buildOrganicRoundedRectPath(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    cornerRadius: Float,
+    wobbleAmp: Float,
+    phase: Float,
+    overshoot: Float = 0f
+): Path {
+    val w = (right - left).coerceAtLeast(1f)
+    val h = (bottom - top).coerceAtLeast(1f)
+    val r = min(cornerRadius, min(w, h) / 2f)
+    val path = Path()
+
+    fun wobble(t: Float, idx: Int): Float =
+        (sin(t * 9.3f + phase + idx * 1.7f) * 0.62f +
+            cos(t * 21.7f + phase * 1.3f + idx * 0.9f) * 0.38f) * wobbleAmp
+
+    val stepsEdge = 10
+    val stepsCorner = 5
+
+    // Start along top edge (slight overshoot before start if requested)
+    val startX = left + r - overshoot
+    val startY = top + wobble(0f, 0)
+    path.moveTo(startX, startY)
+
+    // Top edge
+    for (i in 1..stepsEdge) {
+        val t = i.toFloat() / stepsEdge
+        val x = left + r + (w - 2f * r) * t
+        val y = top + wobble(t, 1)
+        path.lineTo(x, y)
+    }
+    // Top-right corner arc
+    for (i in 1..stepsCorner) {
+        val angle = (-90.0 + 90.0 * i / stepsCorner) * PI / 180.0
+        val jitter = wobble(i.toFloat() / stepsCorner, 2) * 0.55f
+        val x = right - r + ((r + jitter) * cos(angle)).toFloat()
+        val y = top + r + ((r + jitter) * sin(angle)).toFloat()
+        path.lineTo(x, y)
+    }
+    // Right edge
+    for (i in 1..stepsEdge) {
+        val t = i.toFloat() / stepsEdge
+        val x = right + wobble(t, 3)
+        val y = top + r + (h - 2f * r) * t
+        path.lineTo(x, y)
+    }
+    // Bottom-right corner arc
+    for (i in 1..stepsCorner) {
+        val angle = (0.0 + 90.0 * i / stepsCorner) * PI / 180.0
+        val jitter = wobble(i.toFloat() / stepsCorner, 4) * 0.55f
+        val x = right - r + ((r + jitter) * cos(angle)).toFloat()
+        val y = bottom - r + ((r + jitter) * sin(angle)).toFloat()
+        path.lineTo(x, y)
+    }
+    // Bottom edge
+    for (i in 1..stepsEdge) {
+        val t = i.toFloat() / stepsEdge
+        val x = right - r - (w - 2f * r) * t
+        val y = bottom + wobble(t, 5)
+        path.lineTo(x, y)
+    }
+    // Bottom-left corner arc
+    for (i in 1..stepsCorner) {
+        val angle = (90.0 + 90.0 * i / stepsCorner) * PI / 180.0
+        val jitter = wobble(i.toFloat() / stepsCorner, 6) * 0.55f
+        val x = left + r + ((r + jitter) * cos(angle)).toFloat()
+        val y = bottom - r + ((r + jitter) * sin(angle)).toFloat()
+        path.lineTo(x, y)
+    }
+    // Left edge
+    for (i in 1..stepsEdge) {
+        val t = i.toFloat() / stepsEdge
+        val x = left + wobble(t, 7)
+        val y = bottom - r - (h - 2f * r) * t
+        path.lineTo(x, y)
+    }
+    // Top-left corner arc
+    for (i in 1..stepsCorner) {
+        val angle = (180.0 + 90.0 * i / stepsCorner) * PI / 180.0
+        val jitter = wobble(i.toFloat() / stepsCorner, 8) * 0.55f
+        val x = left + r + ((r + jitter) * cos(angle)).toFloat()
+        val y = top + r + ((r + jitter) * sin(angle)).toFloat()
+        path.lineTo(x, y)
+    }
+    if (overshoot > 0f) {
+        path.lineTo(left + r + overshoot * 1.4f, top + wobble(0.08f, 1))
+    } else {
+        path.close()
+    }
+    return path
+}
+
+/**
+ * Draws an organic hand-sketched double-pass colored-pencil outline around any surface or card,
+ * with realistic subtle line wobble, corner overlap, and optional warm cardstock shadow.
  */
 fun Modifier.pencilBorder(
     color: Color,
     cornerRadius: Dp = 24.dp,
-    strokeWidth: Dp = 2.5.dp,
-    dashed: Boolean = false
+    strokeWidth: Dp = 2.4.dp,
+    dashed: Boolean = false,
+    seed: Float = 0.7f
 ): Modifier = composed {
+    if (color == Color.Transparent) return@composed this
     this.drawWithContent {
         drawContent()
         val cr = cornerRadius.toPx()
         val sw = strokeWidth.toPx()
+        val pad = sw * 0.75f
+        val wobbleAmp = if (dashed) 0.7.dp.toPx() else 0.95.dp.toPx()
         val dashEffect = if (dashed) {
-            PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+            PathEffect.dashPathEffect(floatArrayOf(15f, 11f), 0f)
         } else {
             null
         }
-        // Primary colored-pencil pass
-        drawRoundRect(
-            color = color.copy(alpha = if (dashed) 0.65f else 0.88f),
-            topLeft = Offset(sw / 2f, sw / 2f),
-            size = Size(size.width - sw, size.height - sw),
-            cornerRadius = CornerRadius(cr, cr),
-            style = Stroke(width = sw, cap = StrokeCap.Round, pathEffect = dashEffect)
+
+        val primaryPath = buildOrganicRoundedRectPath(
+            left = pad,
+            top = pad,
+            right = size.width - pad,
+            bottom = size.height - pad,
+            cornerRadius = cr,
+            wobbleAmp = wobbleAmp,
+            phase = seed,
+            overshoot = if (dashed) 0f else 4.dp.toPx()
         )
-        // Secondary slight hand-sketched offset pass for colored-pencil authenticity
+        // Soft wax feathered under-pass
+        drawPath(
+            path = primaryPath,
+            color = color.copy(alpha = if (dashed) 0.22f else 0.26f),
+            style = Stroke(
+                width = sw * 1.85f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = dashEffect
+            )
+        )
+        // Crisp hand-drawn pigment core pass
+        drawPath(
+            path = primaryPath,
+            color = color.copy(alpha = if (dashed) 0.75f else 0.92f),
+            style = Stroke(
+                width = sw,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = dashEffect
+            )
+        )
+        // Secondary fine sketchy pencil echo pass (slightly different wobble phase)
         if (!dashed) {
-            val offset = sw * 0.55f
-            drawRoundRect(
-                color = color.copy(alpha = 0.34f),
-                topLeft = Offset(offset * 1.4f, offset * 0.7f),
-                size = Size(size.width - offset * 2.2f, size.height - offset * 1.8f),
-                cornerRadius = CornerRadius(cr, cr),
-                style = Stroke(width = sw * 0.65f, cap = StrokeCap.Round)
+            val echoOffset = sw * 0.52f
+            val secondaryPath = buildOrganicRoundedRectPath(
+                left = pad + echoOffset,
+                top = pad + echoOffset * 0.6f,
+                right = size.width - pad - echoOffset * 0.7f,
+                bottom = size.height - pad - echoOffset * 0.9f,
+                cornerRadius = cr,
+                wobbleAmp = wobbleAmp * 1.15f,
+                phase = seed + 2.3f,
+                overshoot = 0f
+            )
+            drawPath(
+                path = secondaryPath,
+                color = color.copy(alpha = 0.36f),
+                style = Stroke(
+                    width = sw * 0.58f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
             )
         }
+    }
+}
+
+/**
+ * Draws a warm textured colored-pencil paper fill with soft diagonal wax-pencil shading strokes
+ * and a gentle offset hand-shaded cardstock drop shadow behind the card.
+ */
+fun Modifier.pencilWashBackground(
+    paperBase: Color,
+    washColor: Color,
+    cornerRadius: Dp = 26.dp,
+    shadowColor: Color = Color.Transparent,
+    hatchAlpha: Float = 0.14f,
+    accentStripeColor: Color = Color.Transparent
+): Modifier = this.drawBehind {
+    val cr = cornerRadius.toPx()
+
+    // Soft offset hand-cut cardstock shadow
+    if (shadowColor != Color.Transparent) {
+        val shadowOffset = 3.5.dp.toPx()
+        drawRoundRect(
+            color = shadowColor,
+            topLeft = Offset(shadowOffset, shadowOffset),
+            size = size,
+            cornerRadius = CornerRadius(cr, cr)
+        )
+    }
+
+    val cardClip = Path().apply {
+        addRoundRect(
+            RoundRect(
+                rect = Rect(Offset.Zero, size),
+                cornerRadius = CornerRadius(cr, cr)
+            )
+        )
+    }
+
+    clipPath(cardClip) {
+        // Warm base paper surface
+        drawRect(color = paperBase)
+
+        // Subtle tinted corner watercolor/pencil blush
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    washColor.copy(alpha = hatchAlpha * 1.35f),
+                    washColor.copy(alpha = hatchAlpha * 0.45f),
+                    washColor.copy(alpha = hatchAlpha * 1.1f)
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height)
+            )
+        )
+
+        // Authentic diagonal colored-pencil wax shading strokes across the card
+        val spacing = 13.dp.toPx()
+        var sx = -size.height
+        var idx = 0
+        while (sx < size.width + size.height) {
+            val pressure = if (idx % 3 == 0) 1.0f else if (idx % 2 == 0) 0.65f else 0.42f
+            val strokeW = (2.4f + (idx % 3) * 0.9f).dp.toPx()
+            val wobbleY = ((idx * 7) % 11 - 5).dp.toPx()
+            drawLine(
+                color = washColor.copy(alpha = hatchAlpha * 0.72f * pressure),
+                start = Offset(sx, size.height + wobbleY),
+                end = Offset(sx + size.height * 0.62f, wobbleY),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            sx += spacing
+            idx++
+        }
+
+        // Optional hand-colored wax ribbon stripe along the top edge
+        if (accentStripeColor != Color.Transparent) {
+            val stripeHeight = 7.dp.toPx()
+            drawRect(
+                color = accentStripeColor.copy(alpha = 0.78f),
+                topLeft = Offset.Zero,
+                size = Size(size.width, stripeHeight)
+            )
+            // Tiny cream paper-tooth breaks inside the top wax stripe
+            var tx = 6.dp.toPx()
+            while (tx < size.width) {
+                drawLine(
+                    color = paperBase.copy(alpha = 0.35f),
+                    start = Offset(tx, 0f),
+                    end = Offset(tx + 5.dp.toPx(), stripeHeight),
+                    strokeWidth = 1.6.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                tx += 14.dp.toPx()
+            }
+        }
+    }
+}
+
+/**
+ * Hand-drawn colored-pencil horizontal divider with gentle organic wave.
+ */
+@Composable
+fun SketchDivider(
+    modifier: Modifier = Modifier,
+    color: Color = LocalSketchbookColors.current.barkBrown.copy(alpha = 0.25f)
+) {
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(8.dp)
+    ) {
+        val midY = size.height / 2f
+        val path = Path().apply {
+            moveTo(2.dp.toPx(), midY)
+            val segs = 18
+            val dx = (size.width - 4.dp.toPx()) / segs
+            for (i in 1..segs) {
+                val x = 2.dp.toPx() + dx * i
+                val y = midY + sin(i * 1.25f) * 1.1.dp.toPx()
+                lineTo(x, y)
+            }
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/**
+ * Compact hand-shaded colored-pencil progress bar for the Growing Tree card.
+ */
+@Composable
+fun MiniPencilProgressBar(
+    progress: Float,
+    fillColor: Color,
+    strokeColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val clamped = progress.coerceIn(0.06f, 1f)
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(16.dp)
+    ) {
+        val r = size.height / 2f
+        val barPath = Path().apply {
+            addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(r, r)))
+        }
+        drawPath(path = barPath, color = trackColor)
+
+        clipPath(barPath) {
+            val fillW = (size.width * clamped).coerceAtLeast(size.height * 0.9f)
+            val fillPath = Path().apply {
+                addRoundRect(RoundRect(0f, 0f, fillW, size.height, CornerRadius(r, r)))
+            }
+            drawPath(path = fillPath, color = fillColor)
+            clipPath(fillPath) {
+                var sx = -size.height
+                while (sx < fillW + size.height) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = Offset(sx, size.height),
+                        end = Offset(sx + size.height * 0.7f, 0f),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    sx += 8.dp.toPx()
+                }
+            }
+        }
+
+        val outline = buildOrganicRoundedRectPath(
+            left = 1.dp.toPx(),
+            top = 1.dp.toPx(),
+            right = size.width - 1.dp.toPx(),
+            bottom = size.height - 1.dp.toPx(),
+            cornerRadius = r,
+            wobbleAmp = 0.55.dp.toPx(),
+            phase = 1.2f
+        )
+        drawPath(
+            path = outline,
+            color = strokeColor.copy(alpha = 0.85f),
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 
@@ -173,7 +575,7 @@ fun ColoredPencilCountdownBar(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
     ) {
         val radius = size.height / 2f
         val barRect = Rect(Offset.Zero, size)
@@ -189,14 +591,15 @@ fun ColoredPencilCountdownBar(
 
         // Subtle paper hatch inside empty track
         clipPath(clipBarPath) {
-            val emptyHatchSpacing = 14.dp.toPx()
+            val emptyHatchSpacing = 13.dp.toPx()
             var hx = -size.height
             while (hx < size.width + size.height) {
                 drawLine(
-                    color = activeStroke.copy(alpha = 0.08f),
+                    color = activeStroke.copy(alpha = 0.10f),
                     start = Offset(hx, size.height),
                     end = Offset(hx + size.height * 0.7f, 0f),
-                    strokeWidth = 2.dp.toPx()
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
                 hx += emptyHatchSpacing
             }
@@ -231,18 +634,18 @@ fun ColoredPencilCountdownBar(
 
                 // Diagonal colored-pencil strokes across the filled bar
                 clipPath(fillPath) {
-                    val strokeGap = 11.dp.toPx()
+                    val strokeGap = 10.dp.toPx()
                     var sx = -size.height
                     while (sx < fillWidth + size.height) {
                         drawLine(
-                            color = Color.White.copy(alpha = 0.24f),
+                            color = Color.White.copy(alpha = 0.25f),
                             start = Offset(sx, size.height),
                             end = Offset(sx + size.height * 0.65f, 0f),
                             strokeWidth = 3.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = activeStroke.copy(alpha = 0.18f),
+                            color = activeStroke.copy(alpha = 0.20f),
                             start = Offset(sx + 5.dp.toPx(), size.height),
                             end = Offset(sx + 5.dp.toPx() + size.height * 0.65f, 0f),
                             strokeWidth = 2.dp.toPx(),
@@ -252,7 +655,7 @@ fun ColoredPencilCountdownBar(
                     }
                     // Soft top wax highlight
                     drawLine(
-                        color = Color.White.copy(alpha = 0.38f),
+                        color = Color.White.copy(alpha = 0.40f),
                         start = Offset(radius * 0.5f, size.height * 0.22f),
                         end = Offset((fillWidth - radius * 0.5f).coerceAtLeast(radius * 0.5f), size.height * 0.22f),
                         strokeWidth = 4.dp.toPx(),
@@ -275,21 +678,36 @@ fun ColoredPencilCountdownBar(
             }
         }
 
-        // Hand-sketched double colored-pencil border around the bar
-        val sw = 2.8.dp.toPx()
-        drawRoundRect(
-            color = activeStroke.copy(alpha = 0.9f),
-            topLeft = Offset(sw / 2f, sw / 2f),
-            size = Size(size.width - sw, size.height - sw),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = sw, cap = StrokeCap.Round)
+        // Organic hand-sketched double colored-pencil border around the bar
+        val sw = 2.6.dp.toPx()
+        val organicBar = buildOrganicRoundedRectPath(
+            left = sw * 0.5f,
+            top = sw * 0.5f,
+            right = size.width - sw * 0.5f,
+            bottom = size.height - sw * 0.5f,
+            cornerRadius = radius,
+            wobbleAmp = 0.85.dp.toPx(),
+            phase = 0.6f,
+            overshoot = 4.dp.toPx()
         )
-        drawRoundRect(
-            color = activeStroke.copy(alpha = 0.35f),
-            topLeft = Offset(sw * 1.1f, sw * 0.3f),
-            size = Size(size.width - sw * 2.1f, size.height - sw * 1.1f),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = sw * 0.55f, cap = StrokeCap.Round)
+        drawPath(
+            path = organicBar,
+            color = activeStroke.copy(alpha = 0.92f),
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        val echoBar = buildOrganicRoundedRectPath(
+            left = sw * 1.1f,
+            top = sw * 0.4f,
+            right = size.width - sw * 1.0f,
+            bottom = size.height - sw * 0.9f,
+            cornerRadius = radius,
+            wobbleAmp = 1.0.dp.toPx(),
+            phase = 2.9f
+        )
+        drawPath(
+            path = echoBar,
+            color = activeStroke.copy(alpha = 0.36f),
+            style = Stroke(width = sw * 0.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -319,7 +737,7 @@ fun ClimbingVineProgressBar(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(28.dp)
     ) {
         val midY = size.height * 0.55f
         val pad = 12.dp.toPx()
@@ -327,10 +745,10 @@ fun ClimbingVineProgressBar(
 
         // Sketched root-brown dotted guide stem
         drawLine(
-            color = sketch.barkBrown.copy(alpha = 0.28f),
+            color = sketch.barkBrown.copy(alpha = 0.30f),
             start = Offset(pad, midY),
             end = Offset(size.width - pad, midY),
-            strokeWidth = 4.dp.toPx(),
+            strokeWidth = 3.8.dp.toPx(),
             cap = StrokeCap.Round,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
         )
@@ -353,7 +771,6 @@ fun ClimbingVineProgressBar(
                 color = sketch.vineGreen,
                 style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
-            // Secondary light-green pencil highlight
             drawPath(
                 path = vinePath,
                 color = PencilBox.Mint.fill.copy(alpha = 0.55f),
@@ -368,20 +785,19 @@ fun ClimbingVineProgressBar(
             if (isCompleted) {
                 drawHandDrawnStar(
                     center = Offset(x, midY - 1.dp.toPx()),
-                    outerRadius = 9.dp.toPx(),
-                    innerRadius = 4.3.dp.toPx(),
+                    outerRadius = 9.5.dp.toPx(),
+                    innerRadius = 4.5.dp.toPx(),
                     fillColor = sketch.starGold,
                     strokeColor = sketch.starStroke
                 )
             } else {
-                // Little budding leaf circle waiting to bloom
                 drawCircle(
                     color = sketch.paperBackground,
                     radius = 5.5.dp.toPx(),
                     center = Offset(x, midY)
                 )
                 drawCircle(
-                    color = sketch.vineGreen.copy(alpha = 0.45f),
+                    color = sketch.vineGreen.copy(alpha = 0.48f),
                     radius = 5.5.dp.toPx(),
                     center = Offset(x, midY),
                     style = Stroke(width = 1.8.dp.toPx())
@@ -393,7 +809,7 @@ fun ClimbingVineProgressBar(
 
 /**
  * Full-card joyful golden star-pop & fluttering colored-pencil leaf celebration
- * triggered every time the toddler completes a routine segment!
+ * triggered every time the toddler completes a routine segment.
  */
 @Composable
 fun StarPopCelebrationOverlay(
@@ -431,7 +847,6 @@ fun StarPopCelebrationOverlay(
         val riseOffset = -p * 52.dp.toPx()
         val starCenter = Offset(center.x, center.y + riseOffset)
 
-        // Radiating colored-pencil sparkle rays
         val rayCount = 12
         val rayInner = (38.dp.toPx() + p * 34.dp.toPx()) * starScale
         val rayOuter = (62.dp.toPx() + p * 64.dp.toPx()) * starScale
@@ -453,7 +868,6 @@ fun StarPopCelebrationOverlay(
             )
         }
 
-        // Fluttering colored-pencil leaves & mini stars
         val confettiColors = listOf(
             PencilBox.Mint.fill,
             PencilBox.Gold.fill,
@@ -478,7 +892,6 @@ fun StarPopCelebrationOverlay(
                     strokeColor = sketch.starStroke.copy(alpha = alpha)
                 )
             } else {
-                // Little oval colored-pencil leaf
                 drawOval(
                     color = color,
                     topLeft = Offset(px - 7.dp.toPx(), py - 4.dp.toPx()),
@@ -487,7 +900,6 @@ fun StarPopCelebrationOverlay(
             }
         }
 
-        // Big joyful golden colored-pencil hero star
         drawHandDrawnStar(
             center = starCenter,
             outerRadius = 46.dp.toPx() * starScale,
@@ -522,7 +934,6 @@ fun TreeCanopyStarOverlay(
         label = "canopy_twinkle"
     )
 
-    // Pre-balanced canopy positions in normalized coordinates
     val anchors = remember {
         listOf(
             Offset(0.50f, 0.22f),
@@ -578,10 +989,12 @@ fun DrawScope.drawHandDrawnStar(
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
-    drawPath(path = path, color = fillColor)
+    if (fillColor != Color.Transparent) {
+        drawPath(path = path, color = fillColor)
+    }
     drawPath(
         path = path,
         color = strokeColor,
-        style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+        style = Stroke(width = 1.9.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
     )
 }

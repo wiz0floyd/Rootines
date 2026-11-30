@@ -55,8 +55,13 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.PencilSwatch
+import com.example.ui.theme.SketchIconBadge
+import com.example.ui.theme.SketchPrimaryButton
+import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 
 @Composable
 fun AuthScreen(
@@ -98,31 +103,38 @@ fun AuthScreen(
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Hand-drawn storybook welcome tree illustration
+                // Storybook welcome tree illustration framed on warm textured cardstock
+                val frameShadow = if (sketch.isDark) Color(0x55080A12) else sketch.vineGreen.copy(alpha = 0.18f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(248.dp)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(Color(0xFFFBF6E9))
-                        .pencilBorder(
-                            color = sketch.vineGreen.copy(alpha = 0.7f),
+                        .height(244.dp)
+                        .pencilWashBackground(
+                            paperBase = Color(0xFFFBF6E9),
+                            washColor = PencilBox.Mint.fill,
                             cornerRadius = 30.dp,
-                            strokeWidth = 2.5.dp
+                            shadowColor = frameShadow,
+                            hatchAlpha = 0.08f
+                        )
+                        .pencilBorder(
+                            color = sketch.vineGreen.copy(alpha = 0.85f),
+                            cornerRadius = 30.dp,
+                            strokeWidth = 2.6.dp,
+                            seed = 0.5f
                         )
                         .padding(8.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_welcome_tree_1795998645383),
-                        contentDescription = "Colored-pencil drawing of the Rootines growing tree with colorful stepping stones",
+                        contentDescription = "Illustration of the Rootines growing tree with colorful stepping stones",
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(24.dp)),
+                            .clip(RoundedCornerShape(22.dp)),
                         contentScale = ContentScale.Crop
                     )
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
                     text = stringResource(id = R.string.app_name),
@@ -142,17 +154,23 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Playful value highlight badges
-                Surface(
+                // Value highlights card with soft colored-pencil shading
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pencilBorder(
-                            color = MaterialTheme.colorScheme.outline,
+                        .pencilWashBackground(
+                            paperBase = MaterialTheme.colorScheme.surface,
+                            washColor = PencilBox.Gold.fill,
                             cornerRadius = 24.dp,
-                            strokeWidth = 2.dp
-                        ),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface
+                            shadowColor = if (sketch.isDark) Color(0x44080A12) else sketch.barkBrown.copy(alpha = 0.12f),
+                            hatchAlpha = if (sketch.isDark) 0.10f else 0.08f
+                        )
+                        .pencilBorder(
+                            color = sketch.barkBrown.copy(alpha = 0.55f),
+                            cornerRadius = 24.dp,
+                            strokeWidth = 2.dp,
+                            seed = 1.6f
+                        )
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -160,22 +178,22 @@ fun AuthScreen(
                     ) {
                         WelcomeFeatureRow(
                             icon = Icons.Rounded.Park,
-                            tint = PencilBox.Mint.fill,
+                            swatch = PencilBox.Mint,
                             text = "Watch your tree grow with every on-time routine"
                         )
                         WelcomeFeatureRow(
                             icon = Icons.Rounded.AutoAwesome,
-                            tint = PencilBox.Gold.stroke,
+                            swatch = PencilBox.Gold,
                             text = "Popping stars & flexible bedtime books when running late"
                         )
                         WelcomeFeatureRow(
                             icon = Icons.Rounded.MusicNote,
-                            tint = PencilBox.Coral.fill,
-                            text = "Gentle chimes & giant color-pencil countdowns"
+                            swatch = PencilBox.Coral,
+                            text = "Gentle chimes & big visual countdown bars"
                         )
                         WelcomeFeatureRow(
                             icon = Icons.Rounded.CloudDone,
-                            tint = PencilBox.Sky.fill,
+                            swatch = PencilBox.Sky,
                             text = stringResource(id = R.string.sign_in_subtitle)
                         )
                     }
@@ -201,7 +219,7 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
+                SketchPrimaryButton(
                     onClick = {
                         errorMessage = null
                         isLoading = true
@@ -223,15 +241,14 @@ fun AuthScreen(
                         )
                     },
                     enabled = !isLoading,
+                    fillColor = MaterialTheme.colorScheme.primary,
+                    strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    cornerRadius = 22.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .testTag("google_sign_in_button"),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
+                        .testTag("google_sign_in_button")
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
@@ -268,14 +285,17 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedButton(
+                SketchSecondaryButton(
                     onClick = onSkipSignIn,
                     enabled = !isLoading,
+                    tintColor = sketch.barkBrown,
+                    strokeColor = sketch.barkBrown,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    cornerRadius = 20.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .testTag("skip_sign_in_button"),
-                    shape = RoundedCornerShape(20.dp)
+                        .testTag("skip_sign_in_button")
                 ) {
                     Text(
                         text = stringResource(id = R.string.continue_local_only),
@@ -302,27 +322,20 @@ fun AuthScreen(
 @Composable
 private fun WelcomeFeatureRow(
     icon: ImageVector,
-    tint: Color,
+    swatch: PencilSwatch,
     text: String
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+        SketchIconBadge(
+            icon = icon,
+            contentDescription = null,
+            swatch = swatch,
+            size = 40.dp,
+            iconSize = 21.dp
+        )
         Text(
             text = text,
             style = MaterialTheme.typography.bodyLarge,

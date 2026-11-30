@@ -23,8 +23,8 @@
     <string name="save_routine">Save Routine</string>
     <string name="add_step">Add Step</string>
     <string name="delete_routine">Delete Routine</string>
-    <string name="bedtime_dark_mode">Bedtime Dark Sketchbook</string>
-    <string name="daylight_mode">Daylight Paper</string>
+    <string name="bedtime_dark_mode">Bedtime Dark Mode</string>
+    <string name="daylight_mode">Daylight Mode</string>
     <string name="tree_garden_title">Growing Tree Progress</string>
     <string name="back_to_routines">Back to Routines</string>
     <string name="continue_local_only">Continue On-Device Only</string>

@@ -99,10 +99,14 @@ import com.example.ui.theme.ClimbingVineProgressBar
 import com.example.ui.theme.ColoredPencilCountdownBar
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.SketchIconButton
+import com.example.ui.theme.SketchPrimaryButton
+import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.StarPopCelebrationOverlay
 import com.example.ui.theme.TreeCanopyStarOverlay
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.ActiveTimerUiState
 import com.example.viewmodel.FeedbackKind
 import java.text.SimpleDateFormat
@@ -342,16 +346,14 @@ private fun TimerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        IconButton(
+        SketchIconButton(
             onClick = onRequestExit,
+            icon = Icons.Rounded.Close,
+            contentDescription = stringResource(id = R.string.leave_routine),
+            tint = MaterialTheme.colorScheme.onBackground,
+            ringColor = MaterialTheme.colorScheme.outline,
             modifier = Modifier.testTag("timer_exit_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(id = R.string.leave_routine),
-                tint = MaterialTheme.colorScheme.onBackground
-            )
-        }
+        )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -410,16 +412,14 @@ private fun TimerTopBar(
             }
         }
 
-        IconButton(
+        SketchIconButton(
             onClick = onToggleMute,
+            icon = if (state.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+            contentDescription = if (state.isMuted) "Unmute chimes" else "Mute chimes",
+            tint = MaterialTheme.colorScheme.onBackground,
+            ringColor = MaterialTheme.colorScheme.outline,
             modifier = Modifier.testTag("timer_mute_button")
-        ) {
-            Icon(
-                imageVector = if (state.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                contentDescription = if (state.isMuted) "Unmute chimes" else "Mute chimes",
-                tint = MaterialTheme.colorScheme.onBackground
-            )
-        }
+        )
     }
 }
 
@@ -605,18 +605,26 @@ private fun GiantActivityCard(
     ) { activeSeg ->
         val activeSwatch = PencilBox.fromKey(activeSeg.colorKey)
         val activeBg = if (sketch.isDark) activeSwatch.tintDark else activeSwatch.tintLight
+        val cardShadow = if (sketch.isDark) Color(0x55080A12) else activeSwatch.stroke.copy(alpha = 0.20f)
 
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pencilWashBackground(
+                    paperBase = activeBg,
+                    washColor = activeSwatch.fill,
+                    cornerRadius = 34.dp,
+                    shadowColor = cardShadow,
+                    hatchAlpha = if (sketch.isDark) 0.16f else 0.15f
+                )
+                .clip(RoundedCornerShape(34.dp))
                 .pencilBorder(
                     color = activeSwatch.stroke,
                     cornerRadius = 34.dp,
-                    strokeWidth = 3.2.dp
+                    strokeWidth = 3.2.dp,
+                    seed = activeSeg.segmentId.hashCode().toFloat()
                 )
-                .testTag("giant_activity_card"),
-            shape = RoundedCornerShape(34.dp),
-            color = activeBg
+                .testTag("giant_activity_card")
         ) {
             Column(
                 modifier = Modifier
@@ -771,22 +779,23 @@ private fun TimerControlsBar(
     onAddOneMinute: () -> Unit,
     onPreviousStep: () -> Unit
 ) {
+    val sketch = LocalSketchbookColors.current
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Primary giant toddler-friendly "All Done!" button
-        Button(
+        SketchPrimaryButton(
             onClick = onMarkStepDone,
+            fillColor = MaterialTheme.colorScheme.primary,
+            strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            cornerRadius = 24.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(66.dp)
-                .testTag("all_done_button"),
-            shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+                .testTag("all_done_button")
         ) {
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
@@ -805,14 +814,17 @@ private fun TimerControlsBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FilledTonalButton(
+            SketchSecondaryButton(
                 onClick = onPreviousStep,
                 enabled = state.currentSegmentIndex > 0,
+                tintColor = sketch.barkBrown,
+                strokeColor = sketch.barkBrown,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(50.dp)
-                    .testTag("previous_step_button"),
-                shape = RoundedCornerShape(16.dp)
+                    .testTag("previous_step_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
@@ -823,13 +835,16 @@ private fun TimerControlsBar(
                 Text(stringResource(id = R.string.previous_step), style = MaterialTheme.typography.labelLarge)
             }
 
-            FilledTonalButton(
+            SketchSecondaryButton(
                 onClick = onTogglePause,
+                tintColor = PencilBox.Sky.fill,
+                strokeColor = PencilBox.Sky.stroke,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1.1f)
                     .height(50.dp)
-                    .testTag("pause_resume_button"),
-                shape = RoundedCornerShape(16.dp)
+                    .testTag("pause_resume_button")
             ) {
                 Icon(
                     imageVector = if (state.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -847,13 +862,16 @@ private fun TimerControlsBar(
                 )
             }
 
-            FilledTonalButton(
+            SketchSecondaryButton(
                 onClick = onAddOneMinute,
+                tintColor = PencilBox.Tangerine.fill,
+                strokeColor = PencilBox.Tangerine.stroke,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(50.dp)
-                    .testTag("add_one_minute_button"),
-                shape = RoundedCornerShape(16.dp)
+                    .testTag("add_one_minute_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
@@ -1012,13 +1030,16 @@ private fun RoutineCompleteCelebration(
                 )
             }
 
-            Button(
+            SketchPrimaryButton(
                 onClick = onDone,
+                fillColor = MaterialTheme.colorScheme.primary,
+                strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                cornerRadius = 22.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
-                    .testTag("celebration_done_button"),
-                shape = RoundedCornerShape(22.dp)
+                    .testTag("celebration_done_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,

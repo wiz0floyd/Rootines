@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,22 +20,17 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,13 +44,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audio.ChimeCue
 import com.example.data.RoutineSegment
 import com.example.domain.IconCategory
 import com.example.domain.MaterialIconCatalog
+import com.example.ui.theme.ColoredPencilSwatchCircle
+import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.SketchIconBadge
+import com.example.ui.theme.SketchIconButton
+import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,6 +66,8 @@ fun SegmentEditorSheetContent(
     onPreviewChime: (String) -> Unit,
     onSave: (RoutineSegment) -> Unit
 ) {
+    val sketch = LocalSketchbookColors.current
+
     var title by remember(initialSegment) { mutableStateOf(initialSegment?.title ?: "") }
     var durationMinutes by remember(initialSegment) {
         mutableIntStateOf(((initialSegment?.durationSeconds ?: 180) / 60).coerceIn(1, 60))
@@ -101,21 +104,14 @@ fun SegmentEditorSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(activeSwatch.fill.copy(alpha = 0.22f))
-                    .pencilBorder(color = activeSwatch.stroke, cornerRadius = 27.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = MaterialIconCatalog.iconFor(iconKey),
-                    contentDescription = null,
-                    tint = activeSwatch.stroke,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+            SketchIconBadge(
+                icon = MaterialIconCatalog.iconFor(iconKey),
+                contentDescription = null,
+                swatch = activeSwatch,
+                size = 56.dp,
+                iconSize = 30.dp,
+                dashed = flexible
+            )
             Text(
                 text = if (initialSegment == null) "New Routine Step" else "Customize Step",
                 style = MaterialTheme.typography.headlineSmall
@@ -143,31 +139,31 @@ fun SegmentEditorSheetContent(
                 Text("Duration", style = MaterialTheme.typography.titleMedium)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(
+                    SketchIconButton(
                         onClick = { if (durationMinutes > 1) durationMinutes-- },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease minutes")
-                    }
+                        enabled = durationMinutes > 1,
+                        icon = Icons.Rounded.Remove,
+                        contentDescription = "Decrease minutes",
+                        tint = activeSwatch.stroke,
+                        ringColor = activeSwatch.stroke,
+                        washColor = activeSwatch.fill
+                    )
                     Text(
                         text = "$durationMinutes min",
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
-                    IconButton(
+                    SketchIconButton(
                         onClick = { if (durationMinutes < 60) durationMinutes++ },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase minutes")
-                    }
+                        enabled = durationMinutes < 60,
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "Increase minutes",
+                        tint = activeSwatch.stroke,
+                        ringColor = activeSwatch.stroke,
+                        washColor = activeSwatch.fill
+                    )
                 }
             }
             FlowRow(
@@ -185,10 +181,21 @@ fun SegmentEditorSheetContent(
         }
 
         // Flexible step toggle (Auto-trim when running late)
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pencilWashBackground(
+                    paperBase = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    washColor = PencilBox.Lavender.fill,
+                    cornerRadius = 18.dp,
+                    hatchAlpha = if (flexible) 0.16f else 0.06f
+                )
+                .pencilBorder(
+                    color = if (flexible) PencilBox.Lavender.stroke else MaterialTheme.colorScheme.outline,
+                    cornerRadius = 18.dp,
+                    strokeWidth = 1.8.dp,
+                    dashed = flexible
+                )
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -215,39 +222,35 @@ fun SegmentEditorSheetContent(
             }
         }
 
-        // Colored-pencil swatch picker
+        // Step Color Swatch Picker
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Pencil Color", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Step Color", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = activeSwatch.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = activeSwatch.stroke
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PencilBox.all.forEach { swatch ->
-                    val selected = swatch.key == colorKey
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(swatch.fill)
-                            .clickable { colorKey = swatch.key }
-                            .pencilBorder(
-                                color = if (selected) MaterialTheme.colorScheme.onBackground else swatch.stroke,
-                                cornerRadius = 22.dp,
-                                strokeWidth = if (selected) 3.dp else 1.5.dp
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = swatch.label,
-                                tint = swatch.onFill,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                    ColoredPencilSwatchCircle(
+                        fillColor = swatch.fill,
+                        strokeColor = swatch.stroke,
+                        selected = swatch.key == colorKey,
+                        label = swatch.label,
+                        checkTint = swatch.onFill,
+                        onClick = { colorKey = swatch.key }
+                    )
                 }
             }
         }
@@ -279,9 +282,9 @@ fun SegmentEditorSheetContent(
             }
         }
 
-        // Curated Material Icon Library
+        // Icon Picker
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Material Icon Library", style = MaterialTheme.typography.titleMedium)
+            Text("Choose an Icon", style = MaterialTheme.typography.titleMedium)
 
             OutlinedTextField(
                 value = iconSearch,
@@ -323,8 +326,14 @@ fun SegmentEditorSheetContent(
             ) {
                 items(filteredIcons, key = { it.key }) { item ->
                     val isSelected = item.key == iconKey
-                    Surface(
+                    Box(
                         modifier = Modifier
+                            .pencilWashBackground(
+                                paperBase = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                washColor = if (isSelected) activeSwatch.fill else Color.Transparent,
+                                cornerRadius = 16.dp,
+                                hatchAlpha = if (isSelected) 0.22f else 0f
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 iconKey = item.key
@@ -336,29 +345,30 @@ fun SegmentEditorSheetContent(
                                 color = if (isSelected) activeSwatch.stroke else Color.Transparent,
                                 cornerRadius = 16.dp,
                                 strokeWidth = 2.dp
-                            ),
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) {
-                            activeSwatch.fill.copy(alpha = 0.22f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        }
+                            )
                     ) {
                         Column(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.label,
-                                tint = if (isSelected) activeSwatch.stroke else MaterialTheme.colorScheme.onSurface,
+                                tint = if (isSelected) {
+                                    if (sketch.isDark) activeSwatch.fill else activeSwatch.stroke
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 modifier = Modifier.size(26.dp)
                             )
                             Text(
                                 text = item.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -366,7 +376,7 @@ fun SegmentEditorSheetContent(
             }
         }
 
-        Button(
+        SketchPrimaryButton(
             onClick = {
                 onSave(
                     RoutineSegment(
@@ -380,11 +390,13 @@ fun SegmentEditorSheetContent(
                     )
                 )
             },
+            fillColor = activeSwatch.fill,
+            strokeColor = activeSwatch.stroke,
+            contentColor = activeSwatch.onFill,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .testTag("save_segment_button"),
-            shape = RoundedCornerShape(20.dp)
+                .testTag("save_segment_button")
         ) {
             Text(
                 text = if (initialSegment == null) "Add Step to Routine" else "Update Step",

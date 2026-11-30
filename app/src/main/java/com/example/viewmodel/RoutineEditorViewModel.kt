@@ -74,6 +74,15 @@ class RoutineEditorViewModel(
     }
 
     fun initEditRoutine(routine: Routine) {
+        val seenIds = mutableSetOf<String>()
+        val uniqueSegments = routine.segments.map { seg ->
+            val cleanId = if (seg.segmentId.isNotBlank() && seenIds.add(seg.segmentId)) {
+                seg.segmentId
+            } else {
+                newSegmentId().also { seenIds.add(it) }
+            }
+            seg.copy(segmentId = cleanId)
+        }
         _state.value = RoutineEditorState(
             editingRoutineId = routine.id,
             title = routine.title,
@@ -84,7 +93,7 @@ class RoutineEditorViewModel(
             sortOrder = routine.sortOrder,
             onTimeCompletions = routine.onTimeCompletions,
             totalCompletions = routine.totalCompletions,
-            segments = routine.segments
+            segments = uniqueSegments
         )
     }
 
@@ -109,22 +118,15 @@ class RoutineEditorViewModel(
         }
     }
 
-    fun moveSegmentUp(index: Int) {
+    fun moveSegment(fromIndex: Int, toIndex: Int) {
         _state.update { current ->
-            if (index <= 0 || index >= current.segments.size) return@update current
+            if (fromIndex == toIndex) return@update current
+            if (fromIndex !in current.segments.indices || toIndex !in current.segments.indices) {
+                return@update current
+            }
             val mutable = current.segments.toMutableList()
-            val item = mutable.removeAt(index)
-            mutable.add(index - 1, item)
-            current.copy(segments = mutable)
-        }
-    }
-
-    fun moveSegmentDown(index: Int) {
-        _state.update { current ->
-            if (index < 0 || index >= current.segments.lastIndex) return@update current
-            val mutable = current.segments.toMutableList()
-            val item = mutable.removeAt(index)
-            mutable.add(index + 1, item)
+            val item = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, item)
             current.copy(segments = mutable)
         }
     }
