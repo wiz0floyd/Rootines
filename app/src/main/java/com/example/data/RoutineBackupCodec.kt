@@ -6,9 +6,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+enum class CloudSyncState {
+    SYNCED,
+    SYNCING,
+    WAITING_FOR_CONNECTION,
+    ERROR
+}
+
 data class CloudSyncStatus(
+    val state: CloudSyncState = CloudSyncState.SYNCED,
     val hasPendingWrites: Boolean = false,
-    val lastError: String? = null
+    val isFromCache: Boolean = false,
+    val isOnline: Boolean = true,
+    val pendingWriteCount: Int = 0,
+    val lastSyncedAtMillis: Long? = null,
+    val lastError: String? = null,
+    val snackbarError: String? = null
 )
 
 data class RoutineBackupBundle(
@@ -21,6 +34,8 @@ interface RoutineStore {
     fun observeCustomIcons(userId: String): Flow<List<CustomSketchIcon>> = flowOf(emptyList())
     fun observeSyncStatus(): Flow<CloudSyncStatus> = flowOf(CloudSyncStatus())
     fun clearSyncError() {}
+    fun clearSnackbarError() {}
+    suspend fun syncNow(userId: String): Result<Unit> = Result.success(Unit)
     suspend fun seedSampleRoutinesIfEmpty(userId: String): Result<Unit>
     suspend fun createRoutine(userId: String, routine: Routine): Result<String>
     suspend fun updateRoutine(userId: String, routine: Routine): Result<Unit>
@@ -35,6 +50,8 @@ interface RoutineStore {
     suspend fun deleteCustomIcon(userId: String, iconId: String): Result<Unit>
     suspend fun exportBackupJson(userId: String): Result<String>
     suspend fun importBackupJson(userId: String, json: String): Result<Int>
+    suspend fun exportCustomIconsJson(userId: String): Result<String> = Result.success(RoutineBackupCodec.encodeCustomIconsOnly(emptyList()))
+    suspend fun importCustomIconsJson(userId: String, json: String): Result<Int> = Result.success(0)
 }
 
 /**
@@ -69,6 +86,53 @@ object RoutineBackupCodec {
         return root.toString(2)
     }
 
+    fun encodeCustomIconsOnly(customIcons: List<CustomSketchIcon>): String {
+        val root = JSONObject().apply {
+            put("app", "Rootines")
+            put("type", "custom_icons")
+            put("version", BACKUP_VERSION)
+            put("exportedAtMillis", System.currentTimeMillis())
+            put("customIcons", JSONArray().apply {
+                customIcons.forEach { icon ->
+                    put(encodeCustomIcon(icon))
+                }
+            })
+        }
+        return root.toString(2)
+    }
+
+    fun decodeCustomIconsOnly(jsonString: String, targetUserId: String): List<CustomSketchIcon> {
+        val trimmed = jsonString.trim()
+        require(trimmed.isNotEmpty()) { "Icon file is empty." }
+
+        val decodedIcons = mutableListOf<CustomSketchIcon>()
+        if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            val maxIcons = minOf(arr.length(), 100)
+            for (i in 0 until maxIcons) {
+                val obj = arr.optJSONObject(i) ?: continue
+                decodeCustomIcon(obj, targetUserId)?.let { decodedIcons.add(it) }
+            }
+        } else {
+            val root = JSONObject(trimmed)
+            val iconsArray = root.optJSONArray("customIcons")
+            if (iconsArray != null) {
+                val maxIcons = minOf(iconsArray.length(), 100)
+                for (i in 0 until maxIcons) {
+                    val obj = iconsArray.optJSONObject(i) ?: continue
+                    decodeCustomIcon(obj, targetUserId)?.let { decodedIcons.add(it) }
+                }
+            } else if (root.has("strokesData")) {
+                decodeCustomIcon(root, targetUserId)?.let { decodedIcons.add(it) }
+            }
+        }
+
+        require(decodedIcons.isNotEmpty()) {
+            "No valid custom icons were found in that file."
+        }
+        return decodedIcons
+    }
+
     fun decode(jsonString: String, targetUserId: String): List<Routine> =
         decodeBundle(jsonString, targetUserId).routines
 
@@ -83,7 +147,7 @@ object RoutineBackupCodec {
         val decodedRoutines = mutableListOf<Routine>()
         for (i in 0 until routinesArray.length()) {
             val obj = routinesArray.optJSONObject(i) ?: continue
-            val routine = decodeRoutine(obj, targetUserId, fallbackOrder = i)
+            val routine = decodeRoutine(obj, targetUserId, fallbackOrder = i, preserveEmptyId = false)
             if (routine.title.isNotBlank() && routine.segments.isNotEmpty()) {
                 decodedRoutines.add(routine)
             }
@@ -106,8 +170,16 @@ object RoutineBackupCodec {
         return RoutineBackupBundle(routines = decodedRoutines, customIcons = decodedIcons)
     }
 
+    fun encodeRoutineToJson(routine: Routine): JSONObject = encodeRoutine(routine)
+
+    fun decodeRoutineFromJson(
+        obj: JSONObject,
+        targetUserId: String,
+        fallbackOrder: Int = 0
+    ): Routine = decodeRoutine(obj, targetUserId, fallbackOrder, preserveEmptyId = true)
+
     private fun encodeRoutine(routine: Routine): JSONObject = JSONObject().apply {
-        put("id", routine.id.ifBlank { "local_${UUID.randomUUID().toString().replace("-", "").take(12)}" })
+        put("id", routine.id)
         put("title", routine.title.trim().take(60))
         put("themeKey", sanitizeTheme(routine.themeKey))
         put("targetTimeEnabled", routine.targetTimeEnabled)
@@ -150,12 +222,17 @@ object RoutineBackupCodec {
         put("strokesData", icon.strokesData.take(SketchStrokeCodec.MAX_ENCODED_LENGTH))
     }
 
-    private fun decodeRoutine(obj: JSONObject, targetUserId: String, fallbackOrder: Int): Routine {
+    private fun decodeRoutine(
+        obj: JSONObject,
+        targetUserId: String,
+        fallbackOrder: Int,
+        preserveEmptyId: Boolean
+    ): Routine {
         val rawId = obj.optString("id", "").trim()
-        val id = if (rawId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$"))) {
-            rawId
-        } else {
-            "routine_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val id = when {
+            rawId.isEmpty() && preserveEmptyId -> ""
+            rawId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) -> rawId
+            else -> "routine_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         }
 
         val title = obj.optString("title", "").trim().take(60)

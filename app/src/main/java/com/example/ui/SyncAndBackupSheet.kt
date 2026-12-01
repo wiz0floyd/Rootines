@@ -12,23 +12,23 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.onGoogleSignInClicked
+import com.example.data.CloudSyncState
+import com.example.data.CloudSyncStatus
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.SketchDivider
 import com.example.ui.theme.SketchIconBadge
@@ -55,14 +57,22 @@ import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SyncAndBackupSheetContent(
     isCloudMode: Boolean,
-    isSyncingInBackground: Boolean = false,
+    syncStatus: CloudSyncStatus = CloudSyncStatus(),
+    isManualSyncing: Boolean = false,
+    customIconCount: Int = 0,
     userEmail: String?,
+    onSyncNowClick: () -> Unit = {},
     onExportBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit,
+    onExportCustomIconsClick: () -> Unit = {},
+    onImportCustomIconsClick: () -> Unit = {},
     onSignedInFromLocal: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
@@ -73,10 +83,68 @@ fun SyncAndBackupSheetContent(
     var isSigningIn by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
 
+    val effectiveState = when {
+        !isCloudMode -> null
+        isManualSyncing -> CloudSyncState.SYNCING
+        else -> syncStatus.state
+    }
+
+    val modeSwatch = when (effectiveState) {
+        null -> PencilBox.Sky
+        CloudSyncState.SYNCED -> PencilBox.Mint
+        CloudSyncState.SYNCING -> PencilBox.Sky
+        CloudSyncState.WAITING_FOR_CONNECTION -> PencilBox.Tangerine
+        CloudSyncState.ERROR -> PencilBox.Coral
+    }
+
+    val modeIcon = when (effectiveState) {
+        null -> Icons.Rounded.PhoneAndroid
+        CloudSyncState.SYNCED -> Icons.Rounded.CloudDone
+        CloudSyncState.SYNCING -> Icons.Rounded.CloudSync
+        CloudSyncState.WAITING_FOR_CONNECTION -> Icons.Rounded.CloudOff
+        CloudSyncState.ERROR -> Icons.Rounded.SyncProblem
+    }
+
+    val statusTitle = when (effectiveState) {
+        null -> stringResource(id = R.string.on_device_mode)
+        CloudSyncState.SYNCED -> stringResource(id = R.string.sync_status_synced)
+        CloudSyncState.SYNCING -> stringResource(id = R.string.sync_status_syncing)
+        CloudSyncState.WAITING_FOR_CONNECTION -> stringResource(id = R.string.sync_status_waiting)
+        CloudSyncState.ERROR -> stringResource(id = R.string.sync_status_error)
+    }
+
+    val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    val lastSyncedLabel = remember(syncStatus.lastSyncedAtMillis) {
+        val ts = syncStatus.lastSyncedAtMillis ?: return@remember null
+        val elapsed = System.currentTimeMillis() - ts
+        if (elapsed < 45_000L) "Last synced just now"
+        else "Last synced at ${timeFormatter.format(Date(ts))}"
+    }
+
+    val statusSubtitle = when (effectiveState) {
+        null -> "Saved locally on this device. Back up anytime to a JSON file."
+        CloudSyncState.SYNCED -> buildString {
+            append(userEmail ?: "Signed in with Google")
+            if (lastSyncedLabel != null) {
+                append(" · ")
+                append(lastSyncedLabel)
+            }
+        }
+        CloudSyncState.SYNCING -> "Uploading your latest routine changes to cloud…"
+        CloudSyncState.WAITING_FOR_CONNECTION -> if (!syncStatus.isOnline) {
+            "Offline — changes are saved safely on this device and will upload once reconnected."
+        } else {
+            "Waiting to confirm cloud sync — tap Sync Now to check connection."
+        }
+        CloudSyncState.ERROR -> syncStatus.lastError
+            ?: "Could not verify cloud sync. Your data stays safe on this device."
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -86,8 +154,7 @@ fun SyncAndBackupSheetContent(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        // Current storage status card
-        val modeSwatch = if (isCloudMode) PencilBox.Mint else PencilBox.Sky
+        // Current storage & live cloud sync status card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -103,40 +170,71 @@ fun SyncAndBackupSheetContent(
                     strokeWidth = 2.dp
                 )
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SketchIconBadge(
-                    icon = when {
-                        !isCloudMode -> Icons.Rounded.PhoneAndroid
-                        isSyncingInBackground -> Icons.Rounded.CloudSync
-                        else -> Icons.Rounded.CloudDone
-                    },
-                    contentDescription = null,
-                    swatch = modeSwatch,
-                    size = 48.dp,
-                    iconSize = 26.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            !isCloudMode -> stringResource(id = R.string.on_device_mode)
-                            isSyncingInBackground -> "Syncing in background…"
-                            else -> stringResource(id = R.string.cloud_sync_mode)
-                        },
-                        style = MaterialTheme.typography.titleMedium
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SketchIconBadge(
+                        icon = modeIcon,
+                        contentDescription = null,
+                        swatch = modeSwatch,
+                        size = 48.dp,
+                        iconSize = 26.dp
                     )
-                    Text(
-                        text = when {
-                            !isCloudMode -> "Saved locally on this device. Back up anytime to a JSON file."
-                            isSyncingInBackground -> "Saved on this device — uploading to cloud when connected."
-                            else -> userEmail ?: "Signed in with Google"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = statusTitle,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = statusSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (isCloudMode) {
+                    SketchSecondaryButton(
+                        onClick = onSyncNowClick,
+                        enabled = !isManualSyncing,
+                        tintColor = modeSwatch.fill,
+                        strokeColor = modeSwatch.stroke,
+                        cornerRadius = 16.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("sync_now_button")
+                    ) {
+                        if (isManualSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = modeSwatch.stroke
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.syncing_now),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = modeSwatch.stroke,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.sync_now),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -188,11 +286,58 @@ fun SyncAndBackupSheetContent(
             )
         }
 
+        // Custom Icons Pack Export & Import
+        Text(
+            text = "Custom Icons ($customIconCount saved)",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SketchSecondaryButton(
+                onClick = {
+                    onDismiss()
+                    onExportCustomIconsClick()
+                },
+                enabled = customIconCount > 0,
+                tintColor = PencilBox.Berry.fill,
+                strokeColor = PencilBox.Berry.stroke,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("sheet_export_icons_button")
+            ) {
+                Icon(Icons.Rounded.Download, contentDescription = null, tint = PencilBox.Berry.stroke, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Download", style = MaterialTheme.typography.labelLarge)
+            }
+
+            SketchSecondaryButton(
+                onClick = {
+                    onDismiss()
+                    onImportCustomIconsClick()
+                },
+                tintColor = PencilBox.Lavender.fill,
+                strokeColor = PencilBox.Lavender.stroke,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("sheet_import_icons_button")
+            ) {
+                Icon(Icons.Rounded.Brush, contentDescription = null, tint = PencilBox.Lavender.stroke, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Upload Pack", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
         Text(
             text = if (isCloudMode) {
-                "Export saves all routines and on-time tree stars to a .json file. Restore imports routines from a backup file into your cloud account."
+                "Export saves all routines, custom icons, and on-time tree stars to a .json file. You can also share or import custom icon packs separately."
             } else {
-                "Export saves all routines and on-time tree stars to a .json file you can store in Files or Drive. Restore loads routines and tree stars from a saved backup file."
+                "Export saves all routines, custom icons, and tree stars to a .json file you can store in Files or Drive."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

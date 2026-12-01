@@ -39,12 +39,15 @@ class RoutineListViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    private val _isManualSyncing = MutableStateFlow(false)
+    val isManualSyncing: StateFlow<Boolean> = _isManualSyncing.asStateFlow()
+
     val syncStatus: StateFlow<CloudSyncStatus> = repository.observeSyncStatus()
         .onEach { status ->
-            val err = status.lastError
+            val err = status.snackbarError
             if (!err.isNullOrBlank()) {
                 _actionMessage.value = err
-                repository.clearSyncError()
+                repository.clearSnackbarError()
             }
         }
         .stateIn(
@@ -81,7 +84,9 @@ class RoutineListViewModel(
 
     private val rawRoutinesFlow = repository.observeRoutines(currentUserId)
         .onEach { list ->
-            if (list.isEmpty() && !hasAttemptedSeed) {
+            val currentSync = syncStatus.value
+            val waitingForFirstCloudFetch = currentSync.isFromCache && currentSync.isOnline
+            if (list.isEmpty() && !hasAttemptedSeed && !waitingForFirstCloudFetch) {
                 hasAttemptedSeed = true
                 seedDefaults()
             }
@@ -130,6 +135,24 @@ class RoutineListViewModel(
             initialValue = TreeGrowthEngine.evaluate(0, 0)
         )
 
+    fun syncNow() {
+        if (_isManualSyncing.value) return
+        viewModelScope.launch {
+            _isManualSyncing.value = true
+            try {
+                val res = repository.syncNow(currentUserId)
+                if (res.isSuccess) {
+                    _actionMessage.value = "All routines synced to cloud!"
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not reach cloud right now. Changes stay safely saved on this device."
+                }
+            } finally {
+                _isManualSyncing.value = false
+            }
+        }
+    }
+
     private fun seedDefaults() {
         viewModelScope.launch {
             val result = repository.seedSampleRoutinesIfEmpty(currentUserId)
@@ -149,16 +172,16 @@ class RoutineListViewModel(
                 currentUserId,
                 CustomSketchIcon(
                     userId = currentUserId,
-                    label = label.trim().take(30).ifBlank { "My Drawing" },
+                    label = label.trim().take(30).ifBlank { "Custom Icon" },
                     strokesData = strokesData
                 )
             )
             if (res.isSuccess) {
                 val saved = res.getOrThrow()
                 onSaved(saved)
-                _actionMessage.value = "Saved drawing \"${saved.label}\"!"
+                _actionMessage.value = "Saved icon \"${saved.label}\"!"
             } else {
-                _actionMessage.value = "Could not save drawing. Please try again."
+                _actionMessage.value = "Could not save custom icon. Please try again."
             }
         }
     }
@@ -167,9 +190,24 @@ class RoutineListViewModel(
         viewModelScope.launch {
             val res = repository.deleteCustomIcon(currentUserId, iconId)
             if (res.isSuccess) {
-                _actionMessage.value = "Drawing removed."
+                _actionMessage.value = "Custom icon removed."
             } else {
-                _actionMessage.value = "Could not remove drawing."
+                _actionMessage.value = "Could not remove custom icon."
+            }
+        }
+    }
+
+    suspend fun exportCustomIconsJson(): Result<String> = repository.exportCustomIconsJson(currentUserId)
+
+    fun importCustomIconsJson(json: String) {
+        viewModelScope.launch {
+            val result = repository.importCustomIconsJson(currentUserId, json)
+            if (result.isSuccess) {
+                val count = result.getOrDefault(0)
+                _actionMessage.value = "Imported $count custom icon${if (count == 1) "" else "s"}!"
+            } else {
+                _actionMessage.value = result.exceptionOrNull()?.localizedMessage
+                    ?: "Could not import custom icons. Make sure it's a valid Rootines icon JSON file."
             }
         }
     }

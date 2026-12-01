@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -8,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,26 +46,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CustomIconImageCodec
 import com.example.data.CustomSketchIcon
 import com.example.data.CustomSketchStroke
 import com.example.data.SketchPoint
 import com.example.data.SketchStrokeCodec
 import com.example.data.SketchStrokeWidth
+import com.example.domain.EmojiIconCodec
 import com.example.domain.MaterialIconCatalog
 import com.example.ui.theme.ColoredPencilSwatchCircle
 import com.example.ui.theme.GraphiteInkLight
@@ -129,8 +143,10 @@ object SketchPencilPalette {
 }
 
 /**
- * Renders either a user-drawn custom sketchbook icon (when iconKey starts with "sketch_")
- * or a built-in Material rounded icon from [MaterialIconCatalog].
+ * Renders any step card icon:
+ * 1. Custom uploaded image or hand-drawn sketchbook icon ("sketch_<id>")
+ * 2. Arbitrary Unicode emoji ("emoji_<glyph>" or font-colored "emojic_<color>:<glyph>")
+ * 3. Built-in Material rounded icon from [MaterialIconCatalog]
  */
 @Composable
 fun StepIconArtwork(
@@ -145,25 +161,95 @@ fun StepIconArtwork(
     } else {
         null
     }
+    val parsedEmoji = remember(iconKey) {
+        if (EmojiIconCodec.isEmojiIconKey(iconKey)) EmojiIconCodec.parse(iconKey) else null
+    }
 
-    if (customIcon != null && customIcon.strokesData.isNotBlank()) {
-        CustomSketchArtwork(
-            strokesData = customIcon.strokesData,
-            contentDescription = contentDescription ?: customIcon.label,
-            modifier = modifier
-        )
+    when {
+        customIcon != null && customIcon.strokesData.isNotBlank() -> {
+            CustomSketchArtwork(
+                strokesData = customIcon.strokesData,
+                contentDescription = contentDescription ?: customIcon.label,
+                modifier = modifier
+            )
+        }
+        parsedEmoji != null -> {
+            val fontColor = EmojiIconCodec.resolveColor(parsedEmoji.fontColorKey, tint)
+            EmojiGlyphArtwork(
+                emoji = parsedEmoji.emoji,
+                fontColor = fontColor,
+                contentDescription = contentDescription ?: parsedEmoji.emoji,
+                modifier = modifier
+            )
+        }
+        else -> {
+            Icon(
+                imageVector = MaterialIconCatalog.iconFor(iconKey),
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = modifier
+            )
+        }
+    }
+}
+
+/**
+ * Renders any Unicode emoji using the system font, auto-scaled to fill [modifier]'s bounds.
+ * When [fontColor] is non-null, colors both text-presentation symbols and full-color emoji glyphs
+ * cleanly using font color + an offscreen SrcIn tint pass.
+ */
+@Composable
+fun EmojiGlyphArtwork(
+    emoji: String,
+    fontColor: Color?,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
+) {
+    val density = LocalDensity.current
+    val semanticModifier = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
     } else {
-        Icon(
-            imageVector = MaterialIconCatalog.iconFor(iconKey),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = modifier
+        modifier
+    }
+
+    BoxWithConstraints(
+        modifier = semanticModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val minDimDp = minOf(maxWidth, maxHeight)
+        val fontSizeSp = with(density) {
+            (minDimDp * 0.74f).toPx().coerceAtLeast(12f).toSp()
+        }
+        val tintModifier = if (fontColor != null) {
+            Modifier
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(color = fontColor, blendMode = BlendMode.SrcIn)
+                }
+        } else {
+            Modifier
+        }
+
+        Text(
+            text = emoji,
+            style = TextStyle(
+                fontSize = fontSizeSp,
+                lineHeight = fontSizeSp,
+                textAlign = TextAlign.Center,
+                color = fontColor ?: Color.Unspecified,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = 1,
+            softWrap = false,
+            modifier = tintModifier
         )
     }
 }
 
 /**
- * Draws a saved [CustomSketchIcon] using authentic dual-pass colored-pencil strokes.
+ * Renders a saved [CustomSketchIcon]: either an uploaded WebP image icon ("img_webp:...")
+ * or authentic dual-pass colored-pencil vector strokes.
  */
 @Composable
 fun CustomSketchArtwork(
@@ -171,6 +257,22 @@ fun CustomSketchArtwork(
     modifier: Modifier = Modifier,
     contentDescription: String? = null
 ) {
+    val isImage = remember(strokesData) { CustomIconImageCodec.isImageIconData(strokesData) }
+    if (isImage) {
+        val imageBitmap = remember(strokesData) {
+            CustomIconImageCodec.decodeToBitmap(strokesData)?.asImageBitmap()
+        }
+        if (imageBitmap != null) {
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = modifier.clip(CircleShape)
+            )
+        }
+        return
+    }
+
     val strokes = remember(strokesData) { SketchStrokeCodec.decode(strokesData) }
     val semanticModifier = if (contentDescription != null) {
         modifier.semantics { this.contentDescription = contentDescription }

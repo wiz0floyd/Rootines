@@ -140,6 +140,7 @@ fun ActiveTimerScreen(
     onUpdateSegmentAppearance: (segmentId: String, iconKey: String, colorKey: String, persistToRoutine: Boolean) -> Unit,
     onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
     onDeleteCustomIcon: (String) -> Unit,
+    onImportCustomIconsJson: (String) -> Unit = {},
     onKeepOneTimeAsDaily: () -> Unit,
     onExitRoutine: () -> Unit
 ) {
@@ -420,6 +421,8 @@ fun ActiveTimerScreen(
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
                 onOpenSketchpad = { showLiveSketchpad = true },
+                onSaveCustomIcon = onSaveCustomIcon,
+                onImportCustomIconsJson = onImportCustomIconsJson,
                 onDeleteCustomIcon = onDeleteCustomIcon,
                 onApply = { iconKey, colorKey, persist ->
                     onUpdateSegmentAppearance(targetSegment.segmentId, iconKey, colorKey, persist)

@@ -1,38 +1,28 @@
 package com.example.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,17 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.audio.ChimeCue
 import com.example.data.CustomSketchIcon
 import com.example.data.RoutineSegment
-import com.example.domain.IconCategory
+import com.example.domain.EmojiIconCodec
 import com.example.domain.MaterialIconCatalog
 import com.example.domain.TreeGrowthEngine
 import com.example.ui.theme.ColoredPencilSwatchCircle
@@ -65,26 +51,23 @@ import com.example.ui.theme.PencilBox
 import com.example.ui.theme.PencilSwatch
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
-import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
-
-private enum class IconPickerFilter {
-    ALL,
-    MY_DRAWINGS,
-    CATEGORY
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SegmentEditorSheetContent(
     initialSegment: RoutineSegment?,
+    defaultColorKey: String = "mint",
     customIcons: List<CustomSketchIcon>,
     customIconsByKey: Map<String, CustomSketchIcon>,
     pendingSelectedIconKey: String? = null,
     onConsumePendingIconKey: () -> Unit = {},
     onOpenSketchpad: () -> Unit,
+    onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit = { _, _, _ -> },
+    onImportCustomIconsJson: (String) -> Unit = {},
+    onStatusMessage: (String) -> Unit = {},
     onDeleteCustomIcon: (String) -> Unit,
     onPreviewChime: (String) -> Unit,
     onSave: (RoutineSegment) -> Unit
@@ -96,7 +79,9 @@ fun SegmentEditorSheetContent(
         mutableIntStateOf(((initialSegment?.durationSeconds ?: 180) / 60).coerceIn(1, 60))
     }
     var iconKey by remember(initialSegment) { mutableStateOf(initialSegment?.iconKey ?: "star") }
-    var colorKey by remember(initialSegment) { mutableStateOf(initialSegment?.colorKey ?: "mint") }
+    var colorKey by remember(initialSegment, defaultColorKey) {
+        mutableStateOf(initialSegment?.colorKey ?: defaultColorKey)
+    }
     var flexible by remember(initialSegment) { mutableStateOf(initialSegment?.flexible ?: false) }
     var countedFlex by remember(initialSegment) {
         mutableStateOf(initialSegment?.isCountedFlex ?: false)
@@ -438,7 +423,7 @@ fun SegmentEditorSheetContent(
             }
         }
 
-        // Icon Picker (101 OOB icons + My Drawings + Draw Your Own Sketchpad)
+        // Icon Picker (Built-in + Unicode Emoji + My Icons with Draw/Upload/Download)
         StepIconPickerBlock(
             selectedIconKey = iconKey,
             activeSwatch = activeSwatch,
@@ -450,13 +435,20 @@ fun SegmentEditorSheetContent(
                 }
             },
             onOpenSketchpad = onOpenSketchpad,
-            onDeleteCustomIcon = onDeleteCustomIcon
+            onSaveCustomIcon = onSaveCustomIcon,
+            onDeleteCustomIcon = onDeleteCustomIcon,
+            onImportCustomIconsJson = onImportCustomIconsJson,
+            onStatusMessage = onStatusMessage
         )
 
         SketchPrimaryButton(
             onClick = {
                 val resolvedTitle = title.trim().ifBlank {
-                    customIconsByKey[iconKey]?.label ?: MaterialIconCatalog.labelFor(iconKey)
+                    when {
+                        customIconsByKey.containsKey(iconKey) -> customIconsByKey[iconKey]?.label ?: "Step"
+                        EmojiIconCodec.isEmojiIconKey(iconKey) -> EmojiIconCodec.labelFor(iconKey)
+                        else -> MaterialIconCatalog.labelFor(iconKey)
+                    }
                 }
                 onSave(
                     RoutineSegment(
@@ -491,7 +483,7 @@ fun SegmentEditorSheetContent(
 
 /**
  * Lightweight Quick Look sheet shown during an active routine so kids & parents can change
- * any step card's icon (including drawing a brand-new one!) and color live on the fly.
+ * any step card's icon (including emojis, uploaded images, or hand-drawn icons) and color live.
  */
 @Composable
 fun LiveCardCustomizeSheetContent(
@@ -502,6 +494,9 @@ fun LiveCardCustomizeSheetContent(
     pendingSelectedIconKey: String? = null,
     onConsumePendingIconKey: () -> Unit = {},
     onOpenSketchpad: () -> Unit,
+    onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit = { _, _, _ -> },
+    onImportCustomIconsJson: (String) -> Unit = {},
+    onStatusMessage: (String) -> Unit = {},
     onDeleteCustomIcon: (String) -> Unit,
     onApply: (iconKey: String, colorKey: String, persistToRoutine: Boolean) -> Unit
 ) {
@@ -547,7 +542,7 @@ fun LiveCardCustomizeSheetContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Pick a new color or icon while the routine keeps going!",
+                    text = "Pick a new color, emoji, or icon while the routine keeps going!",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -566,7 +561,10 @@ fun LiveCardCustomizeSheetContent(
             customIcons = customIcons,
             onSelectIcon = { key, _ -> iconKey = key },
             onOpenSketchpad = onOpenSketchpad,
-            onDeleteCustomIcon = onDeleteCustomIcon
+            onSaveCustomIcon = onSaveCustomIcon,
+            onDeleteCustomIcon = onDeleteCustomIcon,
+            onImportCustomIconsJson = onImportCustomIconsJson,
+            onStatusMessage = onStatusMessage
         )
 
         if (canPersistToRoutine) {
@@ -654,278 +652,6 @@ private fun StepColorSwatchRow(
                     onClick = { onSelectColor(swatch.key) },
                     modifier = Modifier.testTag("swatch_${swatch.key}")
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepIconPickerBlock(
-    selectedIconKey: String,
-    activeSwatch: PencilSwatch,
-    customIcons: List<CustomSketchIcon>,
-    onSelectIcon: (iconKey: String, suggestedLabel: String) -> Unit,
-    onOpenSketchpad: () -> Unit,
-    onDeleteCustomIcon: (String) -> Unit
-) {
-    val sketch = LocalSketchbookColors.current
-    var filterMode by remember { mutableStateOf(IconPickerFilter.ALL) }
-    var selectedCategory by remember { mutableStateOf<IconCategory?>(null) }
-    var iconSearch by remember { mutableStateOf("") }
-
-    val filteredCustomIcons = remember(customIcons, filterMode, iconSearch) {
-        if (filterMode == IconPickerFilter.CATEGORY) {
-            emptyList()
-        } else {
-            customIcons.filter { icon ->
-                iconSearch.isBlank() || icon.label.contains(iconSearch, ignoreCase = true)
-            }
-        }
-    }
-
-    val filteredBuiltInIcons = remember(filterMode, selectedCategory, iconSearch) {
-        if (filterMode == IconPickerFilter.MY_DRAWINGS) {
-            emptyList()
-        } else {
-            MaterialIconCatalog.items.filter { item ->
-                val catMatch = filterMode == IconPickerFilter.ALL || item.category == selectedCategory
-                val queryMatch = iconSearch.isBlank() ||
-                    item.label.contains(iconSearch, ignoreCase = true) ||
-                    item.key.contains(iconSearch, ignoreCase = true)
-                catMatch && queryMatch
-            }
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Choose an Icon", style = MaterialTheme.typography.titleMedium)
-
-            SketchSecondaryButton(
-                onClick = onOpenSketchpad,
-                tintColor = PencilBox.Berry.fill,
-                strokeColor = PencilBox.Berry.stroke,
-                cornerRadius = 16.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("open_sketchpad_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Brush,
-                    contentDescription = null,
-                    tint = PencilBox.Berry.stroke,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(id = R.string.draw_your_own),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = iconSearch,
-            onValueChange = { iconSearch = it },
-            placeholder = { Text("Search icons (cookie, oven, book, dino…)") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = filterMode == IconPickerFilter.ALL,
-                onClick = {
-                    filterMode = IconPickerFilter.ALL
-                    selectedCategory = null
-                },
-                label = { Text("All") }
-            )
-            FilterChip(
-                selected = filterMode == IconPickerFilter.MY_DRAWINGS,
-                onClick = {
-                    filterMode = IconPickerFilter.MY_DRAWINGS
-                    selectedCategory = null
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Brush,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = { Text("My Drawings (${customIcons.size})") },
-                modifier = Modifier.testTag("filter_my_drawings")
-            )
-            IconCategory.entries.forEach { cat ->
-                FilterChip(
-                    selected = filterMode == IconPickerFilter.CATEGORY && selectedCategory == cat,
-                    onClick = {
-                        filterMode = IconPickerFilter.CATEGORY
-                        selectedCategory = cat
-                    },
-                    label = { Text(cat.label) }
-                )
-            }
-        }
-
-        if (filterMode == IconPickerFilter.MY_DRAWINGS && filteredCustomIcons.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pencilWashBackground(
-                        paperBase = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        washColor = PencilBox.Berry.fill,
-                        cornerRadius = 20.dp,
-                        hatchAlpha = 0.10f
-                    )
-                    .pencilBorder(
-                        color = PencilBox.Berry.stroke.copy(alpha = 0.6f),
-                        cornerRadius = 20.dp,
-                        dashed = true
-                    )
-                    .clickable(onClick = onOpenSketchpad)
-                    .padding(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Brush,
-                        contentDescription = null,
-                        tint = PencilBox.Berry.stroke,
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Text(
-                        text = "No drawings yet — tap to sketch one!",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 76.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 175.dp, max = 250.dp)
-            ) {
-                items(filteredCustomIcons, key = { "custom_${it.id}" }) { custom ->
-                    val isSelected = custom.iconKey == selectedIconKey
-                    Box(
-                        modifier = Modifier
-                            .pencilWashBackground(
-                                paperBase = Color(0xFFFFFDF7),
-                                washColor = if (isSelected) activeSwatch.fill else PencilBox.Berry.fill,
-                                cornerRadius = 16.dp,
-                                hatchAlpha = if (isSelected) 0.22f else 0.06f
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectIcon(custom.iconKey, custom.label) }
-                            .pencilBorder(
-                                color = if (isSelected) activeSwatch.stroke else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                cornerRadius = 16.dp,
-                                strokeWidth = if (isSelected) 2.4.dp else 1.2.dp
-                            )
-                            .testTag("custom_icon_tile_${custom.id}")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CustomSketchArtwork(
-                                strokesData = custom.strokesData,
-                                contentDescription = custom.label,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = custom.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF2D2926),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (filterMode == IconPickerFilter.MY_DRAWINGS) {
-                            IconButton(
-                                onClick = { onDeleteCustomIcon(custom.id) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(26.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Delete ${custom.label}",
-                                    tint = PencilBox.Coral.stroke,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(filteredBuiltInIcons, key = { it.key }) { item ->
-                    val isSelected = item.key == selectedIconKey
-                    Box(
-                        modifier = Modifier
-                            .pencilWashBackground(
-                                paperBase = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                washColor = if (isSelected) activeSwatch.fill else Color.Transparent,
-                                cornerRadius = 16.dp,
-                                hatchAlpha = if (isSelected) 0.22f else 0f
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectIcon(item.key, item.label) }
-                            .pencilBorder(
-                                color = if (isSelected) activeSwatch.stroke else Color.Transparent,
-                                cornerRadius = 16.dp,
-                                strokeWidth = 2.2.dp
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = if (isSelected) {
-                                    if (sketch.isDark) activeSwatch.fill else activeSwatch.stroke
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.size(30.dp)
-                            )
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
             }
         }
     }

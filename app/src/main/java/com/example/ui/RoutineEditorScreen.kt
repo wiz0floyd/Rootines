@@ -106,6 +106,7 @@ fun RoutineEditorScreen(
     onUpsertSegment: (RoutineSegment, Int?) -> Unit,
     onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
     onDeleteCustomIcon: (String) -> Unit,
+    onImportCustomIconsJson: (String) -> Unit = {},
     onPreviewChime: (String) -> Unit,
     onSave: () -> Unit,
     onStartOneTimeNow: () -> Unit,
@@ -642,11 +643,14 @@ fun RoutineEditorScreen(
         ) {
             SegmentEditorSheetContent(
                 initialSegment = initial,
+                defaultColorKey = selectedPalette.defaultSegmentColorKey,
                 customIcons = customIcons,
                 customIconsByKey = customIconsByKey,
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
                 onOpenSketchpad = { showSketchpadSheet = true },
+                onSaveCustomIcon = onSaveCustomIcon,
+                onImportCustomIconsJson = onImportCustomIconsJson,
                 onDeleteCustomIcon = onDeleteCustomIcon,
                 onPreviewChime = onPreviewChime,
                 onSave = { updated ->

@@ -1,13 +1,20 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,8 +36,9 @@ import androidx.navigation.compose.rememberNavController
 import com.example.auth.AuthScreen
 import com.example.auth.signOut
 import com.example.data.LocalRoutineRepository
-import com.example.data.RoutineRepository
 import com.example.data.RoutineStore
+import com.example.data.RoutineStoreProvider
+import com.example.timer.RoutineNotificationHelper
 import com.example.ui.ActiveTimerScreen
 import com.example.ui.RoutineEditorScreen
 import com.example.ui.RoutineHomeScreen
@@ -40,7 +49,7 @@ import com.example.viewmodel.TimerViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
 
 const val ROUTE_HOME = "home"
 const val ROUTE_TIMER = "timer"
@@ -50,20 +59,41 @@ private const val PREFS_NAME = "rootines_prefs"
 private const val KEY_LOCAL_ONLY = "use_local_only"
 
 class MainActivity : ComponentActivity() {
+
+    private val openTimerTrigger = MutableStateFlow(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        RoutineNotificationHelper.ensureChannels(applicationContext)
+        handleLaunchIntent(intent)
+
         setContent {
             val systemDark = isSystemInDarkTheme()
             var darkOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
             val effectiveDark = darkOverride ?: systemDark
+            val openTimerSignal by openTimerTrigger.collectAsStateWithLifecycle()
 
             RootinesTheme(darkTheme = effectiveDark) {
                 RootinesAppContent(
                     isDarkTheme = effectiveDark,
+                    openTimerSignal = openTimerSignal,
                     onToggleTheme = { darkOverride = !effectiveDark }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(RoutineNotificationHelper.EXTRA_OPEN_ACTIVE_TIMER, false) == true) {
+            intent.removeExtra(RoutineNotificationHelper.EXTRA_OPEN_ACTIVE_TIMER)
+            openTimerTrigger.value = System.currentTimeMillis()
         }
     }
 }
@@ -71,6 +101,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RootinesAppContent(
     isDarkTheme: Boolean,
+    openTimerSignal: Long,
     onToggleTheme: () -> Unit
 ) {
     val context = LocalContext.current
@@ -108,9 +139,11 @@ private fun RootinesAppContent(
                     currentUserId = uid,
                     userEmail = user.email,
                     isDarkTheme = isDarkTheme,
+                    openTimerSignal = openTimerSignal,
                     onToggleTheme = onToggleTheme,
                     onSignedInFromLocal = { currentUser = Firebase.auth.currentUser },
                     onSignedOutComplete = {
+                        RoutineStoreProvider.clear()
                         useLocalOnly = false
                         prefs.edit().putBoolean(KEY_LOCAL_ONLY, false).apply()
                     }
@@ -126,6 +159,7 @@ private fun RootinesAppContent(
                     currentUserId = LocalRoutineRepository.LOCAL_USER_ID,
                     userEmail = null,
                     isDarkTheme = isDarkTheme,
+                    openTimerSignal = openTimerSignal,
                     onToggleTheme = onToggleTheme,
                     onSignedInFromLocal = {
                         useLocalOnly = false
@@ -160,6 +194,7 @@ private fun RootinesWorkspace(
     currentUserId: String,
     userEmail: String?,
     isDarkTheme: Boolean,
+    openTimerSignal: Long,
     onToggleTheme: () -> Unit,
     onSignedInFromLocal: () -> Unit,
     onSignedOutComplete: () -> Unit
@@ -169,18 +204,14 @@ private fun RootinesWorkspace(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val navController = rememberNavController()
 
-    // Keep a single shared RoutineStore per workspace session:
-    // - Cloud mode uses named Firestore database (strictly gated behind authenticated Google user)
-    // - Local mode uses on-device file-backed LocalRoutineRepository (zero Firestore calls)
+    // Process-scoped shared RoutineStore so ViewModels, configuration changes,
+    // and background notification handlers share one consistent store & sync tracker.
     val store: RoutineStore = remember(sessionKey) {
-        if (isCloudMode) {
-            val db = FirebaseFirestore.getInstance(
-                context.applicationContext.getString(R.string.firestore_database_id)
-            )
-            RoutineRepository(db)
-        } else {
-            LocalRoutineRepository(context.applicationContext)
-        }
+        RoutineStoreProvider.getOrCreate(
+            context = context.applicationContext,
+            isCloudMode = isCloudMode,
+            sessionKey = sessionKey
+        )
     }
 
     val listViewModel: RoutineListViewModel = viewModel(
@@ -197,8 +228,8 @@ private fun RootinesWorkspace(
         key = "timer_$sessionKey",
         factory = viewModelFactory {
             initializer {
-                checkNotNull(this[APPLICATION_KEY])
-                TimerViewModel(store, currentUserId)
+                val app = checkNotNull(this[APPLICATION_KEY])
+                TimerViewModel(app, store, currentUserId, isCloudMode)
             }
         }
     )
@@ -213,11 +244,54 @@ private fun RootinesWorkspace(
         }
     )
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            timerViewModel.refreshNotificationAfterPermissionGrant()
+        }
+    }
+
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPerm) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Automatically restore an active routine across app kills or phone restarts
+    LaunchedEffect(sessionKey) {
+        val restored = timerViewModel.restoreSessionIfAvailable()
+        if (restored && navController.currentDestination?.route != ROUTE_TIMER) {
+            navController.navigate(ROUTE_TIMER) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    // Open active timer screen whenever user taps the ongoing live notification
+    LaunchedEffect(openTimerSignal) {
+        if (openTimerSignal > 0L) {
+            val active = timerViewModel.restoreSessionIfAvailable()
+            if (active && navController.currentDestination?.route != ROUTE_TIMER) {
+                navController.navigate(ROUTE_TIMER) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
     val routinesState by listViewModel.routinesState.collectAsStateWithLifecycle()
     val customIcons by listViewModel.customIcons.collectAsStateWithLifecycle()
     val customIconsByKey by listViewModel.customIconsByKey.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
     val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
+    val isManualSyncing by listViewModel.isManualSyncing.collectAsStateWithLifecycle()
     val actionMessage by listViewModel.actionMessage.collectAsStateWithLifecycle()
     val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
     val editorState by editorViewModel.state.collectAsStateWithLifecycle()
@@ -233,28 +307,43 @@ private fun RootinesWorkspace(
                 currentUserId = currentUserId,
                 customIconsByKey = customIconsByKey,
                 isCloudMode = isCloudMode,
-                isSyncingInBackground = syncStatus.hasPendingWrites,
+                syncStatus = syncStatus,
+                isManualSyncing = isManualSyncing,
+                activeTimerState = timerState,
                 userEmail = userEmail,
                 isDarkTheme = isDarkTheme,
                 actionMessage = actionMessage,
                 onClearMessage = listViewModel::clearMessage,
                 onShowMessage = listViewModel::showMessage,
                 onToggleTheme = onToggleTheme,
+                onSyncNow = listViewModel::syncNow,
+                onResumeActiveRoutine = {
+                    if (timerState.routine != null && !timerState.isFinished) {
+                        navController.navigate(ROUTE_TIMER) {
+                            launchSingleTop = true
+                        }
+                    }
+                },
                 onExportBackupJson = listViewModel::exportBackupJson,
                 onImportBackupJson = listViewModel::importBackupJson,
+                onExportCustomIconsJson = listViewModel::exportCustomIconsJson,
+                onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onSignedInFromLocal = onSignedInFromLocal,
                 onSignOut = {
                     timerViewModel.stopRoutine()
                     signOut(credentialManager, scope, onSignOutComplete = onSignedOutComplete)
                 },
                 onStartRoutine = { routine, effectiveDeadlineMillis ->
+                    requestNotificationsIfNeeded()
                     timerViewModel.startRoutine(
                         routine = routine,
                         effectiveTargetEpochMillis = effectiveDeadlineMillis,
                         currentTotalOnTime = treeState.totalOnTimeCompletions,
                         currentTotalCompletions = treeState.totalCompletions
                     )
-                    navController.navigate(ROUTE_TIMER)
+                    navController.navigate(ROUTE_TIMER) {
+                        launchSingleTop = true
+                    }
                 },
                 onEditRoutine = { routine ->
                     editorViewModel.initEditRoutine(routine)
@@ -290,6 +379,7 @@ private fun RootinesWorkspace(
                 onUpdateSegmentAppearance = timerViewModel::updateSegmentAppearance,
                 onSaveCustomIcon = listViewModel::saveCustomIcon,
                 onDeleteCustomIcon = listViewModel::deleteCustomIcon,
+                onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onKeepOneTimeAsDaily = timerViewModel::keepOneTimeAsDaily,
                 onExitRoutine = {
                     timerViewModel.exitRoutine()
@@ -316,6 +406,7 @@ private fun RootinesWorkspace(
                 onUpsertSegment = editorViewModel::upsertSegment,
                 onSaveCustomIcon = listViewModel::saveCustomIcon,
                 onDeleteCustomIcon = listViewModel::deleteCustomIcon,
+                onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onPreviewChime = editorViewModel::previewChime,
                 onSave = {
                     editorViewModel.saveRoutine {
@@ -324,6 +415,7 @@ private fun RootinesWorkspace(
                 },
                 onStartOneTimeNow = {
                     editorViewModel.saveAndStartOneTime { oneTimeRoutine ->
+                        requestNotificationsIfNeeded()
                         val deadlineMillis = if (oneTimeRoutine.targetTimeEnabled) {
                             val cal = java.util.Calendar.getInstance().apply {
                                 set(java.util.Calendar.HOUR_OF_DAY, oneTimeRoutine.targetHour)
@@ -344,6 +436,7 @@ private fun RootinesWorkspace(
                         )
                         navController.navigate(ROUTE_TIMER) {
                             popUpTo(ROUTE_HOME) { inclusive = false }
+                            launchSingleTop = true
                         }
                     }
                 },

@@ -382,6 +382,7 @@ fun SketchStepIconBadge(
 ) {
     val sketch = LocalSketchbookColors.current
     val isCustom = CustomSketchIcon.isCustomIconKey(iconKey) && customIconsByKey.containsKey(iconKey)
+    val isEmoji = com.example.domain.EmojiIconCodec.isEmojiIconKey(iconKey)
     val base = if (isCustom) {
         Color(0xFFFFFDF7)
     } else if (sketch.isDark) {
@@ -414,7 +415,13 @@ fun SketchStepIconBadge(
             customIconsByKey = customIconsByKey,
             tint = if (sketch.isDark) swatch.fill else swatch.stroke,
             contentDescription = contentDescription,
-            modifier = Modifier.size(if (isCustom) size * 0.78f else iconSize)
+            modifier = Modifier.size(
+                when {
+                    isCustom -> size * 0.80f
+                    isEmoji -> size * 0.72f
+                    else -> iconSize
+                }
+            )
         )
     }
 }

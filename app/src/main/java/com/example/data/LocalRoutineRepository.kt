@@ -206,6 +206,36 @@ class LocalRoutineRepository(
         Result.failure(e)
     }
 
+    override suspend fun exportCustomIconsJson(userId: String): Result<String> = try {
+        val icons = mutex.withLock {
+            ensureLoadedLocked()
+            customIconsFlow.value
+        }
+        Result.success(RoutineBackupCodec.encodeCustomIconsOnly(icons))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun importCustomIconsJson(userId: String, json: String): Result<Int> = try {
+        val imported = RoutineBackupCodec.decodeCustomIconsOnly(json, LOCAL_USER_ID)
+        mutex.withLock {
+            ensureLoadedLocked()
+            val mergedIcons = (imported + customIconsFlow.value).distinctBy { it.id }
+            val routines = routinesFlow.value ?: emptyList()
+            withContext(Dispatchers.IO) {
+                writeAtomically(routines, mergedIcons)
+            }
+            customIconsFlow.value = mergedIcons
+        }
+        Result.success(imported.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     private suspend fun mutateRoutines(
         transform: suspend (List<Routine>) -> List<Routine>
     ): Result<Unit> =

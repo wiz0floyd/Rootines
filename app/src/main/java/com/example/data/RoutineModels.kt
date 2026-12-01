@@ -563,7 +563,7 @@ object OneTimeTemplates {
                 title = "Get Ready",
                 iconKey = "star",
                 durationSeconds = 300,
-                colorKey = "mint",
+                colorKey = "sky",
                 flexible = false,
                 soundCue = "chime"
             ),
@@ -572,7 +572,7 @@ object OneTimeTemplates {
                 title = "Activity Time",
                 iconKey = "sparkle",
                 durationSeconds = 600,
-                colorKey = "gold",
+                colorKey = "sky",
                 flexible = true,
                 soundCue = "twinkle"
             )

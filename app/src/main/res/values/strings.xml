@@ -56,4 +56,19 @@
     <string name="doing_early_badge">Doing Early</string>
     <string name="step_path_hint">Tap any step to switch or finish early</string>
     <string name="quick_mark_done_cd">Mark %1$s already done</string>
+    <string name="notif_channel_active_name">Active Routine Timer</string>
+    <string name="notif_channel_active_desc">Live countdown progress bar and quick actions for the active routine card</string>
+    <string name="notif_channel_complete_name">Routine Celebrations</string>
+    <string name="notif_channel_complete_desc">Alerts when a routine finishes from the live notification</string>
+    <string name="notif_action_done">Done</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_resume">Resume</string>
+    <string name="sync_now">Sync Now</string>
+    <string name="syncing_now">Syncing…</string>
+    <string name="sync_status_synced">Cloud Synced</string>
+    <string name="sync_status_syncing">Syncing to Cloud…</string>
+    <string name="sync_status_waiting">Waiting for Connection</string>
+    <string name="sync_status_error">Cloud Sync Issue</string>
+    <string name="resume_active_routine">Resume Routine</string>
+    <string name="active_routine_in_progress">Routine in Progress</string>
 </resources>

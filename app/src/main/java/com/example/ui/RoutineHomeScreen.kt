@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,6 +92,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.CloudSyncState
+import com.example.data.CloudSyncStatus
 import com.example.data.CustomSketchIcon
 import com.example.data.Routine
 import com.example.domain.TreeGrowthEngine
@@ -107,6 +111,7 @@ import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.TreeCanopyStarOverlay
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
+import com.example.viewmodel.ActiveTimerUiState
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -124,15 +129,21 @@ fun RoutineHomeScreen(
     currentUserId: String,
     customIconsByKey: Map<String, CustomSketchIcon>,
     isCloudMode: Boolean,
-    isSyncingInBackground: Boolean = false,
+    syncStatus: CloudSyncStatus = CloudSyncStatus(),
+    isManualSyncing: Boolean = false,
+    activeTimerState: ActiveTimerUiState = ActiveTimerUiState(),
     userEmail: String?,
     isDarkTheme: Boolean,
     actionMessage: String?,
     onClearMessage: () -> Unit,
     onShowMessage: (String) -> Unit,
     onToggleTheme: () -> Unit,
+    onSyncNow: () -> Unit = {},
+    onResumeActiveRoutine: () -> Unit = {},
     onExportBackupJson: suspend () -> Result<String>,
     onImportBackupJson: (String) -> Unit,
+    onExportCustomIconsJson: suspend () -> Result<String> = { Result.success("") },
+    onImportCustomIconsJson: (String) -> Unit = {},
     onSignedInFromLocal: () -> Unit,
     onSignOut: () -> Unit,
     onStartRoutine: (Routine, Long?) -> Unit,
@@ -191,6 +202,46 @@ fun RoutineHomeScreen(
                 onImportBackupJson(readResult.getOrThrow())
             } else {
                 onShowMessage("Could not read selected backup file.")
+            }
+        }
+    }
+
+    val exportCustomIconsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val jsonResult = onExportCustomIconsJson()
+            if (jsonResult.isFailure) {
+                onShowMessage("Could not prepare custom icons.")
+                return@launch
+            }
+            val writeResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(jsonResult.getOrThrow().toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file.")
+                }
+            }
+            onShowMessage(if (writeResult.isSuccess) "Custom icons file saved!" else "Could not save custom icons file.")
+        }
+    }
+
+    val importCustomIconsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val readResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to open selected file.")
+                }
+            }
+            if (readResult.isSuccess) {
+                onImportCustomIconsJson(readResult.getOrThrow())
+            } else {
+                onShowMessage("Could not read selected custom icons file.")
             }
         }
     }
@@ -256,21 +307,35 @@ fun RoutineHomeScreen(
                             washColor = if (isDarkTheme) sketch.starGold else PencilBox.Gold.fill,
                             modifier = Modifier.testTag("toggle_theme_button")
                         )
+                        val effectiveSyncState = if (isManualSyncing) CloudSyncState.SYNCING else syncStatus.state
+                        val syncIcon = when {
+                            !isCloudMode -> Icons.Rounded.SaveAlt
+                            effectiveSyncState == CloudSyncState.SYNCED -> Icons.Rounded.CloudDone
+                            effectiveSyncState == CloudSyncState.SYNCING -> Icons.Rounded.CloudSync
+                            effectiveSyncState == CloudSyncState.WAITING_FOR_CONNECTION -> Icons.Rounded.CloudOff
+                            else -> Icons.Rounded.SyncProblem
+                        }
+                        val syncSwatch = when {
+                            !isCloudMode -> PencilBox.Sky
+                            effectiveSyncState == CloudSyncState.SYNCED -> PencilBox.Mint
+                            effectiveSyncState == CloudSyncState.SYNCING -> PencilBox.Sky
+                            effectiveSyncState == CloudSyncState.WAITING_FOR_CONNECTION -> PencilBox.Tangerine
+                            else -> PencilBox.Coral
+                        }
+                        val syncContentDesc = when {
+                            !isCloudMode -> stringResource(id = R.string.sync_and_backup)
+                            effectiveSyncState == CloudSyncState.SYNCED -> stringResource(id = R.string.sync_status_synced)
+                            effectiveSyncState == CloudSyncState.SYNCING -> stringResource(id = R.string.sync_status_syncing)
+                            effectiveSyncState == CloudSyncState.WAITING_FOR_CONNECTION -> stringResource(id = R.string.sync_status_waiting)
+                            else -> stringResource(id = R.string.sync_status_error)
+                        }
                         SketchIconButton(
                             onClick = { showSyncBackupSheet = true },
-                            icon = when {
-                                !isCloudMode -> Icons.Rounded.SaveAlt
-                                isSyncingInBackground -> Icons.Rounded.CloudSync
-                                else -> Icons.Rounded.CloudDone
-                            },
-                            contentDescription = if (isCloudMode && isSyncingInBackground) {
-                                "Syncing routines in background"
-                            } else {
-                                stringResource(id = R.string.sync_and_backup)
-                            },
-                            tint = if (isCloudMode) MaterialTheme.colorScheme.primary else sketch.barkBrown,
-                            ringColor = if (isCloudMode) sketch.vineGreen else sketch.barkBrown,
-                            washColor = if (isCloudMode) PencilBox.Mint.fill else PencilBox.Sky.fill,
+                            icon = syncIcon,
+                            contentDescription = syncContentDesc,
+                            tint = if (isCloudMode) syncSwatch.stroke else sketch.barkBrown,
+                            ringColor = if (isCloudMode) syncSwatch.stroke else sketch.barkBrown,
+                            washColor = syncSwatch.fill,
                             modifier = Modifier.testTag("sync_backup_button")
                         )
                     }
@@ -400,6 +465,16 @@ fun RoutineHomeScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
+                            if (activeTimerState.routine != null && !activeTimerState.isFinished) {
+                                item(key = "active_routine_resume_banner") {
+                                    ActiveRoutineResumeBanner(
+                                        state = activeTimerState,
+                                        customIconsByKey = customIconsByKey,
+                                        onResume = onResumeActiveRoutine
+                                    )
+                                }
+                            }
+
                             item(key = "growing_tree_hero") {
                                 GrowingTreeHeroCard(
                                     treeState = treeState,
@@ -673,17 +748,152 @@ fun RoutineHomeScreen(
             }
             SyncAndBackupSheetContent(
                 isCloudMode = isCloudMode,
-                isSyncingInBackground = isSyncingInBackground,
+                syncStatus = syncStatus,
+                isManualSyncing = isManualSyncing,
+                customIconCount = customIconsByKey.size,
                 userEmail = userEmail,
+                onSyncNowClick = onSyncNow,
                 onExportBackupClick = {
                     exportDocumentLauncher.launch("rootines_backup_$dateStamp.json")
                 },
                 onRestoreBackupClick = {
                     importDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
+                onExportCustomIconsClick = {
+                    exportCustomIconsLauncher.launch("rootines_icons_$dateStamp.json")
+                },
+                onImportCustomIconsClick = {
+                    importCustomIconsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
                 onSignedInFromLocal = onSignedInFromLocal,
                 onSignOut = onSignOut,
                 onDismiss = { showSyncBackupSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveRoutineResumeBanner(
+    state: ActiveTimerUiState,
+    customIconsByKey: Map<String, CustomSketchIcon>,
+    onResume: () -> Unit
+) {
+    val routine = state.routine ?: return
+    val currentSegment = state.currentSegment ?: return
+    val sketch = LocalSketchbookColors.current
+    val swatch = PencilBox.fromKey(currentSegment.colorKey)
+    val palette = RoutinePalettes.fromKey(routine.themeKey)
+    val shadowColor = if (sketch.isDark) Color(0x55080A12) else swatch.stroke.copy(alpha = 0.22f)
+
+    val timeStatusText = when {
+        state.isOvertime -> "+${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)} overtime"
+        !state.isRunning -> "${TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)} · Paused"
+        else -> "${TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)} left"
+    }
+
+    val progress = if (state.totalMillisInSegment > 0L) {
+        if (state.isOvertime) 1f
+        else (1f - state.remainingMillisInSegment.toFloat() / state.totalMillisInSegment.toFloat())
+            .coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pencilWashBackground(
+                paperBase = MaterialTheme.colorScheme.surface,
+                washColor = swatch.fill,
+                cornerRadius = 26.dp,
+                shadowColor = shadowColor,
+                hatchAlpha = if (sketch.isDark) 0.16f else 0.14f,
+                accentStripeColor = if (state.isOvertime) PencilBox.Coral.fill else palette.accent
+            )
+            .clip(RoundedCornerShape(26.dp))
+            .clickable(onClick = onResume)
+            .pencilBorder(
+                color = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke,
+                cornerRadius = 26.dp,
+                strokeWidth = 2.5.dp,
+                seed = 7.1f
+            )
+            .testTag("active_routine_resume_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SketchStepIconBadge(
+                    iconKey = currentSegment.iconKey,
+                    customIconsByKey = customIconsByKey,
+                    contentDescription = currentSegment.title,
+                    swatch = swatch,
+                    size = 54.dp,
+                    iconSize = 28.dp,
+                    dashed = currentSegment.flexible
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.active_routine_in_progress).uppercase(Locale.getDefault()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke
+                    )
+                    Text(
+                        text = "${currentSegment.title} · ${routine.title}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = timeStatusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state.isOvertime) PencilBox.Coral.stroke else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                SketchPrimaryButton(
+                    onClick = onResume,
+                    fillColor = if (state.isOvertime) PencilBox.Coral.fill else palette.accent,
+                    strokeColor = if (state.isOvertime) PencilBox.Coral.stroke else palette.stroke,
+                    contentColor = Color(0xFFFFFDF7),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("resume_active_routine_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(id = R.string.resume),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            MiniPencilProgressBar(
+                progress = progress,
+                fillColor = if (state.isOvertime) PencilBox.Coral.fill else swatch.fill,
+                strokeColor = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
         }
     }

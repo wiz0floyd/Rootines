@@ -128,7 +128,8 @@ data class RoutineThemePalette(
     val accent: Color,
     val stroke: Color,
     val surfaceLight: Color,
-    val surfaceDark: Color
+    val surfaceDark: Color,
+    val defaultSegmentColorKey: String
 )
 
 object RoutinePalettes {
@@ -138,7 +139,8 @@ object RoutinePalettes {
         accent = Color(0xFFEC844B),
         stroke = Color(0xFFBF5A28),
         surfaceLight = Color(0xFFFFF2E6),
-        surfaceDark = Color(0xFF332622)
+        surfaceDark = Color(0xFF332622),
+        defaultSegmentColorKey = PencilBox.Tangerine.key
     )
     val Twilight = RoutineThemePalette(
         key = "twilight",
@@ -146,7 +148,8 @@ object RoutinePalettes {
         accent = Color(0xFF727AE2),
         stroke = Color(0xFF4B53B5),
         surfaceLight = Color(0xFFECEEFF),
-        surfaceDark = Color(0xFF252842)
+        surfaceDark = Color(0xFF252842),
+        defaultSegmentColorKey = PencilBox.Periwinkle.key
     )
     val Meadow = RoutineThemePalette(
         key = "meadow",
@@ -154,7 +157,8 @@ object RoutinePalettes {
         accent = Color(0xFF52B066),
         stroke = Color(0xFF2E7E41),
         surfaceLight = Color(0xFFE6F6E9),
-        surfaceDark = Color(0xFF1F3326)
+        surfaceDark = Color(0xFF1F3326),
+        defaultSegmentColorKey = PencilBox.Mint.key
     )
     val Ocean = RoutineThemePalette(
         key = "ocean",
@@ -162,7 +166,8 @@ object RoutinePalettes {
         accent = Color(0xFF48A6D9),
         stroke = Color(0xFF2474A1),
         surfaceLight = Color(0xFFE4F4FC),
-        surfaceDark = Color(0xFF1E303D)
+        surfaceDark = Color(0xFF1E303D),
+        defaultSegmentColorKey = PencilBox.Sky.key
     )
     val Berry = RoutineThemePalette(
         key = "berry",
@@ -170,7 +175,8 @@ object RoutinePalettes {
         accent = Color(0xFFE26F9E),
         stroke = Color(0xFFB04271),
         surfaceLight = Color(0xFFFCEAF2),
-        surfaceDark = Color(0xFF382330)
+        surfaceDark = Color(0xFF382330),
+        defaultSegmentColorKey = PencilBox.Berry.key
     )
     val Sunshine = RoutineThemePalette(
         key = "sunshine",
@@ -178,7 +184,8 @@ object RoutinePalettes {
         accent = Color(0xFFE8B42D),
         stroke = Color(0xFFB88712),
         surfaceLight = Color(0xFFFFF7DE),
-        surfaceDark = Color(0xFF38321C)
+        surfaceDark = Color(0xFF38321C),
+        defaultSegmentColorKey = PencilBox.Gold.key
     )
 
     val all: List<RoutineThemePalette> = listOf(
@@ -186,4 +193,7 @@ object RoutinePalettes {
     )
 
     fun fromKey(key: String): RoutineThemePalette = all.firstOrNull { it.key == key } ?: Meadow
+
+    fun defaultSegmentColorKeyFor(themeKey: String): String =
+        fromKey(themeKey).defaultSegmentColorKey
 }

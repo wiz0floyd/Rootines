@@ -43,10 +43,12 @@ class RoutineEditorViewModel(
     val state: StateFlow<RoutineEditorState> = _state.asStateFlow()
 
     fun initNewRoutine(nextSortOrder: Int) {
+        val defaultThemeKey = "meadow"
+        val defaultCardColor = com.example.ui.theme.RoutinePalettes.defaultSegmentColorKeyFor(defaultThemeKey)
         _state.value = RoutineEditorState(
             editingRoutineId = null,
             title = "",
-            themeKey = "meadow",
+            themeKey = defaultThemeKey,
             targetTimeEnabled = false,
             targetHour = 8,
             targetMinute = 0,
@@ -58,7 +60,7 @@ class RoutineEditorViewModel(
                     title = "Potty",
                     iconKey = "potty",
                     durationSeconds = 180,
-                    colorKey = "sky",
+                    colorKey = defaultCardColor,
                     flexible = false,
                     soundCue = "bubbles"
                 ),
@@ -67,7 +69,7 @@ class RoutineEditorViewModel(
                     title = "Brush Teeth",
                     iconKey = "brush_teeth",
                     durationSeconds = 120,
-                    colorKey = "mint",
+                    colorKey = defaultCardColor,
                     flexible = false,
                     soundCue = "chime"
                 )
