@@ -43,4 +43,17 @@
     <string name="save_drawing">Save Drawing</string>
     <string name="clear_canvas">Clear</string>
     <string name="undo_stroke">Undo</string>
+    <string name="overtime_label">Overtime</string>
+    <string name="overtime_tap_done_hint">Overtime · Tap All Done when ready</string>
+    <string name="total_overtime_label">Total Overtime</string>
+    <string name="no_overtime_summary">No Overtime · Right on pace!</string>
+    <string name="caught_up_on_time_note">Caught up &amp; finished on time!</string>
+    <string name="do_this_step_now">Do This Step Now</string>
+    <string name="resume_this_step_now">Resume This Step</string>
+    <string name="mark_already_done">Mark Already Done</string>
+    <string name="undo_done_step">Undo Done (Reopen Step)</string>
+    <string name="customize_step_look">Customize Look</string>
+    <string name="doing_early_badge">Doing Early</string>
+    <string name="step_path_hint">Tap any step to switch or finish early</string>
+    <string name="quick_mark_done_cd">Mark %1$s already done</string>
 </resources>

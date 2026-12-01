@@ -129,13 +129,14 @@ object TreeGrowthEngine {
         currentIndex: Int,
         remainingCurrentSegmentSeconds: Int,
         completedIds: Set<String>,
-        secondsUntilTargetDeadline: Int?
+        secondsUntilTargetDeadline: Int?,
+        savedRemainingSecondsById: Map<String, Int> = emptyMap()
     ): FlexSchedulePlan {
         if (segments.isEmpty()) return FlexSchedulePlan()
 
         val upcomingFlex = segments.indices
             .filter { idx ->
-                idx > currentIndex &&
+                idx != currentIndex &&
                     segments[idx].segmentId !in completedIds &&
                     segments[idx].flexible
             }
@@ -143,10 +144,12 @@ object TreeGrowthEngine {
 
         if (upcomingFlex.isEmpty()) return FlexSchedulePlan()
 
-        // No deadline active -> every upcoming flex segment keeps its full duration & item count
+        // No deadline active -> every unfinished flex segment keeps its saved or full duration & item count
         if (secondsUntilTargetDeadline == null) {
             return FlexSchedulePlan(
-                effectiveDurations = upcomingFlex.associate { it.segmentId to it.effectivePlannedSeconds },
+                effectiveDurations = upcomingFlex.associate { seg ->
+                    seg.segmentId to (savedRemainingSecondsById[seg.segmentId] ?: seg.effectivePlannedSeconds)
+                },
                 effectiveItemCounts = upcomingFlex.filter { it.isCountedFlex }
                     .associate { it.segmentId to it.flexUnitCount }
             )
@@ -155,18 +158,25 @@ object TreeGrowthEngine {
         val requiredRemaining = remainingCurrentSegmentSeconds.coerceAtLeast(0) +
             segments.indices
                 .filter { idx ->
-                    idx > currentIndex &&
+                    idx != currentIndex &&
                         segments[idx].segmentId !in completedIds &&
                         !segments[idx].flexible
                 }
-                .sumOf { segments[it].effectivePlannedSeconds }
+                .sumOf { idx ->
+                    val seg = segments[idx]
+                    savedRemainingSecondsById[seg.segmentId]?.coerceAtLeast(0) ?: seg.effectivePlannedSeconds
+                }
 
         val availableFlexBudget = (secondsUntilTargetDeadline - requiredRemaining).coerceAtLeast(0)
-        val totalPlannedFlex = upcomingFlex.sumOf { it.effectivePlannedSeconds }
+        val totalPlannedFlex = upcomingFlex.sumOf { seg ->
+            savedRemainingSecondsById[seg.segmentId]?.coerceAtLeast(0) ?: seg.effectivePlannedSeconds
+        }
 
         if (availableFlexBudget >= totalPlannedFlex) {
             return FlexSchedulePlan(
-                effectiveDurations = upcomingFlex.associate { it.segmentId to it.effectivePlannedSeconds },
+                effectiveDurations = upcomingFlex.associate { seg ->
+                    seg.segmentId to (savedRemainingSecondsById[seg.segmentId] ?: seg.effectivePlannedSeconds)
+                },
                 effectiveItemCounts = upcomingFlex.filter { it.isCountedFlex }
                     .associate { it.segmentId to it.flexUnitCount }
             )
@@ -344,6 +354,19 @@ object TreeGrowthEngine {
     }
 
     /**
+     * Finds the earliest unfinished, non-trimmed segment index in the routine so completing
+     * an out-of-order step returns directly to any earlier deferred task.
+     */
+    fun findEarliestUnfinishedIndex(
+        segments: List<RoutineSegment>,
+        completedIds: Set<String>,
+        trimmedIds: Set<String>
+    ): Int? = segments.indices.firstOrNull { idx ->
+        val id = segments[idx].segmentId
+        id !in completedIds && id !in trimmedIds
+    }
+
+    /**
      * Convenience helper returning IDs of completely trimmed flexible segments.
      */
     fun computeTrimmedSegmentIds(
@@ -351,13 +374,15 @@ object TreeGrowthEngine {
         currentIndex: Int,
         remainingCurrentSegmentSeconds: Int,
         completedIds: Set<String>,
-        secondsUntilTargetDeadline: Int?
+        secondsUntilTargetDeadline: Int?,
+        savedRemainingSecondsById: Map<String, Int> = emptyMap()
     ): Set<String> = computeFlexSchedule(
         segments = segments,
         currentIndex = currentIndex,
         remainingCurrentSegmentSeconds = remainingCurrentSegmentSeconds,
         completedIds = completedIds,
-        secondsUntilTargetDeadline = secondsUntilTargetDeadline
+        secondsUntilTargetDeadline = secondsUntilTargetDeadline,
+        savedRemainingSecondsById = savedRemainingSecondsById
     ).trimmedSegmentIds
 
     fun formatDurationMinutesSeconds(totalSeconds: Int): String {
@@ -365,6 +390,33 @@ object TreeGrowthEngine {
         val mins = safe / 60
         val secs = safe % 60
         return "%02d:%02d".format(mins, secs)
+    }
+
+    fun formatOvertimeMinutesSeconds(overtimeSeconds: Int): String {
+        val safe = overtimeSeconds.coerceAtLeast(0)
+        val mins = safe / 60
+        val secs = safe % 60
+        return "+%02d:%02d".format(mins, secs)
+    }
+
+    /**
+     * Evaluates whether the overall routine finished on schedule:
+     * - When a target finish clock deadline is active, checks completion against that clock
+     *   (with a 59-second grace window so finishing within the target minute counts as on time).
+     * - When no target clock deadline is active, checks total active running time (excluding pauses)
+     *   against the routine's planned total duration so catching up on later steps still earns the star.
+     */
+    fun isOverallRoutineOnTime(
+        effectiveTargetEpochMillis: Long?,
+        completionEpochMillis: Long,
+        activeElapsedMillis: Long,
+        plannedRoutineMillis: Long
+    ): Boolean {
+        return if (effectiveTargetEpochMillis != null) {
+            completionEpochMillis <= effectiveTargetEpochMillis + 59_000L
+        } else {
+            activeElapsedMillis <= plannedRoutineMillis.coerceAtLeast(0L) + 1_000L
+        }
     }
 
     fun formatDurationHuman(totalSeconds: Int): String {

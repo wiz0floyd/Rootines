@@ -573,6 +573,7 @@ fun ColoredPencilCountdownBar(
     trackColor: Color,
     isFinalWarning: Boolean,
     modifier: Modifier = Modifier,
+    isOvertime: Boolean = false,
     notchCount: Int = 1
 ) {
     val animatedProgress by animateFloatAsState(
@@ -590,9 +591,18 @@ fun ColoredPencilCountdownBar(
         ),
         label = "edge_dot_pulse"
     )
+    val overtimeAlpha by pulseTransition.animateFloat(
+        initialValue = 0.24f,
+        targetValue = 0.44f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(950, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "overtime_bar_pulse"
+    )
 
-    val activeFill = if (isFinalWarning) PencilBox.Coral.fill else fillColor
-    val activeStroke = if (isFinalWarning) PencilBox.Coral.stroke else strokeColor
+    val activeFill = if (isOvertime || isFinalWarning) PencilBox.Coral.fill else fillColor
+    val activeStroke = if (isOvertime || isFinalWarning) PencilBox.Coral.stroke else strokeColor
 
     Box(
         modifier = modifier
@@ -614,7 +624,7 @@ fun ColoredPencilCountdownBar(
                     }
                 }
                 val emptyHatchStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                val emptyHatchColor = activeStroke.copy(alpha = 0.10f)
+                val emptyHatchColor = activeStroke.copy(alpha = if (isOvertime) 0.24f else 0.10f)
 
                 val fillLightHatch = Path()
                 val fillDarkHatch = Path()
@@ -674,70 +684,91 @@ fun ColoredPencilCountdownBar(
                     drawRoundRect(color = trackColor, cornerRadius = cornerRad)
 
                     clipPath(clipBarPath) {
-                        drawPath(path = emptyHatchPath, color = emptyHatchColor, style = emptyHatchStroke)
-
-                        val fillWidth = (size.width * animatedProgress).coerceAtLeast(
-                            if (animatedProgress > 0.005f) size.height * 0.55f else 0f
-                        )
-                        if (fillWidth > 0f) {
-                            val fillPath = Path().apply {
-                                addRoundRect(
-                                    RoundRect(
-                                        left = 0f,
-                                        top = 0f,
-                                        right = fillWidth,
-                                        bottom = size.height,
-                                        cornerRadius = cornerRad
-                                    )
-                                )
-                            }
-                            drawPath(path = fillPath, brush = fillBrush)
-
-                            clipPath(fillPath) {
-                                drawPath(path = fillLightHatch, color = fillLightColor, style = fillLightStroke)
-                                drawPath(path = fillDarkHatch, color = fillDarkColor, style = fillDarkStroke)
-                                drawLine(
-                                    color = Color.White.copy(alpha = 0.40f),
-                                    start = Offset(radius * 0.5f, size.height * 0.22f),
-                                    end = Offset((fillWidth - radius * 0.5f).coerceAtLeast(radius * 0.5f), size.height * 0.22f),
-                                    strokeWidth = topHighlightWidth,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-
-                            val dotCenterX = (fillWidth - radius * 0.45f)
-                                .coerceIn(radius * 0.45f, size.width - radius * 0.45f)
+                        if (isOvertime) {
+                            drawRoundRect(
+                                color = PencilBox.Coral.fill.copy(alpha = overtimeAlpha),
+                                cornerRadius = cornerRad
+                            )
+                            drawPath(path = fillDarkHatch, color = PencilBox.Coral.stroke.copy(alpha = 0.22f), style = fillDarkStroke)
+                            drawPath(path = emptyHatchPath, color = emptyHatchColor, style = emptyHatchStroke)
+                            // Gentle breathing coral beacon showing overtime is actively counting
+                            val beaconCenter = Offset(size.width * 0.5f, size.height / 2f)
                             drawCircle(
-                                color = Color.White.copy(alpha = 0.92f),
+                                color = Color.White.copy(alpha = 0.88f),
                                 radius = outerDotBase * edgePulse,
-                                center = Offset(dotCenterX, size.height / 2f)
+                                center = beaconCenter
                             )
                             drawCircle(
-                                color = activeStroke,
+                                color = PencilBox.Coral.stroke,
                                 radius = innerDotRadius,
-                                center = Offset(dotCenterX, size.height / 2f)
+                                center = beaconCenter
                             )
-                        }
+                        } else {
+                            drawPath(path = emptyHatchPath, color = emptyHatchColor, style = emptyHatchStroke)
 
-                        if (notchCount > 1) {
-                            val safeNotches = notchCount.coerceAtMost(12)
-                            for (i in 1 until safeNotches) {
-                                val nx = size.width * (i.toFloat() / safeNotches.toFloat())
-                                drawLine(
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    start = Offset(nx, notchInset),
-                                    end = Offset(nx, size.height - notchInset),
-                                    strokeWidth = notchWhiteWidth,
-                                    cap = StrokeCap.Round
+                            val fillWidth = (size.width * animatedProgress).coerceAtLeast(
+                                if (animatedProgress > 0.005f) size.height * 0.55f else 0f
+                            )
+                            if (fillWidth > 0f) {
+                                val fillPath = Path().apply {
+                                    addRoundRect(
+                                        RoundRect(
+                                            left = 0f,
+                                            top = 0f,
+                                            right = fillWidth,
+                                            bottom = size.height,
+                                            cornerRadius = cornerRad
+                                        )
+                                    )
+                                }
+                                drawPath(path = fillPath, brush = fillBrush)
+
+                                clipPath(fillPath) {
+                                    drawPath(path = fillLightHatch, color = fillLightColor, style = fillLightStroke)
+                                    drawPath(path = fillDarkHatch, color = fillDarkColor, style = fillDarkStroke)
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.40f),
+                                        start = Offset(radius * 0.5f, size.height * 0.22f),
+                                        end = Offset((fillWidth - radius * 0.5f).coerceAtLeast(radius * 0.5f), size.height * 0.22f),
+                                        strokeWidth = topHighlightWidth,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+
+                                val dotCenterX = (fillWidth - radius * 0.45f)
+                                    .coerceIn(radius * 0.45f, size.width - radius * 0.45f)
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    radius = outerDotBase * edgePulse,
+                                    center = Offset(dotCenterX, size.height / 2f)
                                 )
-                                drawLine(
-                                    color = activeStroke.copy(alpha = 0.85f),
-                                    start = Offset(nx, notchInset),
-                                    end = Offset(nx, size.height - notchInset),
-                                    strokeWidth = notchStrokeWidth,
-                                    cap = StrokeCap.Round,
-                                    pathEffect = notchDash
+                                drawCircle(
+                                    color = activeStroke,
+                                    radius = innerDotRadius,
+                                    center = Offset(dotCenterX, size.height / 2f)
                                 )
+                            }
+
+                            if (notchCount > 1) {
+                                val safeNotches = notchCount.coerceAtMost(12)
+                                for (i in 1 until safeNotches) {
+                                    val nx = size.width * (i.toFloat() / safeNotches.toFloat())
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        start = Offset(nx, notchInset),
+                                        end = Offset(nx, size.height - notchInset),
+                                        strokeWidth = notchWhiteWidth,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = activeStroke.copy(alpha = 0.85f),
+                                        start = Offset(nx, notchInset),
+                                        end = Offset(nx, size.height - notchInset),
+                                        strokeWidth = notchStrokeWidth,
+                                        cap = StrokeCap.Round,
+                                        pathEffect = notchDash
+                                    )
+                                }
                             }
                         }
                     }

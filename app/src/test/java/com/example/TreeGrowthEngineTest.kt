@@ -150,4 +150,124 @@ class TreeGrowthEngineTest {
         assertEquals(TreeStage.STARLIGHT_TREE, TreeGrowthEngine.evaluate(20, 22).stage)
         assertTrue(TreeGrowthEngine.evaluate(20, 22).progressToNextStage == 1f)
     }
+
+    @Test
+    fun overtimeFormattingAndOverallOnTimeEvaluationWorkCorrectly() {
+        assertEquals("+00:00", TreeGrowthEngine.formatOvertimeMinutesSeconds(0))
+        assertEquals("+00:45", TreeGrowthEngine.formatOvertimeMinutesSeconds(45))
+        assertEquals("+02:05", TreeGrowthEngine.formatOvertimeMinutesSeconds(125))
+        assertEquals("+00:00", TreeGrowthEngine.formatOvertimeMinutesSeconds(-10))
+
+        // Target clock active: finishing within 59s grace window is on time, even if a step ran overtime
+        val targetDeadline = 1_700_000_000_000L
+        assertTrue(
+            TreeGrowthEngine.isOverallRoutineOnTime(
+                effectiveTargetEpochMillis = targetDeadline,
+                completionEpochMillis = targetDeadline + 30_000L,
+                activeElapsedMillis = 900_000L,
+                plannedRoutineMillis = 600_000L
+            )
+        )
+        assertFalse(
+            TreeGrowthEngine.isOverallRoutineOnTime(
+                effectiveTargetEpochMillis = targetDeadline,
+                completionEpochMillis = targetDeadline + 75_000L,
+                activeElapsedMillis = 500_000L,
+                plannedRoutineMillis = 600_000L
+            )
+        )
+
+        // No target clock: catching up on later steps keeps overall active elapsed <= planned -> on time!
+        assertTrue(
+            TreeGrowthEngine.isOverallRoutineOnTime(
+                effectiveTargetEpochMillis = null,
+                completionEpochMillis = targetDeadline,
+                activeElapsedMillis = 590_000L,
+                plannedRoutineMillis = 600_000L
+            )
+        )
+        assertFalse(
+            TreeGrowthEngine.isOverallRoutineOnTime(
+                effectiveTargetEpochMillis = null,
+                completionEpochMillis = targetDeadline,
+                activeElapsedMillis = 640_000L,
+                plannedRoutineMillis = 600_000L
+            )
+        )
+    }
+
+    @Test
+    fun overtimeOnCurrentStepShrinksUpcomingFlexibleBooksInRealTime() {
+        val bedtime = DefaultRoutines.bedtimeRoutine("user_1")
+        val remainingFixedAfterPotty = bedtime.segments
+            .drop(1)
+            .filter { !it.flexible }
+            .sumOf { it.effectivePlannedSeconds }
+
+        // While Potty lingers in overtime (remainingCurrentSegmentSeconds == 0), deadline keeps shrinking:
+        // With 16m (960s) left for Books -> floor(960 / 300) = 3 books
+        val planEarlyOvertime = TreeGrowthEngine.computeFlexSchedule(
+            segments = bedtime.segments,
+            currentIndex = 0,
+            remainingCurrentSegmentSeconds = 0,
+            completedIds = emptySet(),
+            secondsUntilTargetDeadline = remainingFixedAfterPotty + 960
+        )
+        assertEquals(3, planEarlyOvertime.effectiveItemCounts["b_books"])
+
+        // 2 more minutes of overtime later (840s left for Books) -> floor(840 / 300) = 2 books
+        val planLongerOvertime = TreeGrowthEngine.computeFlexSchedule(
+            segments = bedtime.segments,
+            currentIndex = 0,
+            remainingCurrentSegmentSeconds = 0,
+            completedIds = emptySet(),
+            secondsUntilTargetDeadline = remainingFixedAfterPotty + 840
+        )
+        assertEquals(2, planLongerOvertime.effectiveItemCounts["b_books"])
+    }
+
+    @Test
+    fun outOfOrderCompletionAccountsForEarlierDeferredStepAndReturnsToEarliestUnfinished() {
+        val bedtime = DefaultRoutines.bedtimeRoutine("user_1")
+        // Indices in bedtime:
+        // 0: b_potty (180), 1: b_brush_teeth (180), 2: b_bath (720),
+        // 3: b_hairdryer (240), 4: b_pyjamas (240), 5: b_books (4x300=1200, flex),
+        // 6: b_lullaby (180), 7: b_besitos (120), 8: b_sleep (120)
+        val completedBeforeSwitch = setOf("b_potty", "b_brush_teeth", "b_bath")
+
+        // User was on Hairdryer (index 3), paused it with 120s left, and switched to Pyjamas (index 4, 240s left).
+        // Remaining fixed time needed = Pyjamas (240) + Hairdryer saved (120) + Lullaby (180) + Besitos (120) + Sleep (120) = 780s
+        // If deadline is 780s + 600s = 1380s away -> exactly 600s for Books -> 2 books!
+        // (If Hairdryer at index 3 had been ignored, Books would have falsely received 720s -> 2 books, or at 780+900=1680 -> 3 vs 4!)
+        val planWhileDoingPyjamasEarly = TreeGrowthEngine.computeFlexSchedule(
+            segments = bedtime.segments,
+            currentIndex = 4, // Pyjamas
+            remainingCurrentSegmentSeconds = 240,
+            completedIds = completedBeforeSwitch,
+            secondsUntilTargetDeadline = 780 + 900, // 900s left for Books after counting Hairdryer's 120s!
+            savedRemainingSecondsById = mapOf("b_hairdryer" to 120)
+        )
+        assertEquals(3, planWhileDoingPyjamasEarly.effectiveItemCounts["b_books"])
+        assertEquals(900, planWhileDoingPyjamasEarly.effectiveDurations["b_books"])
+
+        // Finishing Pyjamas (index 4) out of order -> earliest unfinished step should be Hairdryer (index 3)!
+        val afterPyjamasCompleted = completedBeforeSwitch + "b_pyjamas"
+        val nextIndex = TreeGrowthEngine.findEarliestUnfinishedIndex(
+            segments = bedtime.segments,
+            completedIds = afterPyjamasCompleted,
+            trimmedIds = emptySet()
+        )
+        assertEquals(3, nextIndex)
+        assertEquals("b_hairdryer", bedtime.segments[nextIndex!!].segmentId)
+
+        // After Hairdryer (index 3) is also finished -> earliest unfinished step skips Pyjamas (already done!) and goes to Books (index 5)!
+        val afterHairdryerCompleted = afterPyjamasCompleted + "b_hairdryer"
+        val afterBothIndex = TreeGrowthEngine.findEarliestUnfinishedIndex(
+            segments = bedtime.segments,
+            completedIds = afterHairdryerCompleted,
+            trimmedIds = emptySet()
+        )
+        assertEquals(5, afterBothIndex)
+        assertEquals("b_books", bedtime.segments[afterBothIndex!!].segmentId)
+    }
 }

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -101,6 +102,7 @@ import com.example.ui.theme.ClimbingVineProgressBar
 import com.example.ui.theme.ColoredPencilCountdownBar
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.SketchDivider
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
@@ -128,6 +130,9 @@ fun ActiveTimerScreen(
     customIcons: List<CustomSketchIcon>,
     customIconsByKey: Map<String, CustomSketchIcon>,
     onMarkStepDone: () -> Unit,
+    onSwitchToSegment: (String) -> Unit,
+    onMarkSegmentDoneEarly: (String) -> Unit,
+    onUndoCompletedSegment: (String) -> Unit,
     onTogglePause: () -> Unit,
     onAddOneMinute: () -> Unit,
     onPreviousStep: () -> Unit,
@@ -141,6 +146,7 @@ fun ActiveTimerScreen(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var showExitConfirm by remember { mutableStateOf(false) }
+    var actionSheetSegmentId by remember { mutableStateOf<String?>(null) }
     var customizingSegmentId by remember { mutableStateOf<String?>(null) }
     var showLiveSketchpad by remember { mutableStateOf(false) }
     var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
@@ -258,7 +264,7 @@ fun ActiveTimerScreen(
                                             style = MaterialTheme.typography.titleLarge
                                         )
                                         Text(
-                                            text = "Tap any step to restyle",
+                                            text = stringResource(id = R.string.step_path_hint),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -270,7 +276,17 @@ fun ActiveTimerScreen(
                                     VerticalStepChecklist(
                                         state = state,
                                         customIconsByKey = customIconsByKey,
-                                        onCustomizeSegment = { segId -> customizingSegmentId = segId },
+                                        onStepTapped = { segId, isCurrent ->
+                                            if (isCurrent) {
+                                                customizingSegmentId = segId
+                                            } else {
+                                                actionSheetSegmentId = segId
+                                            }
+                                        },
+                                        onQuickMarkDone = { segId ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onMarkSegmentDoneEarly(segId)
+                                        },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -298,7 +314,13 @@ fun ActiveTimerScreen(
                             HorizontalStepStrip(
                                 state = state,
                                 customIconsByKey = customIconsByKey,
-                                onCustomizeSegment = { segId -> customizingSegmentId = segId }
+                                onStepTapped = { segId, isCurrent ->
+                                    if (isCurrent) {
+                                        customizingSegmentId = segId
+                                    } else {
+                                        actionSheetSegmentId = segId
+                                    }
+                                }
                             )
 
                             Box(
@@ -336,6 +358,48 @@ fun ActiveTimerScreen(
                     }
                 }
             }
+        }
+    }
+
+    val actionTargetIndex = actionSheetSegmentId?.let { id ->
+        state.routine?.segments?.indexOfFirst { it.segmentId == id }
+    }?.takeIf { it >= 0 }
+    val actionTargetSegment = actionTargetIndex?.let { idx ->
+        state.routine?.segments?.getOrNull(idx)
+    }
+    if (actionTargetSegment != null && actionTargetIndex != null && !state.isFinished) {
+        val segId = actionTargetSegment.segmentId
+        ModalBottomSheet(
+            onDismissRequest = { actionSheetSegmentId = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            TimerStepActionSheetContent(
+                segment = actionTargetSegment,
+                isCompleted = segId in state.completedSegmentIds,
+                isTrimmed = segId in state.trimmedSegmentIds,
+                effectiveDurationSeconds = state.effectiveDurationFor(actionTargetSegment, actionTargetIndex),
+                savedProgress = state.savedProgressFor(segId),
+                recordedOvertimeSeconds = state.recordedOvertimeSecondsFor(segId),
+                customIconsByKey = customIconsByKey,
+                onSwitchToStep = {
+                    actionSheetSegmentId = null
+                    onSwitchToSegment(segId)
+                },
+                onMarkDoneEarly = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    actionSheetSegmentId = null
+                    onMarkSegmentDoneEarly(segId)
+                },
+                onUndoCompleted = {
+                    actionSheetSegmentId = null
+                    onUndoCompletedSegment(segId)
+                },
+                onCustomizeLook = {
+                    actionSheetSegmentId = null
+                    customizingSegmentId = segId
+                }
+            )
         }
     }
 
@@ -452,11 +516,12 @@ private fun TimerTopBar(
             if (deadline != null) {
                 val trimmedCount = state.trimmedSegmentIds.size
                 val hasShrunk = state.shrunkSegmentIds.isNotEmpty()
-                val isLate = (state.scheduleDeltaSeconds ?: 0) < -30 || trimmedCount > 0
+                val isLate = state.isOvertime || (state.scheduleDeltaSeconds ?: 0) < -30 || trimmedCount > 0
                 val statusText = buildString {
                     append("Goal ")
                     append(timeFormatter.format(Date(deadline)))
                     when {
+                        state.isOvertime -> append(" · ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)} over")
                         trimmedCount > 0 -> append(" · ${state.keptFlexibleCount}/${state.totalFlexibleCount} flex")
                         hasShrunk -> append(" · Flex shortened")
                         state.totalFlexibleCount > 0 -> append(" · ${state.keptFlexibleCount}/${state.totalFlexibleCount} flex")
@@ -497,6 +562,37 @@ private fun TimerTopBar(
                         )
                     }
                 }
+            } else if (state.isOvertime || state.totalOvertimeSeconds > 0) {
+                val pillText = if (state.isOvertime) {
+                    "${stringResource(id = R.string.overtime_label)} ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)}"
+                } else {
+                    "${stringResource(id = R.string.total_overtime_label)}: ${TreeGrowthEngine.formatDurationHuman(state.totalOvertimeSeconds)}"
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PencilBox.Coral.fill.copy(alpha = 0.18f),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .testTag("top_overtime_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = PencilBox.Coral.stroke,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = pillText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
             }
         }
 
@@ -518,7 +614,7 @@ private fun TimerTopBar(
 private fun HorizontalStepStrip(
     state: ActiveTimerUiState,
     customIconsByKey: Map<String, CustomSketchIcon>,
-    onCustomizeSegment: (String) -> Unit
+    onStepTapped: (segmentId: String, isCurrent: Boolean) -> Unit
 ) {
     val segments = state.routine?.segments ?: return
     val listState = rememberLazyListState()
@@ -541,13 +637,19 @@ private fun HorizontalStepStrip(
             val isTrimmed = seg.segmentId in state.trimmedSegmentIds
             val isShrunk = seg.segmentId in state.shrunkSegmentIds
             val isCurrent = index == state.currentSegmentIndex
+            val savedProgress = if (!isCurrent && !isCompleted) state.savedProgressFor(seg.segmentId) else null
             val swatch = PencilBox.fromKey(seg.colorKey)
             val isCustom = CustomSketchIcon.isCustomIconKey(seg.iconKey) && customIconsByKey.containsKey(seg.iconKey)
+            val isCurrentOvertime = isCurrent && state.isOvertime
             val effCount = state.effectiveItemCountFor(seg, index)
-            val labelText = if (seg.isCountedFlex && !isCompleted) {
-                "${seg.title} ($effCount/${seg.flexUnitCount})"
-            } else {
-                seg.title
+            val labelText = when {
+                isCurrentOvertime -> "${seg.title} ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)}"
+                savedProgress != null && savedProgress.isOvertime ->
+                    "${seg.title} · ${TreeGrowthEngine.formatOvertimeMinutesSeconds(savedProgress.overtimeSeconds)}"
+                savedProgress != null ->
+                    "${seg.title} · ${TreeGrowthEngine.formatDurationMinutesSeconds(savedProgress.remainingSeconds)}"
+                seg.isCountedFlex && !isCompleted -> "${seg.title} ($effCount/${seg.flexUnitCount})"
+                else -> seg.title
             }
 
             val scale by animateFloatAsState(
@@ -561,30 +663,30 @@ private fun HorizontalStepStrip(
                     .scale(scale)
                     .alpha(if (isTrimmed) 0.50f else 1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .then(
-                        if (!isCompleted) {
-                            Modifier.clickable { onCustomizeSegment(seg.segmentId) }
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .clickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
                             isTrimmed -> sketch.trimmedStroke
+                            isCurrentOvertime -> PencilBox.Coral.stroke
                             isCurrent -> swatch.stroke
+                            savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
+                            savedProgress != null -> PencilBox.Sky.stroke
                             isShrunk -> PencilBox.Tangerine.stroke
                             else -> swatch.stroke.copy(alpha = 0.55f)
                         },
                         cornerRadius = 18.dp,
-                        strokeWidth = if (isCurrent) 2.5.dp else 1.8.dp,
-                        dashed = isTrimmed || (isShrunk && !isCurrent)
+                        strokeWidth = if (isCurrent || savedProgress != null) 2.5.dp else 1.8.dp,
+                        dashed = isTrimmed || (isShrunk && !isCurrent) || savedProgress != null
                     )
                     .testTag("step_pill_${seg.segmentId}"),
                 shape = RoundedCornerShape(18.dp),
                 color = when {
                     isCompleted -> MaterialTheme.colorScheme.tertiaryContainer
+                    isCurrentOvertime -> PencilBox.Coral.fill
                     isCurrent -> swatch.fill
+                    savedProgress?.isOvertime == true -> PencilBox.Coral.fill.copy(alpha = 0.16f)
+                    savedProgress != null -> PencilBox.Sky.fill.copy(alpha = 0.18f)
                     isShrunk -> PencilBox.Tangerine.fill.copy(alpha = 0.16f)
                     else -> MaterialTheme.colorScheme.surface
                 }
@@ -600,6 +702,13 @@ private fun HorizontalStepStrip(
                             contentDescription = seg.title,
                             tint = sketch.starStroke,
                             modifier = Modifier.size(20.dp)
+                        )
+                    } else if (savedProgress != null) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = seg.title,
+                            tint = if (savedProgress.isOvertime) PencilBox.Coral.stroke else PencilBox.Sky.stroke,
+                            modifier = Modifier.size(18.dp)
                         )
                     } else if (isCustom) {
                         Box(
@@ -622,6 +731,7 @@ private fun HorizontalStepStrip(
                             iconKey = seg.iconKey,
                             customIconsByKey = customIconsByKey,
                             tint = when {
+                                isCurrentOvertime -> PencilBox.Coral.onFill
                                 isCurrent -> swatch.onFill
                                 isTrimmed -> sketch.trimmedStroke
                                 else -> swatch.stroke
@@ -635,7 +745,10 @@ private fun HorizontalStepStrip(
                         style = MaterialTheme.typography.labelLarge,
                         color = when {
                             isCompleted -> MaterialTheme.colorScheme.onTertiaryContainer
+                            isCurrentOvertime -> PencilBox.Coral.onFill
                             isCurrent -> swatch.onFill
+                            savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
+                            savedProgress != null -> PencilBox.Sky.stroke
                             isTrimmed -> MaterialTheme.colorScheme.onSurfaceVariant
                             else -> MaterialTheme.colorScheme.onSurface
                         },
@@ -652,7 +765,8 @@ private fun HorizontalStepStrip(
 private fun VerticalStepChecklist(
     state: ActiveTimerUiState,
     customIconsByKey: Map<String, CustomSketchIcon>,
-    onCustomizeSegment: (String) -> Unit,
+    onStepTapped: (segmentId: String, isCurrent: Boolean) -> Unit,
+    onQuickMarkDone: (segmentId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val segments = state.routine?.segments ?: return
@@ -667,6 +781,8 @@ private fun VerticalStepChecklist(
             val isTrimmed = seg.segmentId in state.trimmedSegmentIds
             val isShrunk = seg.segmentId in state.shrunkSegmentIds
             val isCurrent = index == state.currentSegmentIndex
+            val isCurrentOvertime = isCurrent && state.isOvertime
+            val savedProgress = if (!isCurrent && !isCompleted) state.savedProgressFor(seg.segmentId) else null
             val swatch = PencilBox.fromKey(seg.colorKey)
             val effDuration = state.effectiveDurationFor(seg, index)
             val effCount = state.effectiveItemCountFor(seg, index)
@@ -677,29 +793,30 @@ private fun VerticalStepChecklist(
                     .fillMaxWidth()
                     .alpha(if (isTrimmed) 0.54f else 1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .then(
-                        if (!isCompleted) {
-                            Modifier.clickable { onCustomizeSegment(seg.segmentId) }
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .clickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
                             isTrimmed -> sketch.trimmedStroke
+                            isCurrentOvertime -> PencilBox.Coral.stroke
                             isCurrent -> swatch.stroke
+                            savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
+                            savedProgress != null -> PencilBox.Sky.stroke
                             isShrunk -> PencilBox.Tangerine.stroke
                             else -> MaterialTheme.colorScheme.outline
                         },
                         cornerRadius = 18.dp,
-                        strokeWidth = if (isCurrent) 2.5.dp else 1.5.dp,
-                        dashed = isTrimmed || isShrunk
-                    ),
+                        strokeWidth = if (isCurrent || savedProgress != null) 2.5.dp else 1.5.dp,
+                        dashed = isTrimmed || isShrunk || savedProgress != null
+                    )
+                    .testTag("checklist_step_${seg.segmentId}"),
                 shape = RoundedCornerShape(18.dp),
                 color = when {
                     isCompleted -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                    isCurrentOvertime -> PencilBox.Coral.fill.copy(alpha = 0.18f)
                     isCurrent -> swatch.fill.copy(alpha = 0.22f)
+                    savedProgress?.isOvertime == true -> PencilBox.Coral.fill.copy(alpha = 0.14f)
+                    savedProgress != null -> PencilBox.Sky.fill.copy(alpha = 0.16f)
                     isShrunk -> PencilBox.Tangerine.fill.copy(alpha = 0.14f)
                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                 }
@@ -751,7 +868,28 @@ private fun VerticalStepChecklist(
                             style = MaterialTheme.typography.titleMedium,
                             textDecoration = if (isTrimmed) TextDecoration.LineThrough else TextDecoration.None
                         )
+                        val recordedOvertimeSec = state.recordedOvertimeSecondsFor(seg.segmentId)
                         when {
+                            isCurrent && state.isOvertime -> Text(
+                                text = "${stringResource(id = R.string.overtime_label)} ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Coral.stroke
+                            )
+                            savedProgress != null && savedProgress.isOvertime -> Text(
+                                text = "Paused · ${TreeGrowthEngine.formatOvertimeMinutesSeconds(savedProgress.overtimeSeconds)} overtime",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Coral.stroke
+                            )
+                            savedProgress != null -> Text(
+                                text = "Paused · ${TreeGrowthEngine.formatDurationMinutesSeconds(savedProgress.remainingSeconds)} left",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Sky.stroke
+                            )
+                            isCompleted && recordedOvertimeSec > 0 -> Text(
+                                text = "+${TreeGrowthEngine.formatDurationHuman(recordedOvertimeSec)} overtime",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Coral.stroke
+                            )
                             isTrimmed -> Text(
                                 text = "Trimmed (running late)",
                                 style = MaterialTheme.typography.labelSmall,
@@ -770,13 +908,40 @@ private fun VerticalStepChecklist(
                         }
                     }
                     Text(
-                        text = TreeGrowthEngine.formatDurationHuman(
-                            if (isTrimmed) seg.effectivePlannedSeconds else effDuration
-                        ),
+                        text = when {
+                            isCurrent && state.isOvertime ->
+                                TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)
+                            savedProgress != null && savedProgress.isOvertime ->
+                                TreeGrowthEngine.formatOvertimeMinutesSeconds(savedProgress.overtimeSeconds)
+                            savedProgress != null ->
+                                TreeGrowthEngine.formatDurationMinutesSeconds(savedProgress.remainingSeconds)
+                            else -> TreeGrowthEngine.formatDurationHuman(
+                                if (isTrimmed) seg.effectivePlannedSeconds else effDuration
+                            )
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isShrunk) PencilBox.Tangerine.stroke else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            (isCurrent && state.isOvertime) || savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
+                            savedProgress != null -> PencilBox.Sky.stroke
+                            isShrunk -> PencilBox.Tangerine.stroke
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         textDecoration = if (isTrimmed) TextDecoration.LineThrough else TextDecoration.None
                     )
+                    if (!isCompleted && !isCurrent) {
+                        SketchIconButton(
+                            onClick = { onQuickMarkDone(seg.segmentId) },
+                            icon = Icons.Rounded.CheckCircle,
+                            contentDescription = stringResource(id = R.string.quick_mark_done_cd, seg.title),
+                            tint = PencilBox.Mint.stroke,
+                            ringColor = PencilBox.Mint.stroke,
+                            washColor = PencilBox.Mint.fill,
+                            buttonSize = 48.dp,
+                            ringSize = 38.dp,
+                            iconSize = 20.dp,
+                            modifier = Modifier.testTag("quick_done_${seg.segmentId}")
+                        )
+                    }
                 }
             }
         }
@@ -824,7 +989,7 @@ private fun GiantActivityCard(
                 )
                 .clip(RoundedCornerShape(34.dp))
                 .pencilBorder(
-                    color = activeSwatch.stroke,
+                    color = if (state.isOvertime) PencilBox.Coral.stroke else activeSwatch.stroke,
                     cornerRadius = 34.dp,
                     strokeWidth = 3.2.dp,
                     seed = activeSeg.segmentId.hashCode().toFloat()
@@ -878,9 +1043,17 @@ private fun GiantActivityCard(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                 ) {
+                    val badgeSuffix = buildString {
+                        if (state.hasEarlierUnfinishedStep) {
+                            append(" · ")
+                            append(stringResource(id = R.string.doing_early_badge))
+                        }
+                        if (activeSeg.flexible) {
+                            append(" · Bonus Step")
+                        }
+                    }
                     Text(
-                        text = "Step ${state.completedStepsCount + 1} of ${state.activeTotalStepsCount}" +
-                            if (activeSeg.flexible) " · Bonus Step" else "",
+                        text = "Step ${state.completedStepsCount + 1} of ${state.activeTotalStepsCount}$badgeSuffix",
                         style = MaterialTheme.typography.labelLarge,
                         color = activeSwatch.stroke,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -983,12 +1156,56 @@ private fun GiantActivityCard(
                     }
 
                     Text(
-                        text = TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment),
+                        text = if (state.isOvertime) {
+                            TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)
+                        } else {
+                            TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)
+                        },
                         style = MaterialTheme.typography.displayLarge,
-                        color = if (state.isFinalWarning) PencilBox.Coral.stroke else activeSwatch.stroke,
+                        color = if (state.isOvertime || state.isFinalWarning) PencilBox.Coral.stroke else activeSwatch.stroke,
                         modifier = Modifier.testTag("timer_countdown_digits")
                     )
-                    if (!state.isRunning) {
+                    AnimatedVisibility(
+                        visible = state.isOvertime,
+                        enter = fadeIn(spring()) + scaleIn(initialScale = 0.92f),
+                        exit = fadeOut()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = PencilBox.Coral.fill.copy(alpha = 0.20f),
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .pencilBorder(
+                                    color = PencilBox.Coral.stroke.copy(alpha = 0.72f),
+                                    cornerRadius = 14.dp,
+                                    strokeWidth = 1.6.dp
+                                )
+                                .testTag("overtime_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = PencilBox.Coral.stroke,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (state.isRunning) {
+                                        stringResource(id = R.string.overtime_tap_done_hint)
+                                    } else {
+                                        "${stringResource(id = R.string.overtime_label)} · Paused"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = PencilBox.Coral.stroke
+                                )
+                            }
+                        }
+                    }
+                    if (!state.isRunning && !state.isOvertime) {
                         Text(
                             text = "Paused",
                             style = MaterialTheme.typography.labelLarge,
@@ -1004,6 +1221,7 @@ private fun GiantActivityCard(
                     strokeColor = activeSwatch.stroke,
                     trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     isFinalWarning = state.isFinalWarning,
+                    isOvertime = state.isOvertime,
                     notchCount = if (activeSeg.isCountedFlex) activeCount else 1,
                     modifier = Modifier.testTag("wide_countdown_bar")
                 )
@@ -1031,6 +1249,8 @@ private fun FloatingFeedbackPill(
                 FeedbackKind.BOOK_TRIMMED -> PencilBox.Coral.fill
                 FeedbackKind.BOOK_RESTORED -> PencilBox.Mint.fill
                 FeedbackKind.CARD_UPDATED -> PencilBox.Sky.fill
+                FeedbackKind.OVERTIME_STARTED -> PencilBox.Coral.fill
+                FeedbackKind.STEP_SWITCHED -> PencilBox.Sky.fill
             }
             val fg = when (banner.kind) {
                 FeedbackKind.STAR_EARNED -> MaterialTheme.colorScheme.onTertiaryContainer
@@ -1048,8 +1268,11 @@ private fun FloatingFeedbackPill(
                 ) {
                     Icon(
                         imageVector = when (banner.kind) {
-                            FeedbackKind.BOOK_TRIMMED, FeedbackKind.FLEX_SHRUNK -> Icons.Rounded.Schedule
+                            FeedbackKind.BOOK_TRIMMED,
+                            FeedbackKind.FLEX_SHRUNK,
+                            FeedbackKind.OVERTIME_STARTED -> Icons.Rounded.Schedule
                             FeedbackKind.CARD_UPDATED -> Icons.Rounded.Palette
+                            FeedbackKind.STEP_SWITCHED -> Icons.Rounded.SwapHoriz
                             else -> Icons.Rounded.AutoAwesome
                         },
                         contentDescription = null,
@@ -1274,47 +1497,103 @@ private fun RoutineCompleteCelebration(
                     .fillMaxWidth()
                     .pencilBorder(color = sketch.starStroke, cornerRadius = 22.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "${state.completedStepsCount}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = PencilBox.Mint.stroke
-                        )
-                        Text(
-                            text = "Stars Earned",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${state.completedStepsCount}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = PencilBox.Mint.stroke
+                            )
+                            Text(
+                                text = "Stars Earned",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${state.updatedRoutineOnTimeCount}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = sketch.starStroke
+                            )
+                            Text(
+                                text = "Routine On-Time",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${state.updatedTreeState.totalOnTimeCompletions}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Tree Stars",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "${state.updatedRoutineOnTimeCount}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = sketch.starStroke
-                        )
-                        Text(
-                            text = "Routine On-Time",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "${state.updatedTreeState.totalOnTimeCompletions}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Tree Stars",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                    SketchDivider()
+
+                    val totalOvertimeSec = state.totalOvertimeSeconds
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (totalOvertimeSec > 0) {
+                            PencilBox.Coral.fill.copy(alpha = 0.14f)
+                        } else {
+                            PencilBox.Mint.fill.copy(alpha = 0.15f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("celebration_overtime_summary")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (totalOvertimeSec > 0) Icons.Rounded.Schedule else Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (totalOvertimeSec > 0) PencilBox.Coral.stroke else PencilBox.Mint.stroke,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (totalOvertimeSec > 0) {
+                                        "${stringResource(id = R.string.total_overtime_label)}: ${TreeGrowthEngine.formatDurationHuman(totalOvertimeSec)}"
+                                    } else {
+                                        stringResource(id = R.string.no_overtime_summary)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (totalOvertimeSec > 0) PencilBox.Coral.stroke else PencilBox.Mint.stroke
+                                )
+                            }
+                            if (totalOvertimeSec > 0 && state.finishedOnTime) {
+                                Text(
+                                    text = stringResource(id = R.string.caught_up_on_time_note),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PencilBox.Mint.stroke
+                                )
+                            }
+                        }
                     }
                 }
             }

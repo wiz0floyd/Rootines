@@ -106,6 +106,17 @@ class ChimeAudioEngine {
         )
     }
 
+    fun playOvertimeStartChime() {
+        if (isMuted) return
+        // Single warm, gentle wooden chime at 00:00 to signal overtime without startling
+        playNotesAsync(
+            listOf(
+                Note(587.33, 0, 260, 0.34),   // D5
+                Note(440.00, 170, 380, 0.34)  // A4
+            )
+        )
+    }
+
     fun playBookTrimmedCue() {
         if (isMuted) return
         // Soft, gentle descending wooden sigh — never harsh or alarming
