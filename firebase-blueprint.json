@@ -1,17 +1,233 @@
 {
   "entities": {
-    "Routine": {
-      "title": "Routine",
-      "description": "A customizable toddler visual routine with ordered segments (including combinable counted flex groups), optional target finish deadline, optional one-time flag, and on-time gamification counters.",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile linking a signed-in caregiver to their active household and Pro live sync preference.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "Owner Firebase Auth UID matching request.auth.uid."
         },
+        "activeHouseholdId": {
+          "type": "string",
+          "description": "ID of the household workspace currently active for this caregiver."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Short non-PII caregiver label shown to household members (1 to 40 characters)."
+        },
+        "liveSyncEnabled": {
+          "type": "boolean",
+          "description": "Whether Pro Live Routine Sync is enabled on this caregiver account (defaults to true)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "activeHouseholdId",
+        "displayName",
+        "liveSyncEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Shared family workspace containing caregiver membership, join code, Pro live sync flag, and bounded document ID registries for instant onboarding.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the caregiver who created the household."
+        },
+        "name": {
+          "type": "string",
+          "description": "Friendly name of the household (1 to 40 characters)."
+        },
+        "joinCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric invite code (excluding 0/O/1/I)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of 1 to 10 caregiver Firebase Auth UIDs belonging to this household."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Map of caregiver UID to short display name (non-PII)."
+        },
+        "proLiveSyncEnabled": {
+          "type": "boolean",
+          "description": "Household-level Pro Live Sync flag (enabled by default with Pro badge)."
+        },
+        "childIds": {
+          "type": "array",
+          "description": "Bounded list of up to 20 child profile document IDs in this household."
+        },
+        "routineIds": {
+          "type": "array",
+          "description": "Bounded list of up to 100 routine document IDs in this household."
+        },
+        "iconIds": {
+          "type": "array",
+          "description": "Bounded list of up to 100 custom icon document IDs in this household."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "joinCode",
+        "memberUids",
+        "memberNames",
+        "proLiveSyncEnabled",
+        "childIds",
+        "routineIds",
+        "iconIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Exact-key lookup document keyed by 6-character joinCode (non-listable) mapping a share code to its household.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Target household document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Household creator UID."
+        },
+        "householdName": {
+          "type": "string",
+          "description": "Household display name shown during join confirmation (1 to 40 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "householdId",
+        "ownerId",
+        "householdName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChildProfile": {
+      "title": "ChildProfile",
+      "description": "Individual child profile within a household with personal avatar, colored-pencil color, and independent Growing Tree completion counters.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Parent household ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized household member UIDs (1 to 10) for zero-get list queries."
+        },
+        "name": {
+          "type": "string",
+          "description": "Child's display name (1 to 30 characters)."
+        },
+        "avatarIconKey": {
+          "type": "string",
+          "description": "Kid-friendly avatar icon key (1 to 40 characters)."
+        },
+        "colorKey": {
+          "type": "string",
+          "description": "PencilBox swatch key for this child's visual identity (1 to 30 characters)."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display ordering index (0 to 20)."
+        },
+        "onTimeCompletions": {
+          "type": "integer",
+          "description": "Total on-time routine completions growing this child's tree."
+        },
+        "totalCompletions": {
+          "type": "integer",
+          "description": "Total routine completions for this child."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "householdId",
+        "memberUids",
+        "name",
+        "avatarIconKey",
+        "colorKey",
+        "sortOrder",
+        "onTimeCompletions",
+        "totalCompletions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseholdRoutine": {
+      "title": "HouseholdRoutine",
+      "description": "Customizable toddler visual routine shared within a household, assignable to one or multiple children, with per-child completion counters.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Parent household ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized household member UIDs (1 to 10) for zero-get list queries."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Creator Firebase Auth UID."
+        },
         "title": {
           "type": "string",
           "description": "Display name of the routine (1 to 60 characters)."
+        },
+        "iconKey": {
+          "type": "string",
+          "description": "Optional routine icon key (built-in icon, encoded Unicode emoji, or sketch_<id>; 1 to 40 characters)."
         },
         "themeKey": {
           "type": "string",
@@ -36,15 +252,19 @@
         },
         "oneTime": {
           "type": "boolean",
-          "description": "Optional flag indicating a single-use adventure routine (e.g., Baking Cookies) that auto-clears after completion."
+          "description": "Optional flag indicating a single-use adventure routine."
+        },
+        "assignedChildIds": {
+          "type": "array",
+          "description": "Child IDs this routine is assigned to (0 to 20; empty means all children)."
         },
         "onTimeCompletions": {
           "type": "integer",
-          "description": "Count of times this routine has been completed on time."
+          "description": "Total on-time completions across children."
         },
         "totalCompletions": {
           "type": "integer",
-          "description": "Total count of times this routine has been completed."
+          "description": "Total completions across children."
         },
         "lastCompletedOnTime": {
           "type": "boolean",
@@ -53,11 +273,19 @@
         "lastCompletedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Optional server timestamp (FieldValue.serverTimestamp()) of the most recent completion."
+          "description": "Optional server timestamp of the most recent completion."
+        },
+        "childOnTimeCounts": {
+          "type": "object",
+          "description": "Optional map of childId to on-time completion count."
+        },
+        "childTotalCounts": {
+          "type": "object",
+          "description": "Optional map of childId to total completion count."
         },
         "segments": {
           "type": "array",
-          "description": "Ordered list of 1 to 25 embedded RoutineSegment maps (with optional flexUnitCount and flexUnitSeconds for combinable counted flex segments)."
+          "description": "Ordered list of 1 to 25 embedded RoutineSegment maps."
         },
         "createdAt": {
           "type": "string",
@@ -71,6 +299,8 @@
         }
       },
       "required": [
+        "householdId",
+        "memberUids",
         "userId",
         "title",
         "themeKey",
@@ -78,6 +308,7 @@
         "targetHour",
         "targetMinute",
         "sortOrder",
+        "assignedChildIds",
         "onTimeCompletions",
         "totalCompletions",
         "lastCompletedOnTime",
@@ -86,14 +317,22 @@
         "updatedAt"
       ]
     },
-    "CustomSketchIcon": {
-      "title": "CustomSketchIcon",
-      "description": "A user-drawn colored-pencil vector icon stored in a reusable per-user sketchbook icon library.",
+    "HouseholdCustomIcon": {
+      "title": "HouseholdCustomIcon",
+      "description": "Hand-drawn colored-pencil vector icon shared across a household.",
       "type": "object",
       "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Parent household ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized household member UIDs (1 to 10)."
+        },
         "userId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID matching request.auth.uid."
+          "description": "Creator Firebase Auth UID."
         },
         "label": {
           "type": "string",
@@ -115,26 +354,268 @@
         }
       },
       "required": [
+        "householdId",
+        "memberUids",
         "userId",
         "label",
         "strokesData",
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudDeleteEntry": {
+      "title": "CloudDeleteEntry",
+      "description": "Explicit tombstone entry in the household Cloud Delete Register authorizing deletion of a child, routine, or custom drawing across synced devices.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Parent household ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized household member UIDs (1 to 10) for zero-get list queries."
+        },
+        "entityType": {
+          "type": "string",
+          "description": "Type of deleted entity.",
+          "enum": ["child", "routine", "icon"]
+        },
+        "entityId": {
+          "type": "string",
+          "description": "Document ID of the explicitly deleted entity."
+        },
+        "deletedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the caregiver who issued the explicit delete."
+        },
+        "deletedAtEpochMillis": {
+          "type": "integer",
+          "description": "Client reference epoch milliseconds when the explicit delete was issued."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when last updated."
+        }
+      },
+      "required": [
+        "householdId",
+        "memberUids",
+        "entityType",
+        "entityId",
+        "deletedByUid",
+        "deletedAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoutineSession": {
+      "title": "LiveRoutineSession",
+      "description": "Pro Live Sync real-time active routine state for a single child, anchored by wall-clock epoch timestamps for multi-caregiver multi-device synchronization.",
+      "type": "object",
+      "properties": {
+        "householdId": {
+          "type": "string",
+          "description": "Parent household ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized household member UIDs (1 to 10)."
+        },
+        "childId": {
+          "type": "string",
+          "description": "Child profile ID matching the document ID."
+        },
+        "childName": {
+          "type": "string",
+          "description": "Child display name (1 to 30 characters)."
+        },
+        "routine": {
+          "type": "object",
+          "description": "Embedded snapshot of the active routine (id, title, iconKey, themeKey, oneTime, targetTimeEnabled, targetHour, targetMinute, segments)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["running", "paused", "finished"]
+        },
+        "currentSegmentIndex": {
+          "type": "integer"
+        },
+        "currentSegmentActiveItemCount": {
+          "type": "integer"
+        },
+        "totalMillisInSegment": {
+          "type": "integer"
+        },
+        "segmentEndEpochMillis": {
+          "type": "integer"
+        },
+        "pausedRemainingMillis": {
+          "type": "integer"
+        },
+        "pausedOvertimeMillis": {
+          "type": "integer"
+        },
+        "routineStartEpochMillis": {
+          "type": "integer"
+        },
+        "totalPausedMillis": {
+          "type": "integer"
+        },
+        "effectiveTargetEpochMillis": {
+          "type": "integer"
+        },
+        "completedSegmentIds": {
+          "type": "array"
+        },
+        "skippedSegmentIds": {
+          "type": "array"
+        },
+        "savedProgressBySegmentId": {
+          "type": "object"
+        },
+        "segmentOvertimeMillisById": {
+          "type": "object"
+        },
+        "finishedOnTime": {
+          "type": "boolean"
+        },
+        "hasLiveRoutineChanges": {
+          "type": "boolean"
+        },
+        "updatedByDeviceId": {
+          "type": "string"
+        },
+        "updatedByName": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was last updated."
+        }
+      },
+      "required": [
+        "householdId",
+        "memberUids",
+        "childId",
+        "childName",
+        "routine",
+        "status",
+        "currentSegmentIndex",
+        "currentSegmentActiveItemCount",
+        "totalMillisInSegment",
+        "segmentEndEpochMillis",
+        "pausedRemainingMillis",
+        "pausedOvertimeMillis",
+        "routineStartEpochMillis",
+        "totalPausedMillis",
+        "effectiveTargetEpochMillis",
+        "completedSegmentIds",
+        "skippedSegmentIds",
+        "savedProgressBySegmentId",
+        "segmentOvertimeMillisById",
+        "finishedOnTime",
+        "hasLiveRoutineChanges",
+        "updatedByDeviceId",
+        "updatedByName",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LegacyRoutine": {
+      "title": "LegacyRoutine",
+      "description": "Legacy single-user routine retained for automatic one-time migration into the user's household.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "themeKey": { "type": "string" },
+        "targetTimeEnabled": { "type": "boolean" },
+        "targetHour": { "type": "integer" },
+        "targetMinute": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "oneTime": { "type": "boolean" },
+        "onTimeCompletions": { "type": "integer" },
+        "totalCompletions": { "type": "integer" },
+        "lastCompletedOnTime": { "type": "boolean" },
+        "lastCompletedAt": { "type": "string", "format": "date-time" },
+        "segments": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "themeKey", "targetTimeEnabled", "targetHour", "targetMinute", "sortOrder", "onTimeCompletions", "totalCompletions", "lastCompletedOnTime", "segments", "createdAt", "updatedAt"]
+    },
+    "LegacyCustomSketchIcon": {
+      "title": "LegacyCustomSketchIcon",
+      "description": "Legacy single-user custom sketch icon retained for automatic one-time migration into the user's household.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "strokesData": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "strokesData", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private caregiver profile storing activeHouseholdId and preferences."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Shared family household workspace and caregiver membership list."
+    },
+    "/householdInvites/{joinCode}": {
+      "schema": { "$ref": "#/entities/HouseholdInvite" },
+      "description": "Exact-code invite lookup document mapping a 6-character code to a household."
+    },
+    "/households/{householdId}/children/{childId}": {
+      "schema": { "$ref": "#/entities/ChildProfile" },
+      "description": "Per-child profile and Growing Tree completion totals."
+    },
+    "/households/{householdId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/HouseholdRoutine" },
+      "description": "Shared household routines assignable to one or multiple children."
+    },
+    "/households/{householdId}/customIcons/{iconId}": {
+      "schema": { "$ref": "#/entities/HouseholdCustomIcon" },
+      "description": "Shared household hand-drawn colored-pencil custom step icons."
+    },
+    "/households/{householdId}/deleteRegister/{entryId}": {
+      "schema": { "$ref": "#/entities/CloudDeleteEntry" },
+      "description": "Explicit cloud delete register tombstones required before synced devices delete children, routines, or drawings."
+    },
+    "/households/{householdId}/activeSessions/{childId}": {
+      "schema": { "$ref": "#/entities/LiveRoutineSession" },
+      "description": "Pro Live Sync active routine timer slot per child."
+    },
     "/users/{userId}/routines/{routineId}": {
-      "schema": {
-        "$ref": "#/entities/Routine"
-      },
-      "description": "User-owned toddler routines with embedded ordered segments and synced on-time completion progress."
+      "schema": { "$ref": "#/entities/LegacyRoutine" },
+      "description": "Legacy per-user routines retained for backward-compatible migration."
     },
     "/users/{userId}/customIcons/{iconId}": {
-      "schema": {
-        "$ref": "#/entities/CustomSketchIcon"
-      },
-      "description": "User-owned hand-drawn colored-pencil custom step icons."
+      "schema": { "$ref": "#/entities/LegacyCustomSketchIcon" },
+      "description": "Legacy per-user custom icons retained for backward-compatible migration."
     }
   }
 }

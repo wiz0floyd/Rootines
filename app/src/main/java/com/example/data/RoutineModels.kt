@@ -105,8 +105,138 @@ object SketchStrokeCodec {
 
 @Keep
 @IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val activeHouseholdId: String = "",
+    val displayName: String = "Parent",
+    val liveSyncEnabled: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Household(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val name: String = "Our Family",
+    val joinCode: String = "",
+    val memberUids: List<String> = emptyList(),
+    val memberNames: Map<String, String> = emptyMap(),
+    val proLiveSyncEnabled: Boolean = true,
+    val childIds: List<String> = emptyList(),
+    val routineIds: List<String> = emptyList(),
+    val iconIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val memberCount: Int
+        get() = memberUids.size.coerceAtLeast(1)
+
+    @get:Exclude
+    val formattedJoinCode: String
+        get() = if (joinCode.length == 6) "${joinCode.take(3)}-${joinCode.drop(3)}" else joinCode
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChildProfile(
+    @DocumentId val id: String = "",
+    val householdId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val avatarIconKey: String = "star",
+    val colorKey: String = "mint",
+    val sortOrder: Int = 0,
+    val onTimeCompletions: Int = 0,
+    val totalCompletions: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val DEFAULT_CHILD_ID = "child_primary"
+        val AVATAR_OPTIONS = listOf(
+            "star", "sparkle", "sun", "heart", "flower", "rainbow",
+            "rocket", "paint", "book", "music", "cookie", "toys"
+        )
+        val COLOR_OPTIONS = listOf(
+            "mint", "coral", "sky", "gold", "tangerine", "lavender", "berry", "periwinkle"
+        )
+
+        fun defaultChild(
+            householdId: String = "",
+            memberUids: List<String> = emptyList(),
+            name: String = "Kiddo",
+            onTimeCompletions: Int = 0,
+            totalCompletions: Int = 0
+        ): ChildProfile = ChildProfile(
+            id = DEFAULT_CHILD_ID,
+            householdId = householdId,
+            memberUids = memberUids,
+            name = name,
+            avatarIconKey = "star",
+            colorKey = "mint",
+            sortOrder = 0,
+            onTimeCompletions = onTimeCompletions.coerceAtLeast(0),
+            totalCompletions = totalCompletions.coerceAtLeast(onTimeCompletions.coerceAtLeast(0))
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LiveSavedStepProgress(
+    val remainingMillis: Long = 0L,
+    val overtimeMillis: Long = 0L,
+    val totalMillis: Long = 60_000L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveRoutineSession(
+    @DocumentId val id: String = "",
+    val householdId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val childId: String = "",
+    val childName: String = "",
+    val routine: Routine = Routine(),
+    val status: String = STATUS_RUNNING,
+    val currentSegmentIndex: Int = 0,
+    val currentSegmentActiveItemCount: Int = 1,
+    val totalMillisInSegment: Long = 60_000L,
+    val segmentEndEpochMillis: Long = 0L,
+    val pausedRemainingMillis: Long = 0L,
+    val pausedOvertimeMillis: Long = 0L,
+    val routineStartEpochMillis: Long = 0L,
+    val totalPausedMillis: Long = 0L,
+    val effectiveTargetEpochMillis: Long = 0L,
+    val completedSegmentIds: List<String> = emptyList(),
+    val skippedSegmentIds: List<String> = emptyList(),
+    val savedProgressBySegmentId: Map<String, LiveSavedStepProgress> = emptyMap(),
+    val segmentOvertimeMillisById: Map<String, Long> = emptyMap(),
+    val finishedOnTime: Boolean = false,
+    val hasLiveRoutineChanges: Boolean = false,
+    val updatedByDeviceId: String = "",
+    val updatedByName: String = "",
+    val revision: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val STATUS_RUNNING = "running"
+        const val STATUS_PAUSED = "paused"
+        const val STATUS_FINISHED = "finished"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class CustomSketchIcon(
     @DocumentId val id: String = "",
+    val householdId: String = "",
+    val memberUids: List<String> = emptyList(),
     val userId: String = "",
     val label: String = "",
     val strokesData: String = "",
@@ -123,6 +253,29 @@ data class CustomSketchIcon(
         fun isCustomIconKey(key: String): Boolean = key.startsWith(ICON_KEY_PREFIX)
 
         fun iconIdFromKey(key: String): String = key.removePrefix(ICON_KEY_PREFIX)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudDeleteEntry(
+    @DocumentId val id: String = "",
+    val householdId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val entityType: String = "",
+    val entityId: String = "",
+    val deletedByUid: String = "",
+    val deletedAtEpochMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val TYPE_CHILD = "child"
+        const val TYPE_ROUTINE = "routine"
+        const val TYPE_ICON = "icon"
+
+        fun entryId(entityType: String, entityId: String): String =
+            "${entityType}_${entityId}".take(128)
     }
 }
 
@@ -157,16 +310,16 @@ data class RoutineSegment(
         val safeDuration = if (safeUnitCount > 1 && safeUnitSeconds >= 30) {
             (safeUnitCount * safeUnitSeconds).coerceIn(30, 7200)
         } else {
-            durationSeconds.coerceIn(30, 7200)
+            durationSeconds.coerceIn(10, 7200)
         }
         return mapOf(
-            "segmentId" to segmentId.ifBlank { UUID.randomUUID().toString() },
-            "title" to title.trim().take(40),
-            "iconKey" to iconKey.ifBlank { "star" }.take(40),
+            "segmentId" to segmentId.trim().ifBlank { "seg_${UUID.randomUUID().toString().replace("-", "").take(12)}" }.take(64),
+            "title" to title.trim().ifBlank { "Step" }.take(40),
+            "iconKey" to iconKey.trim().ifBlank { "star" }.take(40),
             "durationSeconds" to safeDuration,
-            "colorKey" to colorKey.ifBlank { "mint" }.take(30),
+            "colorKey" to colorKey.trim().ifBlank { "mint" }.take(30),
             "flexible" to flexible,
-            "soundCue" to soundCue.ifBlank { "chime" }.take(30),
+            "soundCue" to soundCue.trim().ifBlank { "chime" }.take(30),
             "flexUnitCount" to safeUnitCount,
             "flexUnitSeconds" to safeUnitSeconds
         )
@@ -177,22 +330,35 @@ data class RoutineSegment(
 @IgnoreExtraProperties
 data class Routine(
     @DocumentId val id: String = "",
+    val householdId: String = "",
+    val memberUids: List<String> = emptyList(),
     val userId: String = "",
     val title: String = "",
+    val iconKey: String = "",
     val themeKey: String = "meadow",
     val targetTimeEnabled: Boolean = false,
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
     val sortOrder: Int = 0,
     val oneTime: Boolean = false,
+    val assignedChildIds: List<String> = emptyList(),
     val onTimeCompletions: Int = 0,
     val totalCompletions: Int = 0,
     val lastCompletedOnTime: Boolean = false,
     @ServerTimestamp val lastCompletedAt: Timestamp? = null,
+    val childOnTimeCounts: Map<String, Int> = emptyMap(),
+    val childTotalCounts: Map<String, Int> = emptyMap(),
     val segments: List<RoutineSegment> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun resolvedIconKey(): String {
+        val explicit = iconKey.trim()
+        if (explicit.isNotEmpty()) return explicit.take(40)
+        val lastStepIcon = segments.lastOrNull()?.iconKey?.trim().orEmpty()
+        return lastStepIcon.ifEmpty { "star" }.take(40)
+    }
+
     @get:Exclude
     val totalDurationSeconds: Int
         get() = segments.sumOf { it.effectivePlannedSeconds }
@@ -200,6 +366,24 @@ data class Routine(
     @get:Exclude
     val flexibleSegmentCount: Int
         get() = segments.count { it.flexible }
+
+    /**
+     * Empty `assignedChildIds` means shared with all children in the household.
+     */
+    fun isAssignedTo(childId: String?): Boolean {
+        if (childId.isNullOrBlank()) return true
+        return assignedChildIds.isEmpty() || childId in assignedChildIds
+    }
+
+    fun onTimeCountFor(childId: String?): Int {
+        if (childId.isNullOrBlank()) return onTimeCompletions
+        return childOnTimeCounts[childId] ?: if (childOnTimeCounts.isEmpty()) onTimeCompletions else 0
+    }
+
+    fun totalCountFor(childId: String?): Int {
+        if (childId.isNullOrBlank()) return totalCompletions
+        return childTotalCounts[childId] ?: if (childTotalCounts.isEmpty()) totalCompletions else 0
+    }
 
     fun formattedTargetTime(): String {
         val hour12 = when {
@@ -217,12 +401,14 @@ object DefaultRoutines {
     fun morningPreschool(userId: String): Routine = Routine(
         userId = userId,
         title = "Morning Preschool",
+        iconKey = "car",
         themeKey = "sunrise",
         targetTimeEnabled = true,
         targetHour = 8,
         targetMinute = 0,
         sortOrder = 0,
         oneTime = false,
+        assignedChildIds = emptyList(),
         onTimeCompletions = 0,
         totalCompletions = 0,
         lastCompletedOnTime = false,
@@ -296,12 +482,14 @@ object DefaultRoutines {
     fun bedtimeRoutine(userId: String): Routine = Routine(
         userId = userId,
         title = "Bedtime Routine",
+        iconKey = "sleep",
         themeKey = "twilight",
         targetTimeEnabled = true,
         targetHour = 19,
         targetMinute = 30,
         sortOrder = 1,
         oneTime = false,
+        assignedChildIds = emptyList(),
         onTimeCompletions = 0,
         totalCompletions = 0,
         lastCompletedOnTime = false,
@@ -398,6 +586,7 @@ object OneTimeTemplates {
     fun bakingCookies(userId: String): Routine = Routine(
         userId = userId,
         title = "Baking Cookies",
+        iconKey = "cookie",
         themeKey = "sunshine",
         targetTimeEnabled = false,
         oneTime = true,
@@ -462,6 +651,7 @@ object OneTimeTemplates {
     fun artAndCrafts(userId: String): Routine = Routine(
         userId = userId,
         title = "Art & Crafts",
+        iconKey = "wash_hands",
         themeKey = "berry",
         targetTimeEnabled = false,
         oneTime = true,
@@ -508,6 +698,7 @@ object OneTimeTemplates {
     fun tidyUpBlitz(userId: String): Routine = Routine(
         userId = userId,
         title = "Tidy-Up Blitz",
+        iconKey = "dance",
         themeKey = "meadow",
         targetTimeEnabled = false,
         oneTime = true,
@@ -554,6 +745,7 @@ object OneTimeTemplates {
     fun blankOneTime(userId: String): Routine = Routine(
         userId = userId,
         title = "",
+        iconKey = "sparkle",
         themeKey = "ocean",
         targetTimeEnabled = false,
         oneTime = true,

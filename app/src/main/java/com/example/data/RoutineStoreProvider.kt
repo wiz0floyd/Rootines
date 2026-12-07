@@ -26,10 +26,11 @@ object RoutineStoreProvider {
         }
         val appContext = context.applicationContext
         val created: RoutineStore = if (isCloudMode) {
-            val db = FirebaseFirestore.getInstance(
-                appContext.getString(R.string.firestore_database_id)
+            val dbId = appContext.getString(R.string.firestore_database_id)
+            RoutineRepository(
+                dbLazy = lazy { FirebaseFirestore.getInstance(dbId) },
+                appContext = appContext
             )
-            RoutineRepository(db = db, appContext = appContext)
         } else {
             LocalRoutineRepository(appContext)
         }

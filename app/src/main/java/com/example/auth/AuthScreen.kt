@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,12 +48,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.PencilSwatch
@@ -62,6 +63,7 @@ import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
+import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
@@ -70,16 +72,20 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { lazy { CredentialManager.create(context) } }
     val sketch = LocalSketchbookColors.current
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
+        // Wait for the first UI frame to commit before starting Credential Manager IPC
+        // so system dialogs never collide with MainActivity's initial SurfaceSyncGroup.
+        withFrameNanos { }
+        delay(300L)
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = credentialManager.value,
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = { /* Wait for interactive button tap */ },
             scope = scope
@@ -124,13 +130,14 @@ fun AuthScreen(
                         )
                         .padding(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_welcome_tree_1795998645383),
+                    AsyncDrawableImage(
+                        resId = R.drawable.img_welcome_tree_1795998645383,
                         contentDescription = "Illustration of the Rootines growing tree with colorful stepping stones",
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(22.dp)),
-                        contentScale = ContentScale.Crop
+                        contentScale = ContentScale.Crop,
+                        targetMaxSize = 360.dp
                     )
                 }
 
@@ -225,7 +232,7 @@ fun AuthScreen(
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
-                            credentialManager = credentialManager,
+                            credentialManager = credentialManager.value,
                             onAuthSuccess = {
                                 isLoading = false
                                 onAuthSuccess()

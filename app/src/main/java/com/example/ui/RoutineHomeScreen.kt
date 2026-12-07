@@ -5,7 +5,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,8 +32,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
@@ -43,11 +45,14 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Park
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material.icons.rounded.Timer
@@ -74,10 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -86,18 +88,22 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.ChildProfile
 import com.example.data.CloudSyncState
 import com.example.data.CloudSyncStatus
 import com.example.data.CustomSketchIcon
+import com.example.data.Household
 import com.example.data.Routine
+import com.example.data.SyncCheckReport
+import com.example.data.SyncLogEntry
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
+import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.MiniPencilProgressBar
 import com.example.ui.theme.PencilBox
@@ -126,20 +132,44 @@ import java.util.Locale
 fun RoutineHomeScreen(
     routinesState: UiState<List<Routine>>,
     treeState: TreeGrowthState,
+    children: List<ChildProfile> = emptyList(),
+    selectedChild: ChildProfile? = null,
+    household: Household? = null,
+    liveSyncEnabled: Boolean = true,
+    isHouseholdBusy: Boolean = false,
     currentUserId: String,
     customIconsByKey: Map<String, CustomSketchIcon>,
     isCloudMode: Boolean,
     syncStatus: CloudSyncStatus = CloudSyncStatus(),
     isManualSyncing: Boolean = false,
+    diagnosticLogs: List<SyncLogEntry> = emptyList(),
+    syncCheckReport: SyncCheckReport? = null,
+    isRunningSyncCheck: Boolean = false,
     activeTimerState: ActiveTimerUiState = ActiveTimerUiState(),
+    activeSessions: Map<String, ActiveTimerUiState> = emptyMap(),
     userEmail: String?,
     isDarkTheme: Boolean,
+    isChristmasTheme: Boolean = false,
     actionMessage: String?,
     onClearMessage: () -> Unit,
     onShowMessage: (String) -> Unit,
     onToggleTheme: () -> Unit,
+    onToggleChristmasTheme: () -> Unit = {},
     onSyncNow: () -> Unit = {},
+    onRunSyncCheck: () -> Unit = {},
+    onRestartSyncListeners: () -> Unit = {},
+    onClearDiagnosticLogs: () -> Unit = {},
+    onToggleLiveSync: (Boolean) -> Unit = {},
+    onUpdateHouseholdName: (String) -> Unit = {},
+    onRegenerateJoinCode: () -> Unit = {},
+    onJoinHouseholdByCode: (String) -> Unit = {},
+    onLeaveHousehold: () -> Unit = {},
+    onSelectChild: (String) -> Unit = {},
+    onCreateChild: (name: String, avatarIconKey: String, colorKey: String) -> Unit = { _, _, _ -> },
+    onUpdateChild: (ChildProfile) -> Unit = {},
+    onDeleteChild: (String) -> Unit = {},
     onResumeActiveRoutine: () -> Unit = {},
+    onFocusActiveChild: (String) -> Unit = { onResumeActiveRoutine() },
     onExportBackupJson: suspend () -> Result<String>,
     onImportBackupJson: (String) -> Unit,
     onExportCustomIconsJson: suspend () -> Result<String> = { Result.success("") },
@@ -162,8 +192,12 @@ fun RoutineHomeScreen(
     val listState = rememberLazyListState()
 
     var showSyncBackupSheet by remember { mutableStateOf(false) }
+    var showSyncDiagnosticsSheet by remember { mutableStateOf(false) }
+    var pendingLogDumpToSave by remember { mutableStateOf<String?>(null) }
     var showTreeGardenSheet by remember { mutableStateOf(false) }
     var showOneTimeStarterSheet by remember { mutableStateOf(false) }
+    var showAddChildSheet by remember { mutableStateOf(false) }
+    var editingChild by remember { mutableStateOf<ChildProfile?>(null) }
     var routinePendingStart by remember { mutableStateOf<Routine?>(null) }
 
     val exportDocumentLauncher = rememberLauncherForActivityResult(
@@ -246,6 +280,26 @@ fun RoutineHomeScreen(
         }
     }
 
+    val exportDiagnosticLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val contentToWrite = pendingLogDumpToSave
+        pendingLogDumpToSave = null
+        if (uri == null || contentToWrite == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val writeResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(contentToWrite.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination log file.")
+                }
+            }
+            onShowMessage(
+                if (writeResult.isSuccess) "Sync log saved!" else "Could not save sync log file."
+            )
+        }
+    }
+
     LaunchedEffect(actionMessage) {
         if (!actionMessage.isNullOrBlank()) {
             snackbarHostState.showSnackbar(actionMessage)
@@ -254,11 +308,29 @@ fun RoutineHomeScreen(
     }
 
     val routineList = (routinesState as? UiState.Success)?.data ?: emptyList()
-    val dailyRoutines = remember(routineList) { routineList.filter { !it.oneTime } }
-    val oneTimeRoutines = remember(routineList) { routineList.filter { it.oneTime } }
+    val selectedChildId = selectedChild?.id
+    val childFilteredRoutines = remember(routineList, selectedChildId) {
+        routineList.filter { it.isAssignedTo(selectedChildId) }
+    }
+    val dailyRoutines = remember(childFilteredRoutines) { childFilteredRoutines.filter { !it.oneTime } }
+    val oneTimeRoutines = remember(childFilteredRoutines) { childFilteredRoutines.filter { it.oneTime } }
     val dailyRoutineKeys = remember(dailyRoutines) {
         dailyRoutines.map { "routine_${it.id.ifBlank { it.title }}" }
     }
+    val runningSessions = remember(activeSessions, activeTimerState, selectedChildId) {
+        val list = if (activeSessions.isNotEmpty()) {
+            activeSessions.values.filter { it.routine != null && !it.isFinished }
+        } else if (activeTimerState.routine != null && !activeTimerState.isFinished) {
+            listOf(activeTimerState)
+        } else {
+            emptyList()
+        }
+        list.sortedWith(
+            compareByDescending<ActiveTimerUiState> { it.childId == selectedChildId }
+                .thenBy { it.childName.lowercase(Locale.getDefault()) }
+        )
+    }
+    val activeChildIds = remember(runningSessions) { runningSessions.map { it.childId }.toSet() }
     val dragDropState = rememberLazyColumnDragDropState(
         listState = listState,
         keys = dailyRoutineKeys,
@@ -294,6 +366,19 @@ fun RoutineHomeScreen(
                         }
                     },
                     actions = {
+                        SketchIconButton(
+                            onClick = onToggleChristmasTheme,
+                            icon = Icons.Rounded.AcUnit,
+                            contentDescription = if (isChristmasTheme) {
+                                stringResource(id = R.string.christmas_mode_on)
+                            } else {
+                                stringResource(id = R.string.christmas_mode_off)
+                            },
+                            tint = if (isChristmasTheme) sketch.hollyRed else sketch.barkBrown,
+                            ringColor = if (isChristmasTheme) sketch.hollyRed else sketch.barkBrown,
+                            washColor = if (isChristmasTheme) sketch.hollyRed else PencilBox.Sky.fill,
+                            modifier = Modifier.testTag("toggle_christmas_theme_button")
+                        )
                         SketchIconButton(
                             onClick = onToggleTheme,
                             icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
@@ -465,19 +550,34 @@ fun RoutineHomeScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            if (activeTimerState.routine != null && !activeTimerState.isFinished) {
-                                item(key = "active_routine_resume_banner") {
-                                    ActiveRoutineResumeBanner(
-                                        state = activeTimerState,
-                                        customIconsByKey = customIconsByKey,
-                                        onResume = onResumeActiveRoutine
-                                    )
-                                }
+                            item(key = "child_profile_strip") {
+                                ChildProfileSwitcherStrip(
+                                    children = children,
+                                    selectedChildId = selectedChildId,
+                                    activeChildIds = activeChildIds,
+                                    customIconsByKey = customIconsByKey,
+                                    onSelectChild = onSelectChild,
+                                    onEditChild = { child -> editingChild = child },
+                                    onAddChild = { showAddChildSheet = true }
+                                )
+                            }
+
+                            items(
+                                items = runningSessions,
+                                key = { session -> "active_session_${session.childId}" }
+                            ) { session ->
+                                ActiveRoutineResumeBanner(
+                                    state = session,
+                                    showChildBadge = children.size > 1 || session.childName != "Kiddo",
+                                    customIconsByKey = customIconsByKey,
+                                    onResume = { onFocusActiveChild(session.childId) }
+                                )
                             }
 
                             item(key = "growing_tree_hero") {
                                 GrowingTreeHeroCard(
                                     treeState = treeState,
+                                    childName = selectedChild?.name,
                                     onClick = { showTreeGardenSheet = true }
                                 )
                             }
@@ -492,7 +592,11 @@ fun RoutineHomeScreen(
                                 ) {
                                     Column {
                                         Text(
-                                            text = "Daily Routines",
+                                            text = if (children.size > 1 && selectedChild != null) {
+                                                "${selectedChild.name}'s Routines"
+                                            } else {
+                                                "Daily Routines"
+                                            },
                                             style = MaterialTheme.typography.headlineSmall,
                                             color = MaterialTheme.colorScheme.onBackground
                                         )
@@ -572,6 +676,8 @@ fun RoutineHomeScreen(
 
                                     RoutineCard(
                                         routine = routine,
+                                        children = children,
+                                        selectedChildId = selectedChildId,
                                         customIconsByKey = customIconsByKey,
                                         showDragHandle = dailyRoutines.size > 1,
                                         isDragging = isDragging,
@@ -658,6 +764,8 @@ fun RoutineHomeScreen(
                                 ) { routine ->
                                     RoutineCard(
                                         routine = routine,
+                                        children = children,
+                                        selectedChildId = selectedChildId,
                                         customIconsByKey = customIconsByKey,
                                         showDragHandle = false,
                                         isDragging = false,
@@ -698,8 +806,52 @@ fun RoutineHomeScreen(
         ) {
             TreeGardenProgressSheet(
                 treeState = treeState,
-                routines = routineList,
+                routines = childFilteredRoutines,
+                childName = selectedChild?.name,
+                childId = selectedChildId,
                 onDismiss = { showTreeGardenSheet = false }
+            )
+        }
+    }
+
+    if (showAddChildSheet || editingChild != null) {
+        val targetChild = editingChild
+        ModalBottomSheet(
+            onDismissRequest = {
+                showAddChildSheet = false
+                editingChild = null
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            ChildProfileSheetContent(
+                initialChild = targetChild,
+                canDelete = targetChild != null && children.size > 1,
+                customIconsByKey = customIconsByKey,
+                onSave = { name, avatarIconKey, colorKey ->
+                    if (targetChild == null) {
+                        onCreateChild(name, avatarIconKey, colorKey)
+                    } else {
+                        onUpdateChild(
+                            targetChild.copy(
+                                name = name,
+                                avatarIconKey = avatarIconKey,
+                                colorKey = colorKey
+                            )
+                        )
+                    }
+                    showAddChildSheet = false
+                    editingChild = null
+                },
+                onDelete = if (targetChild != null && children.size > 1) {
+                    {
+                        onDeleteChild(targetChild.id)
+                        showAddChildSheet = false
+                        editingChild = null
+                    }
+                } else {
+                    null
+                }
             )
         }
     }
@@ -729,6 +881,7 @@ fun RoutineHomeScreen(
         ) {
             OneTimeStarterSheetContent(
                 userId = currentUserId,
+                customIconsByKey = customIconsByKey,
                 onSelectTemplate = { template ->
                     showOneTimeStarterSheet = false
                     onCreateOneTimeTemplate(template, routineList.size)
@@ -750,9 +903,22 @@ fun RoutineHomeScreen(
                 isCloudMode = isCloudMode,
                 syncStatus = syncStatus,
                 isManualSyncing = isManualSyncing,
+                household = household,
+                liveSyncEnabled = liveSyncEnabled,
+                isHouseholdBusy = isHouseholdBusy,
                 customIconCount = customIconsByKey.size,
                 userEmail = userEmail,
                 onSyncNowClick = onSyncNow,
+                onToggleLiveSync = onToggleLiveSync,
+                onUpdateHouseholdName = onUpdateHouseholdName,
+                onRegenerateJoinCode = onRegenerateJoinCode,
+                onJoinHouseholdByCode = onJoinHouseholdByCode,
+                onLeaveHousehold = onLeaveHousehold,
+                onShowMessage = onShowMessage,
+                onOpenSyncDiagnostics = {
+                    showSyncBackupSheet = false
+                    showSyncDiagnosticsSheet = true
+                },
                 onExportBackupClick = {
                     exportDocumentLauncher.launch("rootines_backup_$dateStamp.json")
                 },
@@ -771,11 +937,163 @@ fun RoutineHomeScreen(
             )
         }
     }
+
+    if (showSyncDiagnosticsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSyncDiagnosticsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            val logDateStamp = remember {
+                SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            }
+            SyncDiagnosticsSheetContent(
+                isCloudMode = isCloudMode,
+                currentUserId = currentUserId,
+                userEmail = userEmail,
+                household = household,
+                syncStatus = syncStatus,
+                liveSyncEnabled = liveSyncEnabled,
+                diagnosticLogs = diagnosticLogs,
+                syncCheckReport = syncCheckReport,
+                isRunningSyncCheck = isRunningSyncCheck,
+                onRunSyncCheck = onRunSyncCheck,
+                onRestartListeners = onRestartSyncListeners,
+                onClearLogs = onClearDiagnosticLogs,
+                onSaveLogFile = { dumpText ->
+                    pendingLogDumpToSave = dumpText
+                    exportDiagnosticLogLauncher.launch("rootines_sync_log_$logDateStamp.txt")
+                },
+                onShowMessage = onShowMessage,
+                onDismiss = { showSyncDiagnosticsSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChildProfileSwitcherStrip(
+    children: List<ChildProfile>,
+    selectedChildId: String?,
+    activeChildIds: Set<String>,
+    customIconsByKey: Map<String, CustomSketchIcon>,
+    onSelectChild: (String) -> Unit,
+    onEditChild: (ChildProfile) -> Unit,
+    onAddChild: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        children.forEach { child ->
+            val selected = child.id == selectedChildId
+            val isRunning = child.id in activeChildIds
+            val swatch = PencilBox.fromKey(child.colorKey)
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (selected) swatch.fill else MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable {
+                        if (selected) onEditChild(child) else onSelectChild(child.id)
+                    }
+                    .pencilBorder(
+                        color = if (selected) swatch.stroke else swatch.stroke.copy(alpha = 0.55f),
+                        cornerRadius = 22.dp,
+                        strokeWidth = if (selected) 2.4.dp else 1.6.dp
+                    )
+                    .testTag("child_pill_${child.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box {
+                        SketchStepIconBadge(
+                            iconKey = child.avatarIconKey,
+                            customIconsByKey = customIconsByKey,
+                            contentDescription = child.name,
+                            swatch = swatch,
+                            size = 34.dp,
+                            iconSize = 18.dp
+                        )
+                        if (isRunning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(PencilBox.Coral.fill)
+                                    .pencilBorder(
+                                        color = Color.White,
+                                        cornerRadius = 6.dp,
+                                        strokeWidth = 1.5.dp
+                                    )
+                            )
+                        }
+                    }
+                    Text(
+                        text = child.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (selected) swatch.onFill else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit ${child.name}",
+                            tint = swatch.onFill.copy(alpha = 0.8f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+            modifier = Modifier
+                .clip(RoundedCornerShape(22.dp))
+                .clickable(onClick = onAddChild)
+                .pencilBorder(
+                    color = MaterialTheme.colorScheme.outline,
+                    cornerRadius = 22.dp,
+                    strokeWidth = 1.8.dp,
+                    dashed = true
+                )
+                .testTag("add_child_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(id = R.string.add_child_chip),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+                Text(
+                    text = stringResource(id = R.string.add_child_chip),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun ActiveRoutineResumeBanner(
     state: ActiveTimerUiState,
+    showChildBadge: Boolean = false,
     customIconsByKey: Map<String, CustomSketchIcon>,
     onResume: () -> Unit
 ) {
@@ -783,6 +1101,7 @@ private fun ActiveRoutineResumeBanner(
     val currentSegment = state.currentSegment ?: return
     val sketch = LocalSketchbookColors.current
     val swatch = PencilBox.fromKey(currentSegment.colorKey)
+    val childSwatch = PencilBox.fromKey(state.childColorKey)
     val palette = RoutinePalettes.fromKey(routine.themeKey)
     val shadowColor = if (sketch.isDark) Color(0x55080A12) else swatch.stroke.copy(alpha = 0.22f)
 
@@ -819,7 +1138,7 @@ private fun ActiveRoutineResumeBanner(
                 strokeWidth = 2.5.dp,
                 seed = 7.1f
             )
-            .testTag("active_routine_resume_banner")
+            .testTag("active_routine_resume_banner_${state.childId}")
     ) {
         Column(
             modifier = Modifier
@@ -844,13 +1163,56 @@ private fun ActiveRoutineResumeBanner(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = stringResource(id = R.string.active_routine_in_progress).uppercase(Locale.getDefault()),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (showChildBadge && state.childName.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = childSwatch.fill
+                            ) {
+                                Text(
+                                    text = state.childName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = childSwatch.onFill,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (state.isLiveSynced) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = PencilBox.Gold.fill
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sensors,
+                                        contentDescription = null,
+                                        tint = PencilBox.Gold.onFill,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(id = R.string.live_sync_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PencilBox.Gold.onFill
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(id = R.string.active_routine_in_progress).uppercase(Locale.getDefault()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke
+                            )
+                        }
+                    }
                     Text(
                         text = "${currentSegment.title} · ${routine.title}",
                         style = MaterialTheme.typography.titleMedium,
@@ -859,9 +1221,16 @@ private fun ActiveRoutineResumeBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = timeStatusText,
+                        text = buildString {
+                            append(timeStatusText)
+                            if (state.isLiveSynced && !state.lastUpdatedByName.isNullOrBlank()) {
+                                append(" · ${state.lastUpdatedByName}")
+                            }
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.isOvertime) PencilBox.Coral.stroke else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (state.isOvertime) PencilBox.Coral.stroke else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -902,6 +1271,7 @@ private fun ActiveRoutineResumeBanner(
 @Composable
 private fun GrowingTreeHeroCard(
     treeState: TreeGrowthState,
+    childName: String? = null,
     onClick: () -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
@@ -917,7 +1287,7 @@ private fun GrowingTreeHeroCard(
             .fillMaxWidth()
             .pencilWashBackground(
                 paperBase = MaterialTheme.colorScheme.surface,
-                washColor = PencilBox.Mint.fill,
+                washColor = if (sketch.isChristmas) sketch.hollyRed else PencilBox.Mint.fill,
                 cornerRadius = 28.dp,
                 shadowColor = shadowColor,
                 hatchAlpha = if (sketch.isDark) 0.13f else 0.11f
@@ -925,7 +1295,7 @@ private fun GrowingTreeHeroCard(
             .clip(RoundedCornerShape(28.dp))
             .clickable(onClick = onClick)
             .pencilBorder(
-                color = sketch.vineGreen,
+                color = if (sketch.isChristmas) sketch.hollyRed else sketch.vineGreen,
                 cornerRadius = 28.dp,
                 strokeWidth = 2.5.dp,
                 seed = 0.4f
@@ -946,17 +1316,18 @@ private fun GrowingTreeHeroCard(
                     .clip(RoundedCornerShape(22.dp))
                     .background(Color(0xFFFBF6E9))
                     .pencilBorder(
-                        color = sketch.barkBrown.copy(alpha = 0.65f),
+                        color = if (sketch.isChristmas) sketch.starGold else sketch.barkBrown.copy(alpha = 0.65f),
                         cornerRadius = 22.dp,
                         strokeWidth = 2.dp,
                         seed = 2.2f
                     )
             ) {
-                Image(
-                    painter = painterResource(id = treeState.stage.illustrationRes),
+                AsyncDrawableImage(
+                    resId = treeState.stage.illustrationFor(sketch.isChristmas),
                     contentDescription = "Growing tree illustration at stage ${treeState.stage.title}",
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    targetMaxSize = 180.dp
                 )
                 TreeCanopyStarOverlay(
                     starCount = treeState.totalOnTimeCompletions,
@@ -994,6 +1365,16 @@ private fun GrowingTreeHeroCard(
                     }
                 }
 
+                if (!childName.isNullOrBlank() && childName != "Kiddo") {
+                    Text(
+                        text = stringResource(id = R.string.child_tree_title_format, childName),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Text(
                     text = treeState.stage.title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -1026,6 +1407,8 @@ private fun GrowingTreeHeroCard(
 @Composable
 private fun RoutineCard(
     routine: Routine,
+    children: List<ChildProfile> = emptyList(),
+    selectedChildId: String? = null,
     customIconsByKey: Map<String, CustomSketchIcon>,
     showDragHandle: Boolean,
     isDragging: Boolean,
@@ -1070,75 +1453,55 @@ private fun RoutineCard(
                 .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val routineSwatch = PencilBox.fromKey(palette.defaultSegmentColorKey)
+            val routineIconKey = routine.resolvedIconKey()
+            val stepCountText = if (routine.segments.size == 1) {
+                stringResource(id = R.string.routine_step_count_singular)
+            } else {
+                stringResource(id = R.string.routine_step_count_plural, routine.segments.size)
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (showDragHandle) {
-                        Box(
-                            modifier = dragHandleModifier
-                                .size(44.dp)
-                                .testTag("drag_routine_${routine.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DragIndicator,
-                                contentDescription = "Drag to reorder ${routine.title}",
-                                tint = palette.stroke.copy(alpha = 0.72f),
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = routine.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                if (showDragHandle) {
+                    Box(
+                        modifier = dragHandleModifier
+                            .size(44.dp)
+                            .testTag("drag_routine_${routine.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "Drag to reorder ${routine.title}",
+                            tint = palette.stroke.copy(alpha = 0.72f),
+                            modifier = Modifier.size(24.dp)
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            if (routine.oneTime) {
-                                InfoPill(
-                                    icon = Icons.Rounded.Cookie,
-                                    text = "One-Time",
-                                    tint = PencilBox.Tangerine.stroke
-                                )
-                            }
-                            InfoPill(
-                                icon = Icons.Rounded.Timer,
-                                text = TreeGrowthEngine.formatDurationHuman(routine.totalDurationSeconds),
-                                tint = palette.stroke
-                            )
-                            if (routine.targetTimeEnabled) {
-                                InfoPill(
-                                    icon = Icons.Rounded.Schedule,
-                                    text = "By ${routine.formattedTargetTime()}",
-                                    tint = palette.stroke
-                                )
-                            }
-                            if (routine.flexibleSegmentCount > 0) {
-                                InfoPill(
-                                    icon = Icons.Rounded.AutoStories,
-                                    text = "${routine.flexibleSegmentCount} flex",
-                                    tint = PencilBox.Lavender.stroke
-                                )
-                            }
-                        }
                     }
                 }
+
+                // Hero Routine Icon Slot — equal visual weight with routine title for early readers
+                SketchStepIconBadge(
+                    iconKey = routineIconKey,
+                    customIconsByKey = customIconsByKey,
+                    contentDescription = stringResource(id = R.string.routine_icon_cd_format, routine.title),
+                    swatch = routineSwatch,
+                    size = 80.dp,
+                    iconSize = 44.dp,
+                    dashed = routine.oneTime,
+                    modifier = Modifier.testTag("routine_icon_slot_${routine.id}")
+                )
+
+                Text(
+                    text = routine.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 // On-time stars badge
                 if (!routine.oneTime) {
@@ -1164,7 +1527,7 @@ private fun RoutineCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${routine.onTimeCompletions}",
+                                text = "${routine.onTimeCountFor(selectedChildId)}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1173,62 +1536,56 @@ private fun RoutineCard(
                 }
             }
 
-            // Stepping-stone icon trail connected by a delicate dotted pencil path
-            Box(
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                contentAlignment = Alignment.CenterStart
+                    .horizontalScroll(rememberScrollState())
             ) {
-                if (routine.segments.size > 1) {
-                    Canvas(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .padding(horizontal = 20.dp)
-                    ) {
-                        val cy = size.height / 2f
-                        drawLine(
-                            color = palette.stroke.copy(alpha = 0.30f),
-                            start = Offset(0f, cy),
-                            end = Offset(size.width, cy),
-                            strokeWidth = 2.2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-                        )
-                    }
+                if (routine.oneTime) {
+                    InfoPill(
+                        icon = Icons.Rounded.Cookie,
+                        text = "One-Time",
+                        tint = PencilBox.Tangerine.stroke
+                    )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    routine.segments.forEach { seg ->
-                        val swatch = PencilBox.fromKey(seg.colorKey)
-                        Box {
-                            SketchStepIconBadge(
-                                iconKey = seg.iconKey,
-                                customIconsByKey = customIconsByKey,
-                                contentDescription = seg.title,
-                                swatch = swatch,
-                                size = 46.dp,
-                                iconSize = 23.dp,
-                                dashed = seg.flexible
-                            )
-                            if (seg.isCountedFlex) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = swatch.stroke,
-                                    modifier = Modifier.align(Alignment.BottomEnd)
-                                ) {
-                                    Text(
-                                        text = "×${seg.flexUnitCount}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFFFFDF7),
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
+                InfoPill(
+                    icon = Icons.Rounded.Checklist,
+                    text = stepCountText,
+                    tint = palette.stroke
+                )
+                InfoPill(
+                    icon = Icons.Rounded.Timer,
+                    text = TreeGrowthEngine.formatDurationHuman(routine.totalDurationSeconds),
+                    tint = palette.stroke
+                )
+                if (routine.targetTimeEnabled) {
+                    InfoPill(
+                        icon = Icons.Rounded.Schedule,
+                        text = "By ${routine.formattedTargetTime()}",
+                        tint = palette.stroke
+                    )
+                }
+                if (routine.flexibleSegmentCount > 0) {
+                    InfoPill(
+                        icon = Icons.Rounded.AutoStories,
+                        text = "${routine.flexibleSegmentCount} flex",
+                        tint = PencilBox.Lavender.stroke
+                    )
+                }
+                if (children.size > 1) {
+                    val assignedLabel = if (routine.assignedChildIds.isEmpty()) {
+                        stringResource(id = R.string.all_kids_chip)
+                    } else {
+                        val names = children.filter { it.id in routine.assignedChildIds }.map { it.name }
+                        if (names.isEmpty()) stringResource(id = R.string.all_kids_chip) else names.joinToString(" & ")
                     }
+                    InfoPill(
+                        icon = if (routine.assignedChildIds.isEmpty()) Icons.Rounded.Group else Icons.Rounded.Person,
+                        text = assignedLabel,
+                        tint = PencilBox.Mint.stroke
+                    )
                 }
             }
 

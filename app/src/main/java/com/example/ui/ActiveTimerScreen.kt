@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -55,13 +56,17 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,7 +94,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -97,15 +101,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CustomSketchIcon
+import com.example.data.RoutineSegment
 import com.example.domain.TreeGrowthEngine
+import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.ClimbingVineProgressBar
 import com.example.ui.theme.ColoredPencilCountdownBar
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
+import com.example.ui.theme.RoutinePalettes
 import com.example.ui.theme.SketchDivider
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.StarPopCelebrationOverlay
 import com.example.ui.theme.TreeCanopyStarOverlay
@@ -127,12 +135,21 @@ private tailrec fun Context.findActivityForWake(): Activity? = when (this) {
 @Composable
 fun ActiveTimerScreen(
     state: ActiveTimerUiState,
+    allSessions: Map<String, ActiveTimerUiState> = emptyMap(),
     customIcons: List<CustomSketchIcon>,
     customIconsByKey: Map<String, CustomSketchIcon>,
+    onSwitchActiveChild: (String) -> Unit = {},
+    onMinimizeToHome: () -> Unit = {},
     onMarkStepDone: () -> Unit,
     onSwitchToSegment: (String) -> Unit,
     onMarkSegmentDoneEarly: (String) -> Unit,
     onUndoCompletedSegment: (String) -> Unit,
+    onToggleSkipSegment: (String) -> Unit = {},
+    onAddLiveSegment: (RoutineSegment) -> Unit = {},
+    onReorderLiveSegment: (Int, Int) -> Unit = { _, _ -> },
+    onAdjustSegmentDuration: (String, Int) -> Unit = { _, _ -> },
+    onSetSaveChangesChecked: (Boolean) -> Unit = {},
+    onPreviewChime: (String) -> Unit = {},
     onTogglePause: () -> Unit,
     onAddOneMinute: () -> Unit,
     onPreviousStep: () -> Unit,
@@ -149,6 +166,8 @@ fun ActiveTimerScreen(
     var showExitConfirm by remember { mutableStateOf(false) }
     var actionSheetSegmentId by remember { mutableStateOf<String?>(null) }
     var customizingSegmentId by remember { mutableStateOf<String?>(null) }
+    var showLiveEditSheet by remember { mutableStateOf(false) }
+    var showAddLiveStepSheet by remember { mutableStateOf(false) }
     var showLiveSketchpad by remember { mutableStateOf(false) }
     var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
 
@@ -174,6 +193,7 @@ fun ActiveTimerScreen(
                 RoutineCompleteCelebration(
                     state = state,
                     onKeepAsDaily = onKeepOneTimeAsDaily,
+                    onSetSaveChangesChecked = onSetSaveChangesChecked,
                     onDone = onExitRoutine,
                     modifier = Modifier
                         .fillMaxSize()
@@ -199,8 +219,15 @@ fun ActiveTimerScreen(
                                     .fillMaxHeight(),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
+                                ActiveChildSwitcherBar(
+                                    allSessions = allSessions,
+                                    focusedChildId = state.childId,
+                                    onSelectChild = onSwitchActiveChild
+                                )
                                 TimerTopBar(
                                     state = state,
+                                    customIconsByKey = customIconsByKey,
+                                    onOpenLiveEdit = { showLiveEditSheet = true },
                                     onToggleMute = onToggleMute,
                                     onRequestExit = { showExitConfirm = true }
                                 )
@@ -301,8 +328,16 @@ fun ActiveTimerScreen(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            ActiveChildSwitcherBar(
+                                allSessions = allSessions,
+                                focusedChildId = state.childId,
+                                onSelectChild = onSwitchActiveChild
+                            )
+
                             TimerTopBar(
                                 state = state,
+                                customIconsByKey = customIconsByKey,
+                                onOpenLiveEdit = { showLiveEditSheet = true },
                                 onToggleMute = onToggleMute,
                                 onRequestExit = { showExitConfirm = true }
                             )
@@ -379,6 +414,7 @@ fun ActiveTimerScreen(
                 segment = actionTargetSegment,
                 isCompleted = segId in state.completedSegmentIds,
                 isTrimmed = segId in state.trimmedSegmentIds,
+                isSkipped = segId in state.skippedSegmentIds,
                 effectiveDurationSeconds = state.effectiveDurationFor(actionTargetSegment, actionTargetIndex),
                 savedProgress = state.savedProgressFor(segId),
                 recordedOvertimeSeconds = state.recordedOvertimeSecondsFor(segId),
@@ -396,9 +432,64 @@ fun ActiveTimerScreen(
                     actionSheetSegmentId = null
                     onUndoCompletedSegment(segId)
                 },
+                onToggleSkip = {
+                    actionSheetSegmentId = null
+                    onToggleSkipSegment(segId)
+                },
+                onAdjustDuration = { deltaSeconds ->
+                    onAdjustSegmentDuration(segId, deltaSeconds)
+                },
                 onCustomizeLook = {
                     actionSheetSegmentId = null
                     customizingSegmentId = segId
+                }
+            )
+        }
+    }
+
+    if (showLiveEditSheet && !state.isFinished) {
+        ModalBottomSheet(
+            onDismissRequest = { showLiveEditSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            LiveRoutineEditSheetContent(
+                state = state,
+                customIconsByKey = customIconsByKey,
+                onMoveSegment = onReorderLiveSegment,
+                onToggleSkipSegment = onToggleSkipSegment,
+                onAdjustSegmentDuration = onAdjustSegmentDuration,
+                onAddStepClick = {
+                    showLiveEditSheet = false
+                    showAddLiveStepSheet = true
+                },
+                onDone = { showLiveEditSheet = false }
+            )
+        }
+    }
+
+    if (showAddLiveStepSheet && !state.isFinished) {
+        val defaultColorKey = RoutinePalettes.defaultSegmentColorKeyFor(state.routine?.themeKey ?: "meadow")
+        ModalBottomSheet(
+            onDismissRequest = { showAddLiveStepSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            SegmentEditorSheetContent(
+                initialSegment = null,
+                defaultColorKey = defaultColorKey,
+                customIcons = customIcons,
+                customIconsByKey = customIconsByKey,
+                pendingSelectedIconKey = pendingDrawnIconKey,
+                onConsumePendingIconKey = { pendingDrawnIconKey = null },
+                onOpenSketchpad = { showLiveSketchpad = true },
+                onSaveCustomIcon = onSaveCustomIcon,
+                onImportCustomIconsJson = onImportCustomIconsJson,
+                onDeleteCustomIcon = onDeleteCustomIcon,
+                onPreviewChime = onPreviewChime,
+                onSave = { newSegment ->
+                    onAddLiveSegment(newSegment)
+                    showAddLiveStepSheet = false
                 }
             )
         }
@@ -433,28 +524,34 @@ fun ActiveTimerScreen(
     }
 
     if (showLiveSketchpad) {
-        ModalBottomSheet(
-            onDismissRequest = { showLiveSketchpad = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            SketchIconDrawerSheetContent(
-                onSaveDrawing = { label, strokesData ->
-                    onSaveCustomIcon(label, strokesData) { saved ->
-                        pendingDrawnIconKey = saved.iconKey
-                        showLiveSketchpad = false
-                    }
-                },
-                onCancel = { showLiveSketchpad = false }
-            )
-        }
+        FullScreenSketchpadDialog(
+            onSaveDrawing = { label, strokesData ->
+                onSaveCustomIcon(label, strokesData) { saved ->
+                    pendingDrawnIconKey = saved.iconKey
+                    showLiveSketchpad = false
+                }
+            },
+            onCancel = { showLiveSketchpad = false }
+        )
     }
 
     if (showExitConfirm) {
+        val childPrefix = if (state.childName.isNotBlank() && state.childName != "Kiddo") {
+            "${state.childName}'s "
+        } else {
+            ""
+        }
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
-            title = { Text(stringResource(id = R.string.exit_timer_title)) },
-            text = { Text(stringResource(id = R.string.exit_timer_body)) },
+            title = {
+                Text(
+                    if (childPrefix.isNotEmpty()) "Stop ${childPrefix}routine?"
+                    else stringResource(id = R.string.exit_timer_title)
+                )
+            },
+            text = {
+                Text("You can go back to Home while this timer keeps running, or stop ${childPrefix}routine completely.")
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -464,14 +561,25 @@ fun ActiveTimerScreen(
                     modifier = Modifier.testTag("confirm_exit_timer_button")
                 ) {
                     Text(
-                        text = stringResource(id = R.string.leave_routine),
+                        text = "Stop Routine",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
             },
             dismissButton = {
-                Button(onClick = { showExitConfirm = false }) {
-                    Text(stringResource(id = R.string.keep_going))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showExitConfirm = false
+                            onMinimizeToHome()
+                        },
+                        modifier = Modifier.testTag("minimize_timer_home_button")
+                    ) {
+                        Text("Back to Home")
+                    }
+                    Button(onClick = { showExitConfirm = false }) {
+                        Text(stringResource(id = R.string.keep_going))
+                    }
                 }
             }
         )
@@ -479,12 +587,80 @@ fun ActiveTimerScreen(
 }
 
 @Composable
+private fun ActiveChildSwitcherBar(
+    allSessions: Map<String, ActiveTimerUiState>,
+    focusedChildId: String,
+    onSelectChild: (String) -> Unit
+) {
+    val activeList = remember(allSessions) {
+        allSessions.values
+            .filter { it.routine != null }
+            .sortedBy { it.childName.lowercase(Locale.getDefault()) }
+    }
+    if (activeList.size <= 1) return
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .testTag("active_child_switcher_bar")
+    ) {
+        itemsIndexed(activeList, key = { _, s -> s.childId }) { _, session ->
+            val selected = session.childId == focusedChildId
+            val swatch = PencilBox.fromKey(session.childColorKey)
+            val timeLabel = when {
+                session.isFinished -> "Done!"
+                session.isOvertime -> TreeGrowthEngine.formatOvertimeMinutesSeconds(session.overtimeSecondsInSegment)
+                !session.isRunning -> "Paused"
+                else -> TreeGrowthEngine.formatDurationMinutesSeconds(session.remainingSecondsInSegment)
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) swatch.fill else MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectChild(session.childId) }
+                    .pencilBorder(
+                        color = if (selected) swatch.stroke else swatch.stroke.copy(alpha = 0.55f),
+                        cornerRadius = 18.dp,
+                        strokeWidth = if (selected) 2.3.dp else 1.5.dp
+                    )
+                    .testTag("switch_child_pill_${session.childId}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) swatch.onFill else swatch.fill)
+                    )
+                    Text(
+                        text = "${session.childName} · $timeLabel",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) swatch.onFill else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TimerTopBar(
     state: ActiveTimerUiState,
+    customIconsByKey: Map<String, CustomSketchIcon>,
+    onOpenLiveEdit: () -> Unit,
     onToggleMute: () -> Unit,
     onRequestExit: () -> Unit
 ) {
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    val hasRunEdits = state.hasLiveRoutineChanges || state.skippedSegmentIds.isNotEmpty()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -507,13 +683,77 @@ private fun TimerTopBar(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.weight(1f)
         ) {
-            Text(
-                text = state.routine?.title ?: "",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (state.childName.isNotBlank() && state.childName != "Kiddo") {
+                    val childSwatch = PencilBox.fromKey(state.childColorKey)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = childSwatch.fill
+                    ) {
+                        Text(
+                            text = state.childName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = childSwatch.onFill,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (state.isLiveSynced) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PencilBox.Gold.fill,
+                        modifier = Modifier.testTag("timer_live_pro_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sensors,
+                                contentDescription = null,
+                                tint = PencilBox.Gold.onFill,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = stringResource(id = R.string.live_sync_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Gold.onFill
+                            )
+                        }
+                    }
+                }
+            }
+            val activeRoutine = state.routine
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (activeRoutine != null) {
+                    val routinePalette = RoutinePalettes.fromKey(activeRoutine.themeKey)
+                    val routineSwatch = PencilBox.fromKey(routinePalette.defaultSegmentColorKey)
+                    SketchStepIconBadge(
+                        iconKey = activeRoutine.resolvedIconKey(),
+                        customIconsByKey = customIconsByKey,
+                        contentDescription = stringResource(id = R.string.routine_icon_cd_format, activeRoutine.title),
+                        swatch = routineSwatch,
+                        size = 38.dp,
+                        iconSize = 21.dp,
+                        dashed = activeRoutine.oneTime,
+                        modifier = Modifier.testTag("timer_routine_icon_slot")
+                    )
+                }
+                Text(
+                    text = activeRoutine?.title ?: "",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             val deadline = state.effectiveTargetEpochMillis
             if (deadline != null) {
@@ -599,17 +839,34 @@ private fun TimerTopBar(
             }
         }
 
-        SketchIconButton(
-            onClick = onToggleMute,
-            icon = if (state.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-            contentDescription = if (state.isMuted) "Unmute chimes" else "Mute chimes",
-            tint = MaterialTheme.colorScheme.onBackground,
-            ringColor = MaterialTheme.colorScheme.outline,
-            buttonSize = 54.dp,
-            ringSize = 46.dp,
-            iconSize = 24.dp,
-            modifier = Modifier.testTag("timer_mute_button")
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SketchIconButton(
+                onClick = onOpenLiveEdit,
+                icon = Icons.Rounded.Tune,
+                contentDescription = stringResource(id = R.string.edit_run_steps),
+                tint = if (hasRunEdits) PencilBox.Tangerine.stroke else MaterialTheme.colorScheme.onBackground,
+                ringColor = if (hasRunEdits) PencilBox.Tangerine.stroke else MaterialTheme.colorScheme.outline,
+                washColor = if (hasRunEdits) PencilBox.Tangerine.fill else Color.Transparent,
+                buttonSize = 50.dp,
+                ringSize = 42.dp,
+                iconSize = 22.dp,
+                modifier = Modifier.testTag("timer_edit_steps_button")
+            )
+            SketchIconButton(
+                onClick = onToggleMute,
+                icon = if (state.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                contentDescription = if (state.isMuted) "Unmute chimes" else "Mute chimes",
+                tint = MaterialTheme.colorScheme.onBackground,
+                ringColor = MaterialTheme.colorScheme.outline,
+                buttonSize = 50.dp,
+                ringSize = 42.dp,
+                iconSize = 22.dp,
+                modifier = Modifier.testTag("timer_mute_button")
+            )
+        }
     }
 }
 
@@ -637,15 +894,18 @@ private fun HorizontalStepStrip(
     ) {
         itemsIndexed(segments, key = { idx, seg -> "${seg.segmentId}_$idx" }) { index, seg ->
             val isCompleted = seg.segmentId in state.completedSegmentIds
+            val isSkipped = seg.segmentId in state.skippedSegmentIds
             val isTrimmed = seg.segmentId in state.trimmedSegmentIds
+            val isMutedOut = isTrimmed || isSkipped
             val isShrunk = seg.segmentId in state.shrunkSegmentIds
             val isCurrent = index == state.currentSegmentIndex
-            val savedProgress = if (!isCurrent && !isCompleted) state.savedProgressFor(seg.segmentId) else null
+            val savedProgress = if (!isCurrent && !isCompleted && !isSkipped) state.savedProgressFor(seg.segmentId) else null
             val swatch = PencilBox.fromKey(seg.colorKey)
             val isCustom = CustomSketchIcon.isCustomIconKey(seg.iconKey) && customIconsByKey.containsKey(seg.iconKey)
             val isCurrentOvertime = isCurrent && state.isOvertime
             val effCount = state.effectiveItemCountFor(seg, index)
             val labelText = when {
+                isSkipped -> "${seg.title} · ${stringResource(id = R.string.step_skipped_badge)}"
                 isCurrentOvertime -> "${seg.title} ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)}"
                 savedProgress != null && savedProgress.isOvertime ->
                     "${seg.title} · ${TreeGrowthEngine.formatOvertimeMinutesSeconds(savedProgress.overtimeSeconds)}"
@@ -664,13 +924,13 @@ private fun HorizontalStepStrip(
             Surface(
                 modifier = Modifier
                     .scale(scale)
-                    .alpha(if (isTrimmed) 0.50f else 1f)
+                    .alpha(if (isMutedOut) 0.54f else 1f)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
-                            isTrimmed -> sketch.trimmedStroke
+                            isMutedOut -> sketch.trimmedStroke
                             isCurrentOvertime -> PencilBox.Coral.stroke
                             isCurrent -> swatch.stroke
                             savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
@@ -680,7 +940,7 @@ private fun HorizontalStepStrip(
                         },
                         cornerRadius = 18.dp,
                         strokeWidth = if (isCurrent || savedProgress != null) 2.5.dp else 1.8.dp,
-                        dashed = isTrimmed || (isShrunk && !isCurrent) || savedProgress != null
+                        dashed = isMutedOut || (isShrunk && !isCurrent) || savedProgress != null
                     )
                     .testTag("step_pill_${seg.segmentId}"),
                 shape = RoundedCornerShape(18.dp),
@@ -705,6 +965,13 @@ private fun HorizontalStepStrip(
                             contentDescription = seg.title,
                             tint = sketch.starStroke,
                             modifier = Modifier.size(20.dp)
+                        )
+                    } else if (isSkipped) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = seg.title,
+                            tint = sketch.trimmedStroke,
+                            modifier = Modifier.size(18.dp)
                         )
                     } else if (savedProgress != null) {
                         Icon(
@@ -752,10 +1019,10 @@ private fun HorizontalStepStrip(
                             isCurrent -> swatch.onFill
                             savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
                             savedProgress != null -> PencilBox.Sky.stroke
-                            isTrimmed -> MaterialTheme.colorScheme.onSurfaceVariant
+                            isMutedOut -> MaterialTheme.colorScheme.onSurfaceVariant
                             else -> MaterialTheme.colorScheme.onSurface
                         },
-                        textDecoration = if (isTrimmed) TextDecoration.LineThrough else TextDecoration.None,
+                        textDecoration = if (isMutedOut) TextDecoration.LineThrough else TextDecoration.None,
                         maxLines = 1
                     )
                 }
@@ -781,11 +1048,13 @@ private fun VerticalStepChecklist(
     ) {
         itemsIndexed(segments, key = { idx, seg -> "${seg.segmentId}_$idx" }) { index, seg ->
             val isCompleted = seg.segmentId in state.completedSegmentIds
+            val isSkipped = seg.segmentId in state.skippedSegmentIds
             val isTrimmed = seg.segmentId in state.trimmedSegmentIds
+            val isMutedOut = isTrimmed || isSkipped
             val isShrunk = seg.segmentId in state.shrunkSegmentIds
             val isCurrent = index == state.currentSegmentIndex
             val isCurrentOvertime = isCurrent && state.isOvertime
-            val savedProgress = if (!isCurrent && !isCompleted) state.savedProgressFor(seg.segmentId) else null
+            val savedProgress = if (!isCurrent && !isCompleted && !isSkipped) state.savedProgressFor(seg.segmentId) else null
             val swatch = PencilBox.fromKey(seg.colorKey)
             val effDuration = state.effectiveDurationFor(seg, index)
             val effCount = state.effectiveItemCountFor(seg, index)
@@ -794,13 +1063,13 @@ private fun VerticalStepChecklist(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(if (isTrimmed) 0.54f else 1f)
+                    .alpha(if (isMutedOut) 0.56f else 1f)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
-                            isTrimmed -> sketch.trimmedStroke
+                            isMutedOut -> sketch.trimmedStroke
                             isCurrentOvertime -> PencilBox.Coral.stroke
                             isCurrent -> swatch.stroke
                             savedProgress?.isOvertime == true -> PencilBox.Coral.stroke
@@ -810,7 +1079,7 @@ private fun VerticalStepChecklist(
                         },
                         cornerRadius = 18.dp,
                         strokeWidth = if (isCurrent || savedProgress != null) 2.5.dp else 1.5.dp,
-                        dashed = isTrimmed || isShrunk || savedProgress != null
+                        dashed = isMutedOut || isShrunk || savedProgress != null
                     )
                     .testTag("checklist_step_${seg.segmentId}"),
                 shape = RoundedCornerShape(18.dp),
@@ -835,6 +1104,13 @@ private fun VerticalStepChecklist(
                             contentDescription = null,
                             tint = sketch.starStroke,
                             modifier = Modifier.size(26.dp)
+                        )
+                    } else if (isSkipped) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = sketch.trimmedStroke,
+                            modifier = Modifier.size(24.dp)
                         )
                     } else if (isCustom) {
                         Box(
@@ -863,16 +1139,21 @@ private fun VerticalStepChecklist(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (seg.isCountedFlex && !isCompleted) {
+                            text = if (seg.isCountedFlex && !isCompleted && !isSkipped) {
                                 "${seg.title} ($effCount/${seg.flexUnitCount})"
                             } else {
                                 seg.title
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            textDecoration = if (isTrimmed) TextDecoration.LineThrough else TextDecoration.None
+                            textDecoration = if (isMutedOut) TextDecoration.LineThrough else TextDecoration.None
                         )
                         val recordedOvertimeSec = state.recordedOvertimeSecondsFor(seg.segmentId)
                         when {
+                            isSkipped -> Text(
+                                text = "Skipped for this run",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PencilBox.Coral.stroke
+                            )
                             isCurrent && state.isOvertime -> Text(
                                 text = "${stringResource(id = R.string.overtime_label)} ${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -919,7 +1200,7 @@ private fun VerticalStepChecklist(
                             savedProgress != null ->
                                 TreeGrowthEngine.formatDurationMinutesSeconds(savedProgress.remainingSeconds)
                             else -> TreeGrowthEngine.formatDurationHuman(
-                                if (isTrimmed) seg.effectivePlannedSeconds else effDuration
+                                if (isMutedOut) seg.effectivePlannedSeconds else effDuration
                             )
                         },
                         style = MaterialTheme.typography.labelMedium,
@@ -929,9 +1210,9 @@ private fun VerticalStepChecklist(
                             isShrunk -> PencilBox.Tangerine.stroke
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        textDecoration = if (isTrimmed) TextDecoration.LineThrough else TextDecoration.None
+                        textDecoration = if (isMutedOut) TextDecoration.LineThrough else TextDecoration.None
                     )
-                    if (!isCompleted && !isCurrent) {
+                    if (!isCompleted && !isCurrent && !isSkipped) {
                         SketchIconButton(
                             onClick = { onQuickMarkDone(seg.segmentId) },
                             icon = Icons.Rounded.CheckCircle,
@@ -1254,9 +1535,13 @@ private fun FloatingFeedbackPill(
                 FeedbackKind.CARD_UPDATED -> PencilBox.Sky.fill
                 FeedbackKind.OVERTIME_STARTED -> PencilBox.Coral.fill
                 FeedbackKind.STEP_SWITCHED -> PencilBox.Sky.fill
+                FeedbackKind.STEP_SKIPPED -> PencilBox.Tangerine.fill
+                FeedbackKind.STEP_UPDATED -> PencilBox.Sky.fill
+                FeedbackKind.LIVE_SYNC_UPDATE -> PencilBox.Gold.fill
             }
             val fg = when (banner.kind) {
                 FeedbackKind.STAR_EARNED -> MaterialTheme.colorScheme.onTertiaryContainer
+                FeedbackKind.LIVE_SYNC_UPDATE -> PencilBox.Gold.onFill
                 else -> Color(0xFFFFFDF7)
             }
             Surface(
@@ -1276,6 +1561,9 @@ private fun FloatingFeedbackPill(
                             FeedbackKind.OVERTIME_STARTED -> Icons.Rounded.Schedule
                             FeedbackKind.CARD_UPDATED -> Icons.Rounded.Palette
                             FeedbackKind.STEP_SWITCHED -> Icons.Rounded.SwapHoriz
+                            FeedbackKind.STEP_SKIPPED -> Icons.Rounded.Block
+                            FeedbackKind.STEP_UPDATED -> Icons.Rounded.Tune
+                            FeedbackKind.LIVE_SYNC_UPDATE -> Icons.Rounded.Sensors
                             else -> Icons.Rounded.AutoAwesome
                         },
                         contentDescription = null,
@@ -1411,11 +1699,15 @@ private fun TimerControlsBar(
 private fun RoutineCompleteCelebration(
     state: ActiveTimerUiState,
     onKeepAsDaily: () -> Unit,
+    onSetSaveChangesChecked: (Boolean) -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val sketch = LocalSketchbookColors.current
     val showPromoteOption = state.routine?.oneTime == true || state.oneTimeKeptAsDaily
+    val showSaveLiveChangesOption = state.hasLiveRoutineChanges &&
+        state.routine?.oneTime == false &&
+        state.routine.id.isNotBlank()
 
     Box(
         modifier = modifier.padding(24.dp),
@@ -1441,11 +1733,12 @@ private fun RoutineCompleteCelebration(
                         strokeWidth = 3.5.dp
                     )
             ) {
-                Image(
-                    painter = painterResource(id = state.updatedTreeState.stage.illustrationRes),
+                AsyncDrawableImage(
+                    resId = state.updatedTreeState.stage.illustrationFor(sketch.isChristmas),
                     contentDescription = "Growing tree celebration",
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    targetMaxSize = 280.dp
                 )
                 TreeCanopyStarOverlay(starCount = state.updatedTreeState.totalOnTimeCompletions)
                 StarPopCelebrationOverlay(triggerKey = state.starBurstCounter)
@@ -1475,6 +1768,7 @@ private fun RoutineCompleteCelebration(
                 }
             }
 
+            val hasCustomChild = state.childName.isNotBlank() && state.childName != "Kiddo"
             Text(
                 text = if (state.finishedOnTime) "On Time! Golden Star!" else "All Steps Done!",
                 style = MaterialTheme.typography.displaySmall,
@@ -1484,9 +1778,17 @@ private fun RoutineCompleteCelebration(
 
             Text(
                 text = if (state.finishedOnTime) {
-                    "Way to go! You finished ${state.routine?.title ?: "your routine"} right on time and helped your tree grow!"
+                    if (hasCustomChild) {
+                        "Way to go, ${state.childName}! You finished ${state.routine?.title ?: "your routine"} right on time and helped ${state.childName}'s tree grow!"
+                    } else {
+                        "Way to go! You finished ${state.routine?.title ?: "your routine"} right on time and helped your tree grow!"
+                    }
                 } else {
-                    "Great job finishing every step of ${state.routine?.title ?: "your routine"}! Let's try to beat the clock next time!"
+                    if (hasCustomChild) {
+                        "Great job finishing every step of ${state.routine?.title ?: "your routine"}, ${state.childName}! Let's try to beat the clock next time!"
+                    } else {
+                        "Great job finishing every step of ${state.routine?.title ?: "your routine"}! Let's try to beat the clock next time!"
+                    }
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1608,6 +1910,72 @@ private fun RoutineCompleteCelebration(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+            }
+
+            if (showSaveLiveChangesOption) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (state.saveChangesChecked) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { onSetSaveChangesChecked(!state.saveChangesChecked) }
+                        .pencilBorder(
+                            color = if (state.saveChangesChecked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                PencilBox.Tangerine.stroke
+                            },
+                            cornerRadius = 22.dp,
+                            strokeWidth = 2.2.dp
+                        )
+                        .testTag("save_live_changes_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Checkbox(
+                            checked = state.saveChangesChecked,
+                            onCheckedChange = onSetSaveChangesChecked,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("save_live_changes_checkbox")
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.save_changes_checkbox_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(id = R.string.save_changes_checkbox_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (state.skippedSegmentIds.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(id = R.string.save_changes_skips_kept_note),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (showPromoteOption) {

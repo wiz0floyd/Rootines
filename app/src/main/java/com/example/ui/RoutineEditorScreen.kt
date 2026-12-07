@@ -2,10 +2,12 @@ package com.example.ui
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +28,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -52,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.ChildProfile
 import com.example.data.CustomSketchIcon
 import com.example.data.RoutineSegment
 import com.example.domain.TreeGrowthEngine
@@ -88,15 +95,24 @@ import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.RoutineEditorState
 
+private enum class EditorSketchpadTarget {
+    SEGMENT,
+    ROUTINE
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoutineEditorScreen(
     state: RoutineEditorState,
+    children: List<ChildProfile> = emptyList(),
     customIcons: List<CustomSketchIcon>,
     customIconsByKey: Map<String, CustomSketchIcon>,
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
+    onIconChange: (String) -> Unit = {},
     onThemeChange: (String) -> Unit,
+    onToggleAssignedChild: (String) -> Unit = {},
+    onSelectAllChildren: () -> Unit = {},
     onOneTimeChange: (Boolean) -> Unit,
     onTargetTimeEnabledChange: (Boolean) -> Unit,
     onTargetTimeChange: (Int, Int) -> Unit,
@@ -115,6 +131,7 @@ fun RoutineEditorScreen(
     val sketch = LocalSketchbookColors.current
     val haptics = LocalHapticFeedback.current
     val selectedPalette = RoutinePalettes.fromKey(state.themeKey)
+    val selectedRoutineSwatch = PencilBox.fromKey(selectedPalette.defaultSegmentColorKey)
     val listState = rememberLazyListState()
 
     val segmentKeys = remember(state.segments) {
@@ -128,7 +145,9 @@ fun RoutineEditorScreen(
 
     var editingSegmentIndex by remember { mutableStateOf<Int?>(null) }
     var showSegmentSheet by remember { mutableStateOf(false) }
+    var showRoutineIconPicker by remember { mutableStateOf(false) }
     var showSketchpadSheet by remember { mutableStateOf(false) }
+    var sketchpadTarget by remember { mutableStateOf(EditorSketchpadTarget.SEGMENT) }
     var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -339,22 +358,79 @@ fun RoutineEditorScreen(
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = state.title,
-                                    onValueChange = onTitleChange,
-                                    label = { Text("Routine name") },
-                                    placeholder = {
-                                        Text(
-                                            if (state.oneTime) "e.g. Baking Cookies or Craft Time"
-                                            else "e.g. Morning Preschool or Bedtime"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(82.dp)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = ripple(bounded = false, radius = 42.dp)
+                                            ) { showRoutineIconPicker = true }
+                                            .testTag("routine_editor_icon_slot"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        SketchStepIconBadge(
+                                            iconKey = state.iconKey.ifBlank {
+                                                state.segments.lastOrNull()?.iconKey ?: "star"
+                                            },
+                                            customIconsByKey = customIconsByKey,
+                                            contentDescription = stringResource(id = R.string.tap_to_change_icon),
+                                            swatch = selectedRoutineSwatch,
+                                            size = 78.dp,
+                                            iconSize = 40.dp,
+                                            dashed = state.oneTime
                                         )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("routine_title_input")
-                                )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = selectedPalette.stroke,
+                                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                            shadowElevation = 2.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFFFFDF7),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = state.title,
+                                            onValueChange = onTitleChange,
+                                            label = { Text("Routine name") },
+                                            placeholder = {
+                                                Text(
+                                                    if (state.oneTime) "e.g. Baking Cookies or Craft Time"
+                                                    else "e.g. Morning Preschool or Bedtime"
+                                                )
+                                            },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("routine_title_input")
+                                        )
+                                        Text(
+                                            text = stringResource(id = R.string.tap_to_change_icon),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -386,6 +462,38 @@ fun RoutineEditorScreen(
                                                 label = pal.label,
                                                 onClick = { onThemeChange(pal.key) }
                                             )
+                                        }
+                                    }
+                                }
+
+                                if (children.size > 1) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = stringResource(id = R.string.assign_to_children_title),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            val allSelected = state.assignedChildIds.isEmpty()
+                                            FilterChip(
+                                                selected = allSelected,
+                                                onClick = onSelectAllChildren,
+                                                label = { Text(stringResource(id = R.string.all_kids_chip)) },
+                                                modifier = Modifier.testTag("assign_child_all")
+                                            )
+                                            children.forEach { child ->
+                                                val isAssigned = child.id in state.assignedChildIds
+                                                FilterChip(
+                                                    selected = isAssigned,
+                                                    onClick = { onToggleAssignedChild(child.id) },
+                                                    label = { Text(child.name) },
+                                                    modifier = Modifier.testTag("assign_child_${child.id}")
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -634,6 +742,96 @@ fun RoutineEditorScreen(
         }
     }
 
+    if (showRoutineIconPicker) {
+        ModalBottomSheet(
+            onDismissRequest = { showRoutineIconPicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("routine_icon_picker_sheet"),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        SketchStepIconBadge(
+                            iconKey = state.iconKey.ifBlank {
+                                state.segments.lastOrNull()?.iconKey ?: "star"
+                            },
+                            customIconsByKey = customIconsByKey,
+                            contentDescription = stringResource(id = R.string.routine_icon_label),
+                            swatch = selectedRoutineSwatch,
+                            size = 56.dp,
+                            iconSize = 30.dp,
+                            dashed = state.oneTime
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(id = R.string.choose_routine_icon_title),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = state.title.ifBlank { stringResource(id = R.string.routine_icon_label) },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    SketchPrimaryButton(
+                        onClick = { showRoutineIconPicker = false },
+                        fillColor = selectedPalette.accent,
+                        strokeColor = selectedPalette.stroke,
+                        contentColor = Color(0xFFFFFDF7),
+                        cornerRadius = 16.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("routine_icon_picker_done_button")
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.done),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                }
+
+                StepIconPickerBlock(
+                    selectedIconKey = state.iconKey,
+                    activeSwatch = selectedRoutineSwatch,
+                    customIcons = customIcons,
+                    onSelectIcon = { iconKey, _ ->
+                        onIconChange(iconKey)
+                    },
+                    onOpenSketchpad = {
+                        sketchpadTarget = EditorSketchpadTarget.ROUTINE
+                        showSketchpadSheet = true
+                    },
+                    onSaveCustomIcon = onSaveCustomIcon,
+                    onDeleteCustomIcon = onDeleteCustomIcon,
+                    onImportCustomIconsJson = onImportCustomIconsJson
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+
     if (showSegmentSheet) {
         val initial = editingSegmentIndex?.let { state.segments.getOrNull(it) }
         ModalBottomSheet(
@@ -648,7 +846,10 @@ fun RoutineEditorScreen(
                 customIconsByKey = customIconsByKey,
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
-                onOpenSketchpad = { showSketchpadSheet = true },
+                onOpenSketchpad = {
+                    sketchpadTarget = EditorSketchpadTarget.SEGMENT
+                    showSketchpadSheet = true
+                },
                 onSaveCustomIcon = onSaveCustomIcon,
                 onImportCustomIconsJson = onImportCustomIconsJson,
                 onDeleteCustomIcon = onDeleteCustomIcon,
@@ -662,21 +863,20 @@ fun RoutineEditorScreen(
     }
 
     if (showSketchpadSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSketchpadSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            SketchIconDrawerSheetContent(
-                onCancel = { showSketchpadSheet = false },
-                onSaveDrawing = { label, strokesData ->
-                    onSaveCustomIcon(label, strokesData) { saved ->
+        FullScreenSketchpadDialog(
+            onCancel = { showSketchpadSheet = false },
+            onSaveDrawing = { label, strokesData ->
+                val target = sketchpadTarget
+                onSaveCustomIcon(label, strokesData) { saved ->
+                    if (target == EditorSketchpadTarget.ROUTINE) {
+                        onIconChange(saved.iconKey)
+                    } else {
                         pendingDrawnIconKey = saved.iconKey
                     }
-                    showSketchpadSheet = false
                 }
-            )
-        }
+                showSketchpadSheet = false
+            }
+        )
     }
 
     if (showDeleteConfirm && onDeleteRoutine != null) {

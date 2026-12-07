@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.ViewModel
+import com.example.data.ChildProfile
 import com.example.data.Routine
 import com.example.data.RoutineSegment
 import com.example.data.RoutineStore
@@ -19,7 +20,10 @@ enum class FeedbackKind {
     BOOK_RESTORED,
     CARD_UPDATED,
     OVERTIME_STARTED,
-    STEP_SWITCHED
+    STEP_SWITCHED,
+    STEP_SKIPPED,
+    STEP_UPDATED,
+    LIVE_SYNC_UPDATE
 }
 
 data class TimerFeedbackBanner(
@@ -50,6 +54,9 @@ data class SavedStepProgress(
 }
 
 data class ActiveTimerUiState(
+    val childId: String = ChildProfile.DEFAULT_CHILD_ID,
+    val childName: String = "Kiddo",
+    val childColorKey: String = "mint",
     val routine: Routine? = null,
     val currentSegmentIndex: Int = 0,
     val currentSegmentActiveItemCount: Int = 1,
@@ -57,6 +64,7 @@ data class ActiveTimerUiState(
     val overtimeMillisInSegment: Long = 0L,
     val totalMillisInSegment: Long = 1L,
     val completedSegmentIds: Set<String> = emptySet(),
+    val skippedSegmentIds: Set<String> = emptySet(),
     val savedProgressBySegmentId: Map<String, SavedStepProgress> = emptyMap(),
     val segmentOvertimeMillisById: Map<String, Long> = emptyMap(),
     val flexSchedule: FlexSchedulePlan = FlexSchedulePlan(),
@@ -67,12 +75,17 @@ data class ActiveTimerUiState(
     val isFinished: Boolean = false,
     val finishedOnTime: Boolean = false,
     val oneTimeKeptAsDaily: Boolean = false,
+    val hasLiveRoutineChanges: Boolean = false,
+    val saveChangesChecked: Boolean = false,
+    val liveChangesSaved: Boolean = false,
     val starBurstCounter: Int = 0,
     val feedbackBanner: TimerFeedbackBanner? = null,
     val previousTreeState: TreeGrowthState = TreeGrowthEngine.evaluate(0, 0),
     val updatedTreeState: TreeGrowthState = TreeGrowthEngine.evaluate(0, 0),
     val leveledUpTree: Boolean = false,
     val updatedRoutineOnTimeCount: Int = 0,
+    val isLiveSynced: Boolean = false,
+    val lastUpdatedByName: String? = null,
     val syncError: String? = null
 ) {
     val currentSegment: RoutineSegment?
@@ -116,7 +129,9 @@ data class ActiveTimerUiState(
         get() = !isOvertime && totalMillisInSegment > 45_000L && remainingSecondsInSegment in 1..30
 
     val activeTotalStepsCount: Int
-        get() = routine?.segments?.count { it.segmentId !in trimmedSegmentIds }?.coerceAtLeast(1) ?: 1
+        get() = routine?.segments?.count {
+            it.segmentId !in trimmedSegmentIds && it.segmentId !in skippedSegmentIds
+        }?.coerceAtLeast(1) ?: 1
 
     val completedStepsCount: Int
         get() = completedSegmentIds.size
@@ -126,15 +141,17 @@ data class ActiveTimerUiState(
             val segments = routine?.segments ?: return false
             return (0 until currentSegmentIndex).any { idx ->
                 val id = segments[idx].segmentId
-                id !in completedSegmentIds && id !in trimmedSegmentIds
+                id !in completedSegmentIds && id !in trimmedSegmentIds && id !in skippedSegmentIds
             }
         }
 
     val totalFlexibleCount: Int
-        get() = routine?.segments?.count { it.flexible } ?: 0
+        get() = routine?.segments?.count { it.flexible && it.segmentId !in skippedSegmentIds } ?: 0
 
     val keptFlexibleCount: Int
-        get() = routine?.segments?.count { it.flexible && it.segmentId !in trimmedSegmentIds } ?: 0
+        get() = routine?.segments?.count {
+            it.flexible && it.segmentId !in trimmedSegmentIds && it.segmentId !in skippedSegmentIds
+        } ?: 0
 
     fun savedProgressFor(segmentId: String): SavedStepProgress? =
         savedProgressBySegmentId[segmentId]
@@ -146,6 +163,7 @@ data class ActiveTimerUiState(
         val saved = savedProgressBySegmentId[segment.segmentId]
         return when {
             index == currentSegmentIndex -> (totalMillisInSegment / 1000L).toInt().coerceAtLeast(1)
+            segment.segmentId in skippedSegmentIds -> 0
             saved != null -> saved.remainingSeconds
             segment.segmentId in trimmedSegmentIds -> 0
             else -> flexSchedule.effectiveDurations[segment.segmentId] ?: segment.effectivePlannedSeconds
@@ -157,6 +175,7 @@ data class ActiveTimerUiState(
         return when {
             !segment.isCountedFlex -> 1
             index == currentSegmentIndex -> currentSegmentActiveItemCount
+            segment.segmentId in skippedSegmentIds -> 0
             saved != null -> saved.activeItemCount
             segment.segmentId in trimmedSegmentIds -> 0
             else -> flexSchedule.effectiveItemCounts[segment.segmentId] ?: segment.flexUnitCount
@@ -168,19 +187,47 @@ class TimerViewModel(
     private val application: Application,
     private val repository: RoutineStore,
     private val currentUserId: String,
-    private val isCloudMode: Boolean
+    private val isCloudMode: Boolean,
+    private val caregiverDisplayName: String = "Parent"
 ) : ViewModel() {
 
     private val controller: ActiveTimerController = ActiveTimerController.getInstance(application)
 
     val uiState: StateFlow<ActiveTimerUiState> = controller.uiState
+    val allSessions: StateFlow<Map<String, ActiveTimerUiState>> = controller.allSessions
+    val focusedChildId: StateFlow<String?> = controller.focusedChildId
+    val isLiveSyncEnabled: StateFlow<Boolean> = controller.isLiveSyncEnabled
 
     init {
-        controller.bindStore(repository, currentUserId, isCloudMode)
+        controller.bindStore(
+            store = repository,
+            ownerId = currentUserId,
+            isCloudMode = isCloudMode,
+            caregiverName = caregiverDisplayName
+        )
+    }
+
+    suspend fun restoreSessionIfAvailableAsync(): Boolean {
+        controller.bindStore(
+            store = repository,
+            ownerId = currentUserId,
+            isCloudMode = isCloudMode,
+            caregiverName = caregiverDisplayName
+        )
+        return controller.ensureRestoredFromDiskAsync(
+            expectedOwnerId = currentUserId,
+            expectedCloudMode = isCloudMode,
+            allowStartForegroundService = true
+        )
     }
 
     fun restoreSessionIfAvailable(): Boolean {
-        controller.bindStore(repository, currentUserId, isCloudMode)
+        controller.bindStore(
+            store = repository,
+            ownerId = currentUserId,
+            isCloudMode = isCloudMode,
+            caregiverName = caregiverDisplayName
+        )
         return controller.ensureRestoredFromDisk(
             expectedOwnerId = currentUserId,
             expectedCloudMode = isCloudMode,
@@ -195,11 +242,16 @@ class TimerViewModel(
         }
     }
 
+    fun focusChild(childId: String) {
+        controller.focusChild(childId)
+    }
+
     fun startRoutine(
         routine: Routine,
         effectiveTargetEpochMillis: Long?,
         currentTotalOnTime: Int,
-        currentTotalCompletions: Int
+        currentTotalCompletions: Int,
+        child: ChildProfile = ChildProfile.defaultChild()
     ) {
         controller.startRoutine(
             routine = routine,
@@ -208,7 +260,9 @@ class TimerViewModel(
             currentTotalCompletions = currentTotalCompletions,
             ownerId = currentUserId,
             isCloudMode = isCloudMode,
-            store = repository
+            store = repository,
+            child = child,
+            caregiverName = caregiverDisplayName
         )
     }
 
@@ -251,6 +305,34 @@ class TimerViewModel(
 
     fun toggleMute() {
         controller.toggleMute()
+    }
+
+    fun toggleSkipSegment(targetSegmentId: String) {
+        controller.toggleSkipSegment(targetSegmentId)
+    }
+
+    fun addLiveSegment(segment: RoutineSegment) {
+        controller.addLiveSegment(segment)
+    }
+
+    fun reorderLiveSegment(fromIndex: Int, toIndex: Int) {
+        controller.reorderLiveSegment(fromIndex, toIndex)
+    }
+
+    fun adjustSegmentDuration(segmentId: String, deltaSeconds: Int) {
+        controller.adjustSegmentDuration(segmentId, deltaSeconds)
+    }
+
+    fun setSegmentDurationSeconds(segmentId: String, newDurationSeconds: Int) {
+        controller.setSegmentDurationSeconds(segmentId, newDurationSeconds)
+    }
+
+    fun setSaveChangesChecked(checked: Boolean) {
+        controller.setSaveChangesChecked(checked)
+    }
+
+    fun previewChime(cueKey: String) {
+        controller.previewChime(cueKey)
     }
 
     fun keepOneTimeAsDaily() {

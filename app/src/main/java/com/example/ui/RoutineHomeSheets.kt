@@ -19,10 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.ColorLens
-import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,24 +29,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CustomSketchIcon
 import com.example.data.OneTimeTemplates
 import com.example.data.Routine
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
 import com.example.domain.TreeStage
+import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.PencilSwatch
-import com.example.ui.theme.SketchIconBadge
+import com.example.ui.theme.RoutinePalettes
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.TreeCanopyStarOverlay
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
@@ -61,30 +58,15 @@ import java.util.Locale
 @Composable
 internal fun OneTimeStarterSheetContent(
     userId: String,
+    customIconsByKey: Map<String, CustomSketchIcon> = emptyMap(),
     onSelectTemplate: (Routine) -> Unit
 ) {
     val templates = remember(userId) {
         listOf(
-            Triple(
-                OneTimeTemplates.bakingCookies(userId),
-                Icons.Rounded.Cookie,
-                PencilBox.Tangerine
-            ),
-            Triple(
-                OneTimeTemplates.artAndCrafts(userId),
-                Icons.Rounded.ColorLens,
-                PencilBox.Berry
-            ),
-            Triple(
-                OneTimeTemplates.tidyUpBlitz(userId),
-                Icons.Rounded.CleaningServices,
-                PencilBox.Mint
-            ),
-            Triple(
-                OneTimeTemplates.blankOneTime(userId),
-                Icons.Rounded.AutoAwesome,
-                PencilBox.Sky
-            )
+            OneTimeTemplates.bakingCookies(userId),
+            OneTimeTemplates.artAndCrafts(userId),
+            OneTimeTemplates.tidyUpBlitz(userId),
+            OneTimeTemplates.blankOneTime(userId)
         )
     }
 
@@ -106,7 +88,9 @@ internal fun OneTimeStarterSheetContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        templates.forEachIndexed { idx, (template, icon, swatch) ->
+        templates.forEachIndexed { idx, template ->
+            val palette = RoutinePalettes.fromKey(template.themeKey)
+            val swatch = PencilBox.fromKey(palette.defaultSegmentColorKey)
             OneTimeTemplateCard(
                 title = template.title.ifBlank { "Blank One-Time Adventure" },
                 subtitle = if (template.title.isBlank()) {
@@ -114,7 +98,8 @@ internal fun OneTimeStarterSheetContent(
                 } else {
                     "${template.segments.size} steps · ${TreeGrowthEngine.formatDurationHuman(template.totalDurationSeconds)}"
                 },
-                icon = icon,
+                iconKey = template.resolvedIconKey(),
+                customIconsByKey = customIconsByKey,
                 swatch = swatch,
                 onClick = { onSelectTemplate(template) },
                 modifier = Modifier.testTag("one_time_template_$idx")
@@ -129,7 +114,8 @@ internal fun OneTimeStarterSheetContent(
 private fun OneTimeTemplateCard(
     title: String,
     subtitle: String,
-    icon: ImageVector,
+    iconKey: String,
+    customIconsByKey: Map<String, CustomSketchIcon>,
     swatch: PencilSwatch,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -162,12 +148,14 @@ private fun OneTimeTemplateCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SketchIconBadge(
-                icon = icon,
+            SketchStepIconBadge(
+                iconKey = iconKey,
+                customIconsByKey = customIconsByKey,
                 contentDescription = title,
                 swatch = swatch,
-                size = 54.dp,
-                iconSize = 28.dp
+                size = 56.dp,
+                iconSize = 28.dp,
+                dashed = true
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -189,9 +177,16 @@ private fun OneTimeTemplateCard(
 internal fun TreeGardenProgressSheet(
     treeState: TreeGrowthState,
     routines: List<Routine>,
+    childName: String? = null,
+    childId: String? = null,
     onDismiss: () -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
+    val heading = if (!childName.isNullOrBlank() && childName != "Kiddo") {
+        stringResource(id = R.string.child_tree_title_format, childName)
+    } else {
+        stringResource(id = R.string.tree_garden_title)
+    }
 
     Column(
         modifier = Modifier
@@ -201,7 +196,7 @@ internal fun TreeGardenProgressSheet(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = stringResource(id = R.string.tree_garden_title),
+            text = heading,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -218,11 +213,12 @@ internal fun TreeGardenProgressSheet(
                     .background(Color(0xFFFBF6E9))
                     .pencilBorder(color = sketch.vineGreen, cornerRadius = 22.dp)
             ) {
-                Image(
-                    painter = painterResource(id = treeState.stage.illustrationRes),
+                AsyncDrawableImage(
+                    resId = treeState.stage.illustrationFor(sketch.isChristmas),
                     contentDescription = treeState.stage.title,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    targetMaxSize = 180.dp
                 )
                 TreeCanopyStarOverlay(starCount = treeState.totalOnTimeCompletions)
             }
@@ -321,7 +317,7 @@ internal fun TreeGardenProgressSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${r.onTimeCompletions} / ${r.totalCompletions} runs",
+                                text = "${r.onTimeCountFor(childId)} / ${r.totalCountFor(childId)} runs",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }

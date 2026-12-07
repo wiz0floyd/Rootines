@@ -30,6 +30,32 @@ val StarlightGoldDark = Color(0xFFF6CB58)
 val StarlightContainerDark = Color(0xFF3E351B)
 val PencilOutlineDark = Color(0xFF474C66)
 
+// Christmas Daylight Sketchbook Palette (Snow Parchment, Evergreen Pine, Holly Red, Gold)
+val XmasPaperLight = Color(0xFFF9F7F1)
+val XmasCardLight = Color(0xFFFFFDF9)
+val XmasPaperWarmLight = Color(0xFFF2ECE0)
+val XmasPineLight = Color(0xFF1E6B43)
+val XmasPineContainerLight = Color(0xFFD6F0DF)
+val XmasHollyLight = Color(0xFFC63A3A)
+val XmasHollyContainerLight = Color(0xFFFDE2E2)
+val XmasGoldLight = Color(0xFFE0A11B)
+val XmasGoldContainerLight = Color(0xFFFFF0C4)
+val XmasOutlineLight = Color(0xFFC8BCA8)
+
+// Christmas Bedtime Dark Sketchbook Palette (Winter Midnight Spruce, Glowing Pine, Berry, Candle Gold)
+val XmasPaperDark = Color(0xFF111C19)
+val XmasCardDark = Color(0xFF1A2A25)
+val XmasPaperWarmDark = Color(0xFF223630)
+val XmasChalkDark = Color(0xFFF8F5EC)
+val XmasChalkMutedDark = Color(0xFFB5C4BC)
+val XmasPineDark = Color(0xFF5FD08B)
+val XmasPineContainerDark = Color(0xFF1D402E)
+val XmasHollyDark = Color(0xFFF06E6E)
+val XmasHollyContainerDark = Color(0xFF4A2225)
+val XmasGoldDark = Color(0xFFF7CF5B)
+val XmasGoldContainerDark = Color(0xFF433617)
+val XmasOutlineDark = Color(0xFF3B524A)
+
 // Colored-Pencil Box Segment Swatches
 data class PencilSwatch(
     val key: String,

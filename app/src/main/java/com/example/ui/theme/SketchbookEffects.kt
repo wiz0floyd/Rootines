@@ -56,9 +56,23 @@ fun SketchbookPaperBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
-    val cornerWashTop = if (sketch.isDark) PencilBox.Periwinkle.fill.copy(alpha = 0.08f) else PencilBox.Mint.fill.copy(alpha = 0.09f)
-    val cornerWashBottom = if (sketch.isDark) PencilBox.Gold.fill.copy(alpha = 0.06f) else PencilBox.Gold.fill.copy(alpha = 0.10f)
-    val doodleStroke = if (sketch.isDark) sketch.starGold.copy(alpha = 0.14f) else sketch.vineGreen.copy(alpha = 0.13f)
+    val cornerWashTop = when {
+        sketch.isChristmas && sketch.isDark -> sketch.hollyRed.copy(alpha = 0.11f)
+        sketch.isChristmas -> sketch.vineGreen.copy(alpha = 0.10f)
+        sketch.isDark -> PencilBox.Periwinkle.fill.copy(alpha = 0.08f)
+        else -> PencilBox.Mint.fill.copy(alpha = 0.09f)
+    }
+    val cornerWashBottom = when {
+        sketch.isChristmas && sketch.isDark -> sketch.starGold.copy(alpha = 0.09f)
+        sketch.isChristmas -> sketch.hollyRed.copy(alpha = 0.09f)
+        sketch.isDark -> PencilBox.Gold.fill.copy(alpha = 0.06f)
+        else -> PencilBox.Gold.fill.copy(alpha = 0.10f)
+    }
+    val doodleStroke = when {
+        sketch.isChristmas -> sketch.hollyRed.copy(alpha = if (sketch.isDark) 0.22f else 0.16f)
+        sketch.isDark -> sketch.starGold.copy(alpha = 0.14f)
+        else -> sketch.vineGreen.copy(alpha = 0.13f)
+    }
 
     val grainColor = sketch.pencilGrain
     val bgBrush = remember(sketch.paperBackground, sketch.paperWarm) {
@@ -92,8 +106,8 @@ fun SketchbookPaperBackground(
 
                 // Batch paper tooth flecks and micro-fibers ONCE per size change into a single Path + Point list
                 val fiberPath = Path()
-                val grainDots = ArrayList<Offset>(256)
-                val step = 30.dp.toPx().coerceAtLeast(24f)
+                val grainDots = ArrayList<Offset>(128)
+                val step = 48.dp.toPx().coerceAtLeast(36f)
                 var row = 0
                 var y = 12f
                 while (y < size.height) {
@@ -168,9 +182,95 @@ fun SketchbookPaperBackground(
                     drawPath(path = starBottomPath, color = doodleStroke, style = starDoodleStroke)
                     drawPath(path = stemPath, color = doodleStroke, style = stemStroke)
                 }
-            },
-        content = content
+            }
+    ) {
+        if (sketch.isChristmas) {
+            GentleSnowfallLayer(
+                isDark = sketch.isDark,
+                snowColor = sketch.snowColor,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        content()
+    }
+}
+
+private data class SnowFlakeSpec(
+    val xFraction: Float,
+    val yOffset: Float,
+    val radiusDp: Float,
+    val speedFactor: Float,
+    val swayAmpDp: Float,
+    val swayPhase: Float,
+    val isStarFlake: Boolean,
+    val alpha: Float
+)
+
+/**
+ * Lightweight, dreamy hand-sketched snowfall drifting behind cards in Christmas mode.
+ */
+@Composable
+private fun GentleSnowfallLayer(
+    isDark: Boolean,
+    snowColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val flakes = remember {
+        List(26) { i ->
+            val seed = (i * 37 + 13) % 100
+            SnowFlakeSpec(
+                xFraction = ((i * 19 + 7) % 94 + 3) / 100f,
+                yOffset = (seed % 100) / 100f,
+                radiusDp = 2.0f + (i % 4) * 1.15f,
+                speedFactor = 0.65f + (i % 3) * 0.35f,
+                swayAmpDp = 6f + (i % 4) * 4f,
+                swayPhase = i * 0.85f,
+                isStarFlake = i % 5 == 0,
+                alpha = 0.36f + (i % 4) * 0.12f
+            )
+        }
+    }
+    val transition = rememberInfiniteTransition(label = "xmas_snowfall")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "snow_cycle"
     )
+    val flakeTint = if (isDark) snowColor else Color(0xFF9FB8C4)
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val strokePx = 1.2.dp.toPx()
+
+        for (flake in flakes) {
+            val yFrac = (flake.yOffset + progress * flake.speedFactor) % 1f
+            val sway = sin((progress * 2f * PI + flake.swayPhase).toDouble()).toFloat() * flake.swayAmpDp.dp.toPx()
+            val cx = (flake.xFraction * w + sway).coerceIn(0f, w)
+            val cy = yFrac * h
+            val r = flake.radiusDp.dp.toPx()
+            val color = flakeTint.copy(alpha = if (isDark) flake.alpha else flake.alpha * 0.72f)
+
+            if (flake.isStarFlake) {
+                val arm = r * 1.45f
+                drawLine(color, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = strokePx, cap = StrokeCap.Round)
+                val diag = arm * 0.68f
+                drawLine(color, Offset(cx - diag, cy - diag), Offset(cx + diag, cy + diag), strokeWidth = strokePx * 0.8f, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx - diag, cy + diag), Offset(cx + diag, cy - diag), strokeWidth = strokePx * 0.8f, cap = StrokeCap.Round)
+            } else {
+                drawCircle(color = color, radius = r, center = Offset(cx, cy))
+                if (!isDark) {
+                    drawCircle(color = Color.White.copy(alpha = flake.alpha * 0.9f), radius = r * 0.6f, center = Offset(cx, cy))
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -196,8 +296,8 @@ fun buildOrganicRoundedRectPath(
         (sin(t * 9.3f + phase + idx * 1.7f) * 0.62f +
             cos(t * 21.7f + phase * 1.3f + idx * 0.9f) * 0.38f) * wobbleAmp
 
-    val stepsEdge = 10
-    val stepsCorner = 5
+    val stepsEdge = 6
+    val stepsCorner = 3
 
     // Start along top edge (slight overshoot before start if requested)
     val startX = left + r - overshoot
@@ -397,7 +497,7 @@ fun Modifier.pencilWashBackground(
     val softHatchPath = Path()
     val hasHatch = washColor != Color.Transparent && hatchAlpha > 0f
     if (hasHatch) {
-        val spacing = 14.dp.toPx().coerceAtLeast(12f)
+        val spacing = 20.dp.toPx().coerceAtLeast(16f)
         var sx = -size.height
         var idx = 0
         while (sx < size.width + size.height) {
@@ -801,25 +901,78 @@ fun ClimbingVineProgressBar(
         ),
         label = "vine_growth_fraction"
     )
+    val twinkleTransition = rememberInfiniteTransition(label = "holiday_vine_twinkle")
+    val lightPulse by twinkleTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "holiday_bulb_pulse"
+    )
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(if (sketch.isChristmas) 34.dp else 28.dp)
     ) {
-        val midY = size.height * 0.55f
+        val midY = size.height * 0.52f
         val pad = 12.dp.toPx()
         val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
 
-        // Sketched root-brown dotted guide stem
+        // Sketched root-brown dotted guide stem (or evergreen garland cord in Christmas mode)
         drawLine(
-            color = sketch.barkBrown.copy(alpha = 0.30f),
+            color = if (sketch.isChristmas) {
+                sketch.vineGreen.copy(alpha = 0.35f)
+            } else {
+                sketch.barkBrown.copy(alpha = 0.30f)
+            },
             start = Offset(pad, midY),
             end = Offset(size.width - pad, midY),
             strokeWidth = 3.8.dp.toPx(),
             cap = StrokeCap.Round,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
         )
+
+        // Twinkling holiday string lights draped along the full vine in Christmas mode
+        if (sketch.isChristmas) {
+            val bulbCount = (safeTotal * 2 + 3).coerceIn(7, 15)
+            val lights = sketch.holidayLights
+            for (b in 0 until bulbCount) {
+                val frac = (b + 0.5f) / bulbCount.toFloat()
+                val bx = pad + usableWidth * frac
+                val sag = if (b % 2 == 0) 6.5.dp.toPx() else -6.5.dp.toPx()
+                val by = midY + sag
+                val bulbColor = lights[b % lights.size]
+                val glowAlpha = if (b % 2 == 0) lightPulse else (1.55f - lightPulse)
+                // Tiny wire stem connecting to garland
+                drawLine(
+                    color = sketch.vineGreen.copy(alpha = 0.55f),
+                    start = Offset(bx, midY),
+                    end = Offset(bx, by),
+                    strokeWidth = 1.3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Soft warm glow halo
+                drawCircle(
+                    color = bulbColor.copy(alpha = glowAlpha * 0.32f),
+                    radius = 6.5.dp.toPx(),
+                    center = Offset(bx, by)
+                )
+                // Colored holiday bulb
+                drawCircle(
+                    color = bulbColor.copy(alpha = 0.85f + glowAlpha * 0.15f),
+                    radius = 3.4.dp.toPx(),
+                    center = Offset(bx, by)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.65f),
+                    radius = 1.1.dp.toPx(),
+                    center = Offset(bx - 0.9.dp.toPx(), by - 0.9.dp.toPx())
+                )
+            }
+        }
 
         // Growing green colored-pencil vine with gentle organic wave
         val vineEndX = pad + usableWidth * animatedFraction
@@ -841,7 +994,7 @@ fun ClimbingVineProgressBar(
             )
             drawPath(
                 path = vinePath,
-                color = PencilBox.Mint.fill.copy(alpha = 0.55f),
+                color = if (sketch.isChristmas) sketch.starGold.copy(alpha = 0.45f) else PencilBox.Mint.fill.copy(alpha = 0.55f),
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
             )
         }
@@ -865,7 +1018,7 @@ fun ClimbingVineProgressBar(
                     center = Offset(x, midY)
                 )
                 drawCircle(
-                    color = sketch.vineGreen.copy(alpha = 0.48f),
+                    color = if (sketch.isChristmas) sketch.hollyRed.copy(alpha = 0.62f) else sketch.vineGreen.copy(alpha = 0.48f),
                     radius = 5.5.dp.toPx(),
                     center = Offset(x, midY),
                     style = Stroke(width = 1.8.dp.toPx())
@@ -936,14 +1089,25 @@ fun StarPopCelebrationOverlay(
             )
         }
 
-        val confettiColors = listOf(
-            PencilBox.Mint.fill,
-            PencilBox.Gold.fill,
-            PencilBox.Coral.fill,
-            PencilBox.Sky.fill,
-            PencilBox.Tangerine.fill,
-            PencilBox.Berry.fill
-        )
+        val confettiColors = if (sketch.isChristmas) {
+            listOf(
+                sketch.hollyRed,
+                sketch.vineGreen,
+                sketch.starGold,
+                sketch.snowColor,
+                PencilBox.Sky.fill,
+                sketch.hollyRed
+            )
+        } else {
+            listOf(
+                PencilBox.Mint.fill,
+                PencilBox.Gold.fill,
+                PencilBox.Coral.fill,
+                PencilBox.Sky.fill,
+                PencilBox.Tangerine.fill,
+                PencilBox.Berry.fill
+            )
+        }
         for (i in 0 until 14) {
             val angle = (i * 25.7 + 12.0) * PI / 180.0
             val dist = (28.dp.toPx() + p * (95.dp.toPx() + (i % 3) * 28.dp.toPx()))

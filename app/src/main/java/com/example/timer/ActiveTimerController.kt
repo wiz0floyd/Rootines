@@ -4,10 +4,14 @@ import android.content.Context
 import android.util.Log
 import com.example.audio.ChimeAudioEngine
 import com.example.audio.ChimeCue
+import com.example.data.ChildProfile
+import com.example.data.LiveRoutineSession
 import com.example.data.Routine
 import com.example.data.RoutineSegment
 import com.example.data.RoutineStore
 import com.example.data.RoutineStoreProvider
+import com.example.data.SyncDiagnosticsLogger
+import com.example.data.SyncLogCategory
 import com.example.domain.FlexSchedulePlan
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
@@ -23,9 +27,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Process-wide singleton timer engine shared by TimerViewModel, RoutineTimerService,
@@ -40,12 +48,44 @@ class ActiveTimerController private constructor(
     private val sessionStore = ActiveTimerSessionStore(appContext)
     private val audioEngine = ChimeAudioEngine()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val diskWriteMutex = Mutex()
+
+    @Volatile
+    private var cachedDeviceId: String? = null
+
+    private val localDeviceId: String
+        get() = cachedDeviceId ?: LiveTimerSyncBridge.getOrCreateDeviceId(appContext).also {
+            cachedDeviceId = it
+        }
+
+    init {
+        ioScope.launch {
+            cachedDeviceId = LiveTimerSyncBridge.getOrCreateDeviceId(appContext)
+        }
+    }
 
     private val _uiState = MutableStateFlow(ActiveTimerUiState())
     val uiState: StateFlow<ActiveTimerUiState> = _uiState.asStateFlow()
 
+    private val _allSessions = MutableStateFlow<Map<String, ActiveTimerUiState>>(emptyMap())
+    val allSessions: StateFlow<Map<String, ActiveTimerUiState>> = _allSessions.asStateFlow()
+
+    private val _focusedChildId = MutableStateFlow<String?>(null)
+    val focusedChildId: StateFlow<String?> = _focusedChildId.asStateFlow()
+
+    private val _isLiveSyncEnabled = MutableStateFlow(true)
+    val isLiveSyncEnabled: StateFlow<Boolean> = _isLiveSyncEnabled.asStateFlow()
+
+    private val childSlots = LinkedHashMap<String, ChildTimerSlot>()
+    private val lastKnownRevisionByChild = mutableMapOf<String, Long>()
+    private val childColorById = mutableMapOf<String, String>()
+
     private var tickerJob: Job? = null
     private var bannerClearJob: Job? = null
+    private var liveSyncSessionsJob: Job? = null
+    private var liveSyncPrefJob: Job? = null
+    private var liveSyncChildrenJob: Job? = null
 
     @Volatile
     var segmentEndEpochMillis: Long = 0L
@@ -57,31 +97,314 @@ class ActiveTimerController private constructor(
     private var pauseStartedEpochMillis: Long? = null
     private var totalPausedMillis: Long = 0L
     private var plannedRoutineMillis: Long = 0L
+    private var currentRevision: Long = 1L
     private var bannerSeq: Long = 0L
 
     private var activeOwnerId: String = ""
     private var activeIsCloudMode: Boolean = false
+    private var activeCaregiverName: String = "Parent"
     private var activeStore: RoutineStore? = null
 
-    fun bindStore(store: RoutineStore, ownerId: String, isCloudMode: Boolean) {
-        if (activeOwnerId.isEmpty() || activeOwnerId == ownerId) {
-            activeStore = store
-            if (activeOwnerId.isEmpty()) {
-                activeOwnerId = ownerId
-                activeIsCloudMode = isCloudMode
+    val otherActiveSessionsCount: Int
+        get() {
+            val focused = _focusedChildId.value
+            return childSlots.values.count { slot ->
+                slot.childId != focused && slot.uiState.routine != null && !slot.uiState.isFinished
+            }
+        }
+
+    fun bindStore(
+        store: RoutineStore,
+        ownerId: String,
+        isCloudMode: Boolean,
+        caregiverName: String = "Parent"
+    ) {
+        val ownerChanged = activeOwnerId.isNotEmpty() &&
+            (activeOwnerId != ownerId || activeIsCloudMode != isCloudMode)
+        if (ownerChanged) {
+            liveSyncSessionsJob?.cancel()
+            liveSyncPrefJob?.cancel()
+            liveSyncChildrenJob?.cancel()
+            childSlots.clear()
+            lastKnownRevisionByChild.clear()
+            _focusedChildId.value = null
+            _allSessions.value = emptyMap()
+            _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
+        }
+        val storeChanged = activeStore !== store || ownerChanged || activeOwnerId.isEmpty()
+        activeStore = store
+        activeOwnerId = ownerId
+        activeIsCloudMode = isCloudMode
+        if (caregiverName.isNotBlank()) {
+            activeCaregiverName = caregiverName.trim().take(40)
+        }
+        if (storeChanged) {
+            attachLiveSyncObservers(store, ownerId, isCloudMode)
+        }
+    }
+
+    private fun attachLiveSyncObservers(
+        store: RoutineStore,
+        ownerId: String,
+        isCloudMode: Boolean
+    ) {
+        liveSyncSessionsJob?.cancel()
+        liveSyncPrefJob?.cancel()
+        liveSyncChildrenJob?.cancel()
+
+        if (!isCloudMode || !store.isCloudBacked) {
+            _isLiveSyncEnabled.value = false
+            return
+        }
+
+        SyncDiagnosticsLogger.info(
+            category = SyncLogCategory.LIVE_TIMER,
+            action = "attach_live_observers",
+            message = "Attached live timer observers (uid=${SyncDiagnosticsLogger.shortUid(ownerId)}, deviceId=$localDeviceId)"
+        )
+
+        liveSyncChildrenJob = scope.launch(Dispatchers.Main) {
+            store.observeChildren(ownerId).collectLatest { kids ->
+                kids.forEach { kid ->
+                    childColorById[kid.id] = kid.colorKey
+                }
+            }
+        }
+
+        liveSyncPrefJob = scope.launch(Dispatchers.Main) {
+            store.observeLiveSyncEnabled(ownerId).collectLatest { enabled ->
+                _isLiveSyncEnabled.value = enabled
+            }
+        }
+
+        liveSyncSessionsJob = scope.launch(Dispatchers.Main) {
+            store.observeLiveSessions(ownerId).collectLatest { remoteSessions ->
+                if (!_isLiveSyncEnabled.value) return@collectLatest
+                applyRemoteLiveSessions(remoteSessions)
             }
         }
     }
 
+    private fun applyRemoteLiveSessions(remoteSessions: List<LiveRoutineSession>) {
+        val now = System.currentTimeMillis()
+        val remoteByChildId = remoteSessions.associateBy { it.childId }
+
+        // Remove stale remote-only sessions that were closed on another caregiver's device
+        val removedChildIds = childSlots.values
+            .filter { slot ->
+                slot.uiState.isLiveSynced &&
+                    !slot.uiState.isFinished &&
+                    slot.childId !in remoteByChildId
+            }
+            .map { it.childId }
+
+        for (removedId in removedChildIds) {
+            childSlots.remove(removedId)
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "remote_session_removed",
+                message = "Closed local live slot for child=$removedId (deleted remotely)"
+            )
+            if (_focusedChildId.value == removedId) {
+                val fallback = childSlots.values.firstOrNull { !it.uiState.isFinished }
+                if (fallback != null) {
+                    loadSlotIntoFocused(fallback)
+                } else {
+                    _focusedChildId.value = null
+                    _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
+                }
+            }
+        }
+
+        var anyChange = removedChildIds.isNotEmpty()
+        for (remote in remoteSessions) {
+            val childId = remote.childId
+            if (childId.isBlank() || remote.routine.segments.isEmpty()) continue
+            val prevMaxRev = lastKnownRevisionByChild[childId] ?: 0L
+            if (remote.revision > prevMaxRev) {
+                lastKnownRevisionByChild[childId] = remote.revision
+            }
+
+            // Ignore our own echoes
+            if (remote.updatedByDeviceId == localDeviceId) continue
+
+            val existing = childSlots[childId]
+            val ageMs = now - remote.routineStartEpochMillis
+            if (existing == null && (remote.status == LiveRoutineSession.STATUS_FINISHED || ageMs > ActiveTimerSessionStore.MAX_SESSION_AGE_MILLIS)) {
+                continue
+            }
+            if (existing != null && remote.revision <= existing.revision &&
+                remote.routineStartEpochMillis <= existing.routineStartEpochMillis
+            ) {
+                SyncDiagnosticsLogger.warn(
+                    category = SyncLogCategory.LIVE_TIMER,
+                    action = "remote_session_ignored_stale",
+                    message = "Ignored remote live update for child=$childId (remoteRev=${remote.revision} <= localRev=${existing.revision}, from=${remote.updatedByDeviceId})"
+                )
+                continue
+            }
+
+            val colorKey = childColorById[childId] ?: existing?.childColorKey ?: "mint"
+            val updatedSlot = LiveTimerSyncBridge.fromLiveSession(
+                remote = remote,
+                existingSlot = existing,
+                childColorKey = colorKey,
+                isMuted = audioEngine.isMuted,
+                nowEpoch = now
+            )
+
+            // Keep existing local celebration tree states if finishing remotely
+            childSlots[childId] = updatedSlot
+            anyChange = true
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "remote_session_applied",
+                message = "Applied remote timer for child=$childId (status=${remote.status}, seg=${remote.currentSegmentIndex}, rev=${remote.revision}, from=${remote.updatedByDeviceId})"
+            )
+
+            if (_focusedChildId.value == childId || (_focusedChildId.value == null && !updatedSlot.uiState.isFinished)) {
+                loadSlotIntoFocused(updatedSlot)
+                if (remote.updatedByName.isNotBlank()) {
+                    val banner = createBanner(
+                        message = "Live · Updated by ${remote.updatedByName}",
+                        kind = FeedbackKind.LIVE_SYNC_UPDATE
+                    )
+                    scheduleBannerClear(banner.id)
+                    _uiState.update { it.copy(feedbackBanner = banner) }
+                    childSlots[childId]?.uiState = _uiState.value
+                }
+            }
+        }
+
+        if (anyChange) {
+            refreshAllSessionsSnapshot()
+            persistAllSlotsToDisk()
+            if (childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished }) {
+                startTicker()
+                RoutineTimerService.startOrUpdate(appContext)
+            } else if (childSlots.values.none { it.uiState.routine != null && !it.uiState.isFinished }) {
+                RoutineTimerService.stop(appContext)
+                RoutineNotificationHelper.cancelActiveNotification(appContext)
+            }
+        }
+    }
+
+    fun focusChild(childId: String) {
+        if (childId.isBlank() || _focusedChildId.value == childId) return
+        val target = childSlots[childId] ?: return
+        saveFocusedIntoSlot()
+        loadSlotIntoFocused(target)
+        refreshAllSessionsSnapshot()
+        persistAllSlotsToDisk()
+        val state = _uiState.value
+        if (state.routine != null && !state.isFinished) {
+            RoutineNotificationHelper.postOrUpdateDirect(
+                context = appContext,
+                state = state,
+                segmentEndEpochMillis = segmentEndEpochMillis,
+                otherActiveCount = otherActiveSessionsCount
+            )
+        }
+    }
+
+    private fun saveFocusedIntoSlot() {
+        val focusedId = _focusedChildId.value ?: return
+        val current = _uiState.value
+        if (current.routine == null) return
+        val existing = childSlots[focusedId]
+        val slot = ChildTimerSlot(
+            childId = focusedId,
+            childName = current.childName.ifBlank { existing?.childName ?: "Kiddo" },
+            childColorKey = current.childColorKey.ifBlank { existing?.childColorKey ?: "mint" },
+            uiState = current,
+            segmentEndEpochMillis = segmentEndEpochMillis,
+            warningPlayedSegmentId = warningPlayedSegmentId,
+            overtimeChimePlayedSegmentId = overtimeChimePlayedSegmentId,
+            routineStartEpochMillis = routineStartEpochMillis,
+            pauseStartedEpochMillis = pauseStartedEpochMillis,
+            totalPausedMillis = totalPausedMillis,
+            plannedRoutineMillis = plannedRoutineMillis,
+            revision = currentRevision
+        )
+        childSlots[focusedId] = slot
+    }
+
+    private fun loadSlotIntoFocused(slot: ChildTimerSlot) {
+        _focusedChildId.value = slot.childId
+        segmentEndEpochMillis = slot.segmentEndEpochMillis
+        warningPlayedSegmentId = slot.warningPlayedSegmentId
+        overtimeChimePlayedSegmentId = slot.overtimeChimePlayedSegmentId
+        routineStartEpochMillis = slot.routineStartEpochMillis
+        pauseStartedEpochMillis = slot.pauseStartedEpochMillis
+        totalPausedMillis = slot.totalPausedMillis
+        plannedRoutineMillis = slot.plannedRoutineMillis
+        currentRevision = slot.revision
+        _uiState.value = slot.uiState
+    }
+
+    private fun refreshAllSessionsSnapshot() {
+        saveFocusedIntoSlot()
+        _allSessions.value = childSlots.entries
+            .filter { it.value.uiState.routine != null }
+            .associate { it.key to it.value.uiState }
+    }
+
     /**
-     * Hydrates an in-progress routine from disk if not already active in memory.
-     * When [expectedOwnerId] is non-null, only restores sessions belonging to that user/mode.
+     * Asynchronously hydrates in-progress multi-child routines from disk without blocking the main thread.
+     */
+    suspend fun ensureRestoredFromDiskAsync(
+        expectedOwnerId: String? = null,
+        expectedCloudMode: Boolean? = null,
+        allowStartForegroundService: Boolean = false
+    ): Boolean {
+        val inMemory = checkAlreadyActiveInMemory(expectedOwnerId, expectedCloudMode)
+        if (inMemory != null) return inMemory
+
+        val now = System.currentTimeMillis()
+        val persistedMulti = withContext(Dispatchers.IO) {
+            sessionStore.loadAll(now)
+        } ?: return false
+
+        return withContext(Dispatchers.Main.immediate) {
+            // Re-check in case another routine started while disk read was in flight
+            val afterRead = checkAlreadyActiveInMemory(expectedOwnerId, expectedCloudMode)
+            if (afterRead != null) return@withContext afterRead
+            hydrateRestoredSessions(
+                persistedMulti = persistedMulti,
+                now = now,
+                expectedOwnerId = expectedOwnerId,
+                expectedCloudMode = expectedCloudMode,
+                allowStartForegroundService = allowStartForegroundService
+            )
+        }
+    }
+
+    /**
+     * Hydrates all in-progress multi-child routines from disk if not already active in memory.
      */
     fun ensureRestoredFromDisk(
         expectedOwnerId: String? = null,
         expectedCloudMode: Boolean? = null,
         allowStartForegroundService: Boolean = false
     ): Boolean {
+        val inMemory = checkAlreadyActiveInMemory(expectedOwnerId, expectedCloudMode)
+        if (inMemory != null) return inMemory
+
+        val now = System.currentTimeMillis()
+        val persistedMulti = sessionStore.loadAll(now) ?: return false
+        return hydrateRestoredSessions(
+            persistedMulti = persistedMulti,
+            now = now,
+            expectedOwnerId = expectedOwnerId,
+            expectedCloudMode = expectedCloudMode,
+            allowStartForegroundService = allowStartForegroundService
+        )
+    }
+
+    private fun checkAlreadyActiveInMemory(
+        expectedOwnerId: String?,
+        expectedCloudMode: Boolean?
+    ): Boolean? {
         val current = _uiState.value
         if (current.routine != null && !current.isFinished) {
             if (expectedOwnerId != null && activeOwnerId.isNotEmpty() && activeOwnerId != expectedOwnerId) {
@@ -90,97 +413,139 @@ class ActiveTimerController private constructor(
             if (expectedCloudMode != null && activeIsCloudMode != expectedCloudMode) {
                 return false
             }
-            if (current.isRunning && (tickerJob == null || tickerJob?.isActive != true)) {
+            if (childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished } &&
+                (tickerJob == null || tickerJob?.isActive != true)
+            ) {
                 startTicker()
             }
             return true
         }
+        return null
+    }
 
-        val now = System.currentTimeMillis()
-        val persisted = sessionStore.load(now) ?: return false
-        if (expectedOwnerId != null && persisted.sessionOwnerId != expectedOwnerId) {
-            return false
+    private fun hydrateRestoredSessions(
+        persistedMulti: PersistedMultiTimerState,
+        now: Long,
+        expectedOwnerId: String?,
+        expectedCloudMode: Boolean?,
+        allowStartForegroundService: Boolean
+    ): Boolean {
+        val matchingSessions = persistedMulti.sessions.filter { persisted ->
+            (expectedOwnerId == null || persisted.sessionOwnerId == expectedOwnerId) &&
+                (expectedCloudMode == null || persisted.isCloudMode == expectedCloudMode)
         }
-        if (expectedCloudMode != null && persisted.isCloudMode != expectedCloudMode) {
-            return false
+        if (matchingSessions.isEmpty()) return false
+
+        childSlots.clear()
+        val first = matchingSessions.first()
+        activeOwnerId = first.sessionOwnerId
+        activeIsCloudMode = first.isCloudMode
+        audioEngine.isMuted = first.isMuted
+
+        for (persisted in matchingSessions) {
+            val timing = ActiveTimerSessionStore.recalculateTiming(persisted, now)
+            val segEndEpoch = if (persisted.isRunning) {
+                persisted.segmentEndEpochMillis
+            } else {
+                now + timing.remainingMillis - timing.overtimeMillis
+            }
+            val currentSeg = persisted.routine.segments.getOrNull(persisted.currentSegmentIndex)
+            val overtimePlayed = if (timing.overtimeMillis > 0L && currentSeg != null) {
+                currentSeg.segmentId
+            } else {
+                persisted.overtimeChimePlayedSegmentId
+            }
+            val remSec = if (timing.remainingMillis > 0L) ((timing.remainingMillis + 999L) / 1000L).toInt() else 0
+            val secondsUntilDeadline = computeSecondsUntilDeadline(persisted.effectiveTargetEpochMillis)
+            val savedRemSecMap = buildSavedRemainingSecondsMap(persisted.savedProgressBySegmentId)
+            val flexPlan = TreeGrowthEngine.computeFlexSchedule(
+                segments = persisted.routine.segments,
+                currentIndex = persisted.currentSegmentIndex,
+                remainingCurrentSegmentSeconds = remSec,
+                completedIds = persisted.completedSegmentIds,
+                secondsUntilTargetDeadline = secondsUntilDeadline,
+                savedRemainingSecondsById = savedRemSecMap,
+                skippedIds = persisted.skippedSegmentIds
+            )
+            val delta = computeScheduleDelta(
+                segments = persisted.routine.segments,
+                currentIndex = persisted.currentSegmentIndex,
+                remainingCurrentSec = remSec,
+                completedIds = persisted.completedSegmentIds,
+                flexPlan = flexPlan,
+                secondsUntilDeadline = secondsUntilDeadline,
+                savedRemainingSecondsById = savedRemSecMap,
+                skippedIds = persisted.skippedSegmentIds
+            )
+            val priorTree = TreeGrowthEngine.evaluate(persisted.priorTreeOnTime, persisted.priorTreeTotal)
+            val ui = ActiveTimerUiState(
+                childId = persisted.childId,
+                childName = persisted.childName,
+                childColorKey = persisted.childColorKey,
+                routine = persisted.routine,
+                currentSegmentIndex = persisted.currentSegmentIndex,
+                currentSegmentActiveItemCount = persisted.currentSegmentActiveItemCount,
+                remainingMillisInSegment = timing.remainingMillis,
+                overtimeMillisInSegment = timing.overtimeMillis,
+                totalMillisInSegment = persisted.totalMillisInSegment,
+                completedSegmentIds = persisted.completedSegmentIds,
+                skippedSegmentIds = persisted.skippedSegmentIds,
+                savedProgressBySegmentId = persisted.savedProgressBySegmentId,
+                segmentOvertimeMillisById = persisted.segmentOvertimeMillisById,
+                flexSchedule = flexPlan,
+                effectiveTargetEpochMillis = persisted.effectiveTargetEpochMillis,
+                scheduleDeltaSeconds = delta,
+                isRunning = persisted.isRunning,
+                isMuted = persisted.isMuted,
+                isFinished = false,
+                finishedOnTime = false,
+                oneTimeKeptAsDaily = false,
+                hasLiveRoutineChanges = persisted.hasLiveRoutineChanges,
+                saveChangesChecked = false,
+                liveChangesSaved = false,
+                starBurstCounter = persisted.completedSegmentIds.size,
+                feedbackBanner = null,
+                previousTreeState = priorTree,
+                updatedTreeState = priorTree,
+                updatedRoutineOnTimeCount = persisted.routine.onTimeCountFor(persisted.childId),
+                isLiveSynced = activeIsCloudMode && _isLiveSyncEnabled.value
+            )
+            childSlots[persisted.childId] = ChildTimerSlot(
+                childId = persisted.childId,
+                childName = persisted.childName,
+                childColorKey = persisted.childColorKey,
+                uiState = ui,
+                segmentEndEpochMillis = segEndEpoch,
+                warningPlayedSegmentId = persisted.warningPlayedSegmentId,
+                overtimeChimePlayedSegmentId = overtimePlayed,
+                routineStartEpochMillis = persisted.routineStartEpochMillis,
+                pauseStartedEpochMillis = persisted.pauseStartedEpochMillis,
+                totalPausedMillis = persisted.totalPausedMillis,
+                plannedRoutineMillis = persisted.routine.totalDurationSeconds * 1000L,
+                revision = persisted.revision
+            )
+            lastKnownRevisionByChild[persisted.childId] = maxOf(
+                lastKnownRevisionByChild[persisted.childId] ?: 0L,
+                persisted.revision
+            )
         }
 
-        activeOwnerId = persisted.sessionOwnerId
-        activeIsCloudMode = persisted.isCloudMode
-        routineStartEpochMillis = persisted.routineStartEpochMillis
-        pauseStartedEpochMillis = persisted.pauseStartedEpochMillis
-        totalPausedMillis = persisted.totalPausedMillis
-        plannedRoutineMillis = persisted.routine.totalDurationSeconds * 1000L
-        warningPlayedSegmentId = persisted.warningPlayedSegmentId
-        overtimeChimePlayedSegmentId = persisted.overtimeChimePlayedSegmentId
-        audioEngine.isMuted = persisted.isMuted
+        val targetFocus = persistedMulti.focusedChildId?.let { childSlots[it] } ?: childSlots.values.first()
+        loadSlotIntoFocused(targetFocus)
+        refreshAllSessionsSnapshot()
 
-        val timing = ActiveTimerSessionStore.recalculateTiming(persisted, now)
-        segmentEndEpochMillis = if (persisted.isRunning) {
-            persisted.segmentEndEpochMillis
-        } else {
-            now + timing.remainingMillis - timing.overtimeMillis
-        }
-
-        val currentSeg = persisted.routine.segments.getOrNull(persisted.currentSegmentIndex)
-        if (timing.overtimeMillis > 0L && currentSeg != null) {
-            overtimeChimePlayedSegmentId = currentSeg.segmentId
-        }
-
-        val remSec = if (timing.remainingMillis > 0L) ((timing.remainingMillis + 999L) / 1000L).toInt() else 0
-        val secondsUntilDeadline = computeSecondsUntilDeadline(persisted.effectiveTargetEpochMillis)
-        val savedRemSecMap = buildSavedRemainingSecondsMap(persisted.savedProgressBySegmentId)
-        val flexPlan = TreeGrowthEngine.computeFlexSchedule(
-            segments = persisted.routine.segments,
-            currentIndex = persisted.currentSegmentIndex,
-            remainingCurrentSegmentSeconds = remSec,
-            completedIds = persisted.completedSegmentIds,
-            secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
-        )
-        val delta = computeScheduleDelta(
-            segments = persisted.routine.segments,
-            currentIndex = persisted.currentSegmentIndex,
-            remainingCurrentSec = remSec,
-            completedIds = persisted.completedSegmentIds,
-            flexPlan = flexPlan,
-            secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
-        )
-        val priorTree = TreeGrowthEngine.evaluate(persisted.priorTreeOnTime, persisted.priorTreeTotal)
-
-        _uiState.value = ActiveTimerUiState(
-            routine = persisted.routine,
-            currentSegmentIndex = persisted.currentSegmentIndex,
-            currentSegmentActiveItemCount = persisted.currentSegmentActiveItemCount,
-            remainingMillisInSegment = timing.remainingMillis,
-            overtimeMillisInSegment = timing.overtimeMillis,
-            totalMillisInSegment = persisted.totalMillisInSegment,
-            completedSegmentIds = persisted.completedSegmentIds,
-            savedProgressBySegmentId = persisted.savedProgressBySegmentId,
-            segmentOvertimeMillisById = persisted.segmentOvertimeMillisById,
-            flexSchedule = flexPlan,
-            effectiveTargetEpochMillis = persisted.effectiveTargetEpochMillis,
-            scheduleDeltaSeconds = delta,
-            isRunning = persisted.isRunning,
-            isMuted = persisted.isMuted,
-            isFinished = false,
-            finishedOnTime = false,
-            oneTimeKeptAsDaily = false,
-            starBurstCounter = persisted.completedSegmentIds.size,
-            feedbackBanner = null,
-            previousTreeState = priorTree,
-            updatedTreeState = priorTree,
-            updatedRoutineOnTimeCount = persisted.routine.onTimeCompletions
-        )
-
-        if (persisted.isRunning) {
+        if (childSlots.values.any { it.uiState.isRunning }) {
             startTicker()
         }
         if (allowStartForegroundService) {
             RoutineTimerService.startOrUpdate(appContext)
         } else {
-            RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+            RoutineNotificationHelper.postOrUpdateDirect(
+                context = appContext,
+                state = _uiState.value,
+                segmentEndEpochMillis = segmentEndEpochMillis,
+                otherActiveCount = otherActiveSessionsCount
+            )
         }
         return true
     }
@@ -192,19 +557,31 @@ class ActiveTimerController private constructor(
         currentTotalCompletions: Int,
         ownerId: String,
         isCloudMode: Boolean,
-        store: RoutineStore
+        store: RoutineStore,
+        child: ChildProfile = ChildProfile.defaultChild(),
+        caregiverName: String = activeCaregiverName
     ) {
         if (routine.segments.isEmpty()) return
-        tickerJob?.cancel()
+        // Preserve any OTHER child's currently running routine before switching focus!
+        if (_focusedChildId.value != null && _focusedChildId.value != child.id) {
+            saveFocusedIntoSlot()
+        }
         bannerClearJob?.cancel()
-        activeOwnerId = ownerId
-        activeIsCloudMode = isCloudMode
-        activeStore = store
+        bindStore(store, ownerId, isCloudMode, caregiverName)
+
+        val resolvedChildId = child.id.ifBlank { ChildProfile.DEFAULT_CHILD_ID }
+        val resolvedChildName = child.name.trim().ifBlank { "Kiddo" }
+        val resolvedChildColor = child.colorKey.ifBlank { "mint" }
+        childColorById[resolvedChildId] = resolvedChildColor
+
         warningPlayedSegmentId = null
         overtimeChimePlayedSegmentId = null
         pauseStartedEpochMillis = null
         totalPausedMillis = 0L
         plannedRoutineMillis = routine.totalDurationSeconds * 1000L
+        val nextRev = (lastKnownRevisionByChild[resolvedChildId] ?: 0L) + 1L
+        currentRevision = nextRev
+        lastKnownRevisionByChild[resolvedChildId] = nextRev
 
         val secondsUntilDeadline = computeSecondsUntilDeadline(effectiveTargetEpochMillis)
         val preStartPlan = TreeGrowthEngine.computeFlexSchedule(
@@ -258,7 +635,11 @@ class ActiveTimerController private constructor(
         val nowEpoch = System.currentTimeMillis()
         routineStartEpochMillis = nowEpoch
         segmentEndEpochMillis = nowEpoch + firstDurationMs
+        _focusedChildId.value = resolvedChildId
         _uiState.value = ActiveTimerUiState(
+            childId = resolvedChildId,
+            childName = resolvedChildName,
+            childColorKey = resolvedChildColor,
             routine = routine,
             currentSegmentIndex = firstIndex,
             currentSegmentActiveItemCount = firstItemCount,
@@ -266,6 +647,7 @@ class ActiveTimerController private constructor(
             overtimeMillisInSegment = 0L,
             totalMillisInSegment = firstDurationMs,
             completedSegmentIds = emptySet(),
+            skippedSegmentIds = emptySet(),
             savedProgressBySegmentId = emptyMap(),
             segmentOvertimeMillisById = emptyMap(),
             flexSchedule = initialPlan,
@@ -276,15 +658,20 @@ class ActiveTimerController private constructor(
             isFinished = false,
             finishedOnTime = false,
             oneTimeKeptAsDaily = false,
+            hasLiveRoutineChanges = false,
+            saveChangesChecked = false,
+            liveChangesSaved = false,
             starBurstCounter = 0,
             feedbackBanner = initialBanner,
             previousTreeState = treeNow,
             updatedTreeState = treeNow,
-            updatedRoutineOnTimeCount = routine.onTimeCompletions
+            updatedRoutineOnTimeCount = routine.onTimeCountFor(resolvedChildId),
+            isLiveSynced = isCloudMode && _isLiveSyncEnabled.value,
+            lastUpdatedByName = null
         )
 
         audioEngine.playCue(ChimeCue.fromKey(firstSeg.soundCue))
-        persistCurrentSession()
+        persistCurrentSession(publishLive = true)
         startTicker()
         RoutineTimerService.startOrUpdate(appContext)
     }
@@ -318,6 +705,7 @@ class ActiveTimerController private constructor(
         _uiState.update {
             it.copy(
                 routine = updatedRoutine,
+                hasLiveRoutineChanges = it.hasLiveRoutineChanges || !persistToRoutine,
                 feedbackBanner = banner
             )
         }
@@ -336,6 +724,347 @@ class ActiveTimerController private constructor(
                 }
             }
         }
+    }
+
+    fun toggleSkipSegment(targetSegmentId: String) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        if (state.isFinished) return
+
+        val targetIndex = routine.segments.indexOfFirst { it.segmentId == targetSegmentId }
+        if (targetIndex < 0 || targetIndex == state.currentSegmentIndex) return
+        if (targetSegmentId in state.completedSegmentIds) return
+
+        val targetSeg = routine.segments[targetIndex]
+        val willSkip = targetSegmentId !in state.skippedSegmentIds
+        val updatedSkipped = if (willSkip) {
+            state.skippedSegmentIds + targetSegmentId
+        } else {
+            state.skippedSegmentIds - targetSegmentId
+        }
+        val updatedSaved = if (willSkip) {
+            state.savedProgressBySegmentId - targetSegmentId
+        } else {
+            state.savedProgressBySegmentId
+        }
+
+        val nowEpoch = System.currentTimeMillis()
+        val liveRemainingMs = if (state.isRunning) {
+            (segmentEndEpochMillis - nowEpoch).coerceAtLeast(0L)
+        } else {
+            state.remainingMillisInSegment
+        }
+        val liveRemainingSec = if (liveRemainingMs > 0L) ((liveRemainingMs + 999L) / 1000L).toInt() else 0
+        val secondsUntilDeadline = computeSecondsUntilDeadline(state.effectiveTargetEpochMillis)
+        val savedRemSecMap = buildSavedRemainingSecondsMap(updatedSaved)
+
+        val newPlan = TreeGrowthEngine.computeFlexSchedule(
+            segments = routine.segments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSegmentSeconds = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            secondsUntilTargetDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
+        )
+        val delta = computeScheduleDelta(
+            segments = routine.segments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSec = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            flexPlan = newPlan,
+            secondsUntilDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
+        )
+        val banner = createBanner(
+            message = if (willSkip) {
+                "Skipping ${targetSeg.title} for this run"
+            } else {
+                "Brought ${targetSeg.title} back!"
+            },
+            kind = FeedbackKind.STEP_SKIPPED
+        )
+        scheduleBannerClear(banner.id)
+
+        _uiState.update {
+            it.copy(
+                skippedSegmentIds = updatedSkipped,
+                savedProgressBySegmentId = updatedSaved,
+                flexSchedule = newPlan,
+                scheduleDeltaSeconds = delta,
+                feedbackBanner = banner
+            )
+        }
+        persistCurrentSession()
+        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+    }
+
+    fun addLiveSegment(segment: RoutineSegment) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        if (state.isFinished) return
+
+        val existingIds = routine.segments.map { it.segmentId }.toSet()
+        val uniqueId = if (segment.segmentId.isNotBlank() && segment.segmentId !in existingIds) {
+            segment.segmentId
+        } else {
+            "live_${java.util.UUID.randomUUID().toString().replace("-", "").take(8)}"
+        }
+        val sanitized = segment.copy(
+            segmentId = uniqueId,
+            title = segment.title.trim().take(40).ifBlank { "New Step" },
+            durationSeconds = segment.durationSeconds.coerceIn(60, 7200)
+        )
+        val updatedSegments = (routine.segments + sanitized).take(25)
+        val updatedRoutine = routine.copy(segments = updatedSegments)
+        plannedRoutineMillis = updatedRoutine.totalDurationSeconds * 1000L
+
+        val nowEpoch = System.currentTimeMillis()
+        val liveRemainingMs = if (state.isRunning) {
+            (segmentEndEpochMillis - nowEpoch).coerceAtLeast(0L)
+        } else {
+            state.remainingMillisInSegment
+        }
+        val liveRemainingSec = if (liveRemainingMs > 0L) ((liveRemainingMs + 999L) / 1000L).toInt() else 0
+        val secondsUntilDeadline = computeSecondsUntilDeadline(state.effectiveTargetEpochMillis)
+        val savedRemSecMap = buildSavedRemainingSecondsMap(state.savedProgressBySegmentId)
+
+        val newPlan = TreeGrowthEngine.computeFlexSchedule(
+            segments = updatedSegments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSegmentSeconds = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            secondsUntilTargetDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+        val delta = computeScheduleDelta(
+            segments = updatedSegments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSec = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            flexPlan = newPlan,
+            secondsUntilDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+        val banner = createBanner(
+            message = "Added ${sanitized.title} (${TreeGrowthEngine.formatDurationHuman(sanitized.effectivePlannedSeconds)})",
+            kind = FeedbackKind.STEP_UPDATED
+        )
+        scheduleBannerClear(banner.id)
+
+        _uiState.update {
+            it.copy(
+                routine = updatedRoutine,
+                hasLiveRoutineChanges = true,
+                flexSchedule = newPlan,
+                scheduleDeltaSeconds = delta,
+                feedbackBanner = banner
+            )
+        }
+        persistCurrentSession()
+        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+    }
+
+    fun reorderLiveSegment(fromIndex: Int, toIndex: Int) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        if (state.isFinished) return
+        if (fromIndex == toIndex) return
+        if (fromIndex !in routine.segments.indices || toIndex !in routine.segments.indices) return
+
+        val activeSegmentId = routine.segments.getOrNull(state.currentSegmentIndex)?.segmentId
+        val mutable = routine.segments.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+
+        val newCurrentIndex = if (activeSegmentId != null) {
+            mutable.indexOfFirst { it.segmentId == activeSegmentId }.coerceAtLeast(0)
+        } else {
+            state.currentSegmentIndex.coerceIn(0, mutable.lastIndex)
+        }
+        val updatedRoutine = routine.copy(segments = mutable)
+
+        val nowEpoch = System.currentTimeMillis()
+        val liveRemainingMs = if (state.isRunning) {
+            (segmentEndEpochMillis - nowEpoch).coerceAtLeast(0L)
+        } else {
+            state.remainingMillisInSegment
+        }
+        val liveRemainingSec = if (liveRemainingMs > 0L) ((liveRemainingMs + 999L) / 1000L).toInt() else 0
+        val secondsUntilDeadline = computeSecondsUntilDeadline(state.effectiveTargetEpochMillis)
+        val savedRemSecMap = buildSavedRemainingSecondsMap(state.savedProgressBySegmentId)
+
+        val newPlan = TreeGrowthEngine.computeFlexSchedule(
+            segments = mutable,
+            currentIndex = newCurrentIndex,
+            remainingCurrentSegmentSeconds = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            secondsUntilTargetDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+        val delta = computeScheduleDelta(
+            segments = mutable,
+            currentIndex = newCurrentIndex,
+            remainingCurrentSec = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            flexPlan = newPlan,
+            secondsUntilDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+
+        _uiState.update {
+            it.copy(
+                routine = updatedRoutine,
+                currentSegmentIndex = newCurrentIndex,
+                hasLiveRoutineChanges = true,
+                flexSchedule = newPlan,
+                scheduleDeltaSeconds = delta
+            )
+        }
+        persistCurrentSession()
+        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+    }
+
+    fun adjustSegmentDuration(segmentId: String, deltaSeconds: Int) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        val targetSeg = routine.segments.firstOrNull { it.segmentId == segmentId } ?: return
+        val currentPlanned = targetSeg.effectivePlannedSeconds
+        val desired = (currentPlanned + deltaSeconds).coerceIn(60, 7200)
+        setSegmentDurationSeconds(segmentId, desired)
+    }
+
+    fun setSegmentDurationSeconds(segmentId: String, newDurationSeconds: Int) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        if (state.isFinished) return
+
+        val targetIndex = routine.segments.indexOfFirst { it.segmentId == segmentId }
+        if (targetIndex < 0) return
+        val targetSeg = routine.segments[targetIndex]
+        val clampedDuration = newDurationSeconds.coerceIn(60, 7200)
+        val oldPlanned = targetSeg.effectivePlannedSeconds
+        val actualDeltaSec = clampedDuration - oldPlanned
+        if (actualDeltaSec == 0) return
+
+        val updatedSeg = if (targetSeg.isCountedFlex) {
+            val unitSec = (clampedDuration / targetSeg.flexUnitCount.coerceAtLeast(1)).coerceIn(30, 3600)
+            targetSeg.copy(
+                flexUnitSeconds = unitSec,
+                durationSeconds = (unitSec * targetSeg.flexUnitCount).coerceIn(60, 7200)
+            )
+        } else {
+            targetSeg.copy(durationSeconds = clampedDuration)
+        }
+
+        val updatedSegments = routine.segments.toMutableList().apply { set(targetIndex, updatedSeg) }
+        val updatedRoutine = routine.copy(segments = updatedSegments)
+        plannedRoutineMillis = updatedRoutine.totalDurationSeconds * 1000L
+
+        val actualDeltaMs = (updatedSeg.effectivePlannedSeconds - oldPlanned) * 1000L
+        val nowEpoch = System.currentTimeMillis()
+        var nextRemainingMs = state.remainingMillisInSegment
+        var nextOvertimeMs = state.overtimeMillisInSegment
+        var nextTotalMs = state.totalMillisInSegment
+        val updatedSaved = state.savedProgressBySegmentId.toMutableMap()
+
+        if (targetIndex == state.currentSegmentIndex) {
+            val newSignedRemaining = if (state.isRunning) {
+                segmentEndEpochMillis += actualDeltaMs
+                segmentEndEpochMillis - nowEpoch
+            } else {
+                (state.remainingMillisInSegment - state.overtimeMillisInSegment) + actualDeltaMs
+            }
+            if (newSignedRemaining > 0L) {
+                nextRemainingMs = newSignedRemaining
+                nextOvertimeMs = 0L
+                overtimeChimePlayedSegmentId = null
+            } else {
+                nextRemainingMs = 0L
+                nextOvertimeMs = (-newSignedRemaining).coerceAtLeast(1L)
+            }
+            nextTotalMs = (state.totalMillisInSegment + actualDeltaMs)
+                .coerceAtLeast(nextRemainingMs)
+                .coerceAtLeast(60_000L)
+        } else {
+            val saved = updatedSaved[segmentId]
+            if (saved != null) {
+                val signed = (saved.remainingMillis - saved.overtimeMillis) + actualDeltaMs
+                val newRem = signed.coerceAtLeast(0L)
+                val newOver = if (signed <= 0L) (-signed).coerceAtLeast(1L) else 0L
+                val newTot = (saved.totalMillis + actualDeltaMs).coerceAtLeast(newRem).coerceAtLeast(60_000L)
+                updatedSaved[segmentId] = saved.copy(
+                    remainingMillis = newRem,
+                    overtimeMillis = newOver,
+                    totalMillis = newTot
+                )
+            }
+        }
+
+        val liveRemainingMs = if (targetIndex == state.currentSegmentIndex) {
+            nextRemainingMs
+        } else if (state.isRunning) {
+            (segmentEndEpochMillis - nowEpoch).coerceAtLeast(0L)
+        } else {
+            state.remainingMillisInSegment
+        }
+        val liveRemainingSec = if (liveRemainingMs > 0L) ((liveRemainingMs + 999L) / 1000L).toInt() else 0
+        val secondsUntilDeadline = computeSecondsUntilDeadline(state.effectiveTargetEpochMillis)
+        val savedRemSecMap = buildSavedRemainingSecondsMap(updatedSaved)
+
+        val newPlan = TreeGrowthEngine.computeFlexSchedule(
+            segments = updatedSegments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSegmentSeconds = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            secondsUntilTargetDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+        val delta = computeScheduleDelta(
+            segments = updatedSegments,
+            currentIndex = state.currentSegmentIndex,
+            remainingCurrentSec = liveRemainingSec,
+            completedIds = state.completedSegmentIds,
+            flexPlan = newPlan,
+            secondsUntilDeadline = secondsUntilDeadline,
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
+        )
+        val banner = createBanner(
+            message = "${updatedSeg.title} set to ${TreeGrowthEngine.formatDurationHuman(updatedSeg.effectivePlannedSeconds)}",
+            kind = FeedbackKind.STEP_UPDATED
+        )
+        scheduleBannerClear(banner.id)
+
+        _uiState.update {
+            it.copy(
+                routine = updatedRoutine,
+                remainingMillisInSegment = nextRemainingMs,
+                overtimeMillisInSegment = nextOvertimeMs,
+                totalMillisInSegment = nextTotalMs,
+                savedProgressBySegmentId = updatedSaved,
+                hasLiveRoutineChanges = true,
+                flexSchedule = newPlan,
+                scheduleDeltaSeconds = delta,
+                feedbackBanner = banner
+            )
+        }
+        persistCurrentSession()
+        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+    }
+
+    fun setSaveChangesChecked(checked: Boolean) {
+        _uiState.update { it.copy(saveChangesChecked = checked) }
+    }
+
+    fun previewChime(cueKey: String) {
+        audioEngine.playCue(ChimeCue.fromKey(cueKey))
     }
 
     fun switchToSegment(targetSegmentId: String) {
@@ -359,6 +1088,7 @@ class ActiveTimerController private constructor(
         }
 
         val updatedCompleted = state.completedSegmentIds - targetSeg.segmentId
+        val updatedSkipped = state.skippedSegmentIds - targetSeg.segmentId
         val updatedOvertimeById = state.segmentOvertimeMillisById - targetSeg.segmentId
         val restoredTarget = updatedSaved.remove(targetSeg.segmentId)
         val secondsUntilDeadline = computeSecondsUntilDeadline(state.effectiveTargetEpochMillis)
@@ -408,7 +1138,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = targetRemSec,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -417,7 +1148,8 @@ class ActiveTimerController private constructor(
             completedIds = updatedCompleted,
             flexPlan = newPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
 
         val savedTimeLabel = if (currentSnapshot.isOvertime) {
@@ -444,6 +1176,7 @@ class ActiveTimerController private constructor(
                 overtimeMillisInSegment = targetOvertimeMs,
                 totalMillisInSegment = targetTotalMs,
                 completedSegmentIds = updatedCompleted,
+                skippedSegmentIds = updatedSkipped,
                 savedProgressBySegmentId = updatedSaved,
                 segmentOvertimeMillisById = updatedOvertimeById,
                 flexSchedule = newPlan,
@@ -474,6 +1207,7 @@ class ActiveTimerController private constructor(
         if (targetSeg.segmentId in state.completedSegmentIds) return
 
         val updatedCompleted = state.completedSegmentIds + targetSeg.segmentId
+        val updatedSkipped = state.skippedSegmentIds - targetSeg.segmentId
         val updatedSaved = state.savedProgressBySegmentId.toMutableMap()
         val removedSaved = updatedSaved.remove(targetSeg.segmentId)
 
@@ -498,7 +1232,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = liveRemainingSec,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -507,7 +1242,8 @@ class ActiveTimerController private constructor(
             completedIds = updatedCompleted,
             flexPlan = recomputedPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
 
         val restoredSteps = state.trimmedSegmentIds - recomputedPlan.trimmedSegmentIds - targetSeg.segmentId
@@ -539,6 +1275,7 @@ class ActiveTimerController private constructor(
         _uiState.update {
             it.copy(
                 completedSegmentIds = updatedCompleted,
+                skippedSegmentIds = updatedSkipped,
                 savedProgressBySegmentId = updatedSaved,
                 segmentOvertimeMillisById = updatedOvertimeById,
                 flexSchedule = recomputedPlan,
@@ -576,7 +1313,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = liveRemainingSec,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -585,7 +1323,8 @@ class ActiveTimerController private constructor(
             completedIds = updatedCompleted,
             flexPlan = newPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
         )
 
         val banner = createBanner(
@@ -693,6 +1432,7 @@ class ActiveTimerController private constructor(
 
         val restoredPrev = updatedSaved.remove(prevSeg.segmentId)
         val updatedCompleted = state.completedSegmentIds - prevSeg.segmentId
+        val updatedSkipped = state.skippedSegmentIds - prevSeg.segmentId
         val updatedOvertimeById = state.segmentOvertimeMillisById - prevSeg.segmentId
 
         val prevRemainingMs: Long
@@ -727,7 +1467,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = prevRemSec,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -736,7 +1477,8 @@ class ActiveTimerController private constructor(
             completedIds = updatedCompleted,
             flexPlan = newPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = updatedSkipped
         )
 
         _uiState.update {
@@ -747,6 +1489,7 @@ class ActiveTimerController private constructor(
                 overtimeMillisInSegment = prevOvertimeMs,
                 totalMillisInSegment = prevTotalMs,
                 completedSegmentIds = updatedCompleted,
+                skippedSegmentIds = updatedSkipped,
                 savedProgressBySegmentId = updatedSaved,
                 segmentOvertimeMillisById = updatedOvertimeById,
                 flexSchedule = newPlan,
@@ -781,15 +1524,16 @@ class ActiveTimerController private constructor(
 
         val repo = resolveStore()
         val ownerId = activeOwnerId
+        val childId = state.childId
         scope.launch {
             if (promoted.id.isNotBlank()) {
                 repo.updateRoutine(ownerId, promoted)
-                repo.recordRoutineCompletion(ownerId, promoted.id, state.finishedOnTime)
+                repo.recordRoutineCompletion(ownerId, promoted.id, state.finishedOnTime, childId)
             } else {
                 val created = repo.createRoutine(ownerId, promoted)
                 val newId = created.getOrNull()
                 if (!newId.isNullOrBlank()) {
-                    repo.recordRoutineCompletion(ownerId, newId, state.finishedOnTime)
+                    repo.recordRoutineCompletion(ownerId, newId, state.finishedOnTime, childId)
                 }
             }
         }
@@ -798,25 +1542,67 @@ class ActiveTimerController private constructor(
     fun exitRoutine() {
         val state = _uiState.value
         val routine = state.routine
-        if (state.isFinished && routine != null && routine.oneTime && !state.oneTimeKeptAsDaily && routine.id.isNotBlank()) {
+        if (state.isFinished && routine != null) {
             val repo = resolveStore()
             val ownerId = activeOwnerId
-            scope.launch {
-                repo.deleteRoutine(ownerId, routine.id)
+            when {
+                routine.oneTime && !state.oneTimeKeptAsDaily && routine.id.isNotBlank() -> {
+                    scope.launch {
+                        repo.deleteRoutine(ownerId, routine.id)
+                    }
+                }
+                !routine.oneTime &&
+                    state.hasLiveRoutineChanges &&
+                    state.saveChangesChecked &&
+                    !state.liveChangesSaved &&
+                    routine.id.isNotBlank() -> {
+                    scope.launch {
+                        repo.updateRoutine(ownerId, routine)
+                    }
+                }
             }
         }
-        stopRoutine()
+        stopRoutine(state.childId)
     }
 
-    fun stopRoutine() {
-        tickerJob?.cancel()
+    fun stopRoutine(targetChildId: String? = null) {
+        val childToStop = targetChildId ?: _focusedChildId.value
         bannerClearJob?.cancel()
-        pauseStartedEpochMillis = null
-        totalPausedMillis = 0L
-        sessionStore.clear()
-        _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
-        RoutineTimerService.stop(appContext)
-        RoutineNotificationHelper.cancelActiveNotification(appContext)
+
+        if (childToStop != null) {
+            childSlots.remove(childToStop)
+            if (activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
+                val repo = resolveStore()
+                val ownerId = activeOwnerId
+                scope.launch {
+                    repo.clearLiveSession(ownerId, childToStop)
+                }
+            }
+        } else {
+            childSlots.clear()
+        }
+
+        val nextActive = childSlots.values.firstOrNull { it.uiState.routine != null && !it.uiState.isFinished }
+        if (nextActive != null) {
+            loadSlotIntoFocused(nextActive)
+            refreshAllSessionsSnapshot()
+            persistAllSlotsToDisk()
+            if (childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished }) {
+                startTicker()
+            }
+            RoutineTimerService.startOrUpdate(appContext)
+        } else {
+            tickerJob?.cancel()
+            pauseStartedEpochMillis = null
+            totalPausedMillis = 0L
+            _focusedChildId.value = null
+            childSlots.clear()
+            _allSessions.value = emptyMap()
+            sessionStore.clear()
+            _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
+            RoutineTimerService.stop(appContext)
+            RoutineNotificationHelper.cancelActiveNotification(appContext)
+        }
     }
 
     private fun startTicker() {
@@ -824,42 +1610,73 @@ class ActiveTimerController private constructor(
         tickerJob = scope.launch {
             while (isActive) {
                 delay(150L)
-                val state = _uiState.value
-                val routine = state.routine ?: break
-                if (!state.isRunning || state.isFinished) continue
+                val now = System.currentTimeMillis()
 
-                val signedRemainingMs = segmentEndEpochMillis - System.currentTimeMillis()
-                val currentSeg = routine.segments.getOrNull(state.currentSegmentIndex) ?: break
-
-                if (signedRemainingMs > 0L) {
-                    val remainingSec = ((signedRemainingMs + 999L) / 1000L).toInt()
-                    if (state.totalMillisInSegment > 45_000L &&
-                        remainingSec == 30 &&
-                        warningPlayedSegmentId != currentSeg.segmentId
-                    ) {
-                        warningPlayedSegmentId = currentSeg.segmentId
-                        audioEngine.playWarningChime()
-                        persistCurrentSession()
-                    }
-                    updateTimingAndFlex(remainingMs = signedRemainingMs, overtimeMs = 0L)
-                } else {
-                    val overtimeMs = (-signedRemainingMs).coerceAtLeast(1L)
-                    var overtimeBanner: TimerFeedbackBanner? = null
-                    if (overtimeChimePlayedSegmentId != currentSeg.segmentId) {
-                        overtimeChimePlayedSegmentId = currentSeg.segmentId
-                        audioEngine.playOvertimeStartChime()
-                        overtimeBanner = createBanner(
-                            message = "Time's up for ${currentSeg.title} — tap All Done when ready!",
-                            kind = FeedbackKind.OVERTIME_STARTED
-                        )
-                        scheduleBannerClear(overtimeBanner.id)
-                        persistCurrentSession()
-                    }
-                    updateTimingAndFlex(
-                        remainingMs = 0L,
-                        overtimeMs = overtimeMs,
-                        fallbackBanner = overtimeBanner
+                // 1. Tick background running child slots so switcher pills & Home banners stay live
+                val focusedId = _focusedChildId.value
+                var backgroundChanged = false
+                for (slot in childSlots.values) {
+                    if (slot.childId == focusedId) continue
+                    val slotState = slot.uiState
+                    if (slotState.routine == null || !slotState.isRunning || slotState.isFinished) continue
+                    val signed = slot.segmentEndEpochMillis - now
+                    val rem = signed.coerceAtLeast(0L)
+                    val over = if (signed <= 0L) (-signed).coerceAtLeast(1L) else 0L
+                    slot.uiState = slotState.copy(
+                        remainingMillisInSegment = rem,
+                        overtimeMillisInSegment = over
                     )
+                    backgroundChanged = true
+                }
+
+                // 2. Tick the focused child slot
+                val state = _uiState.value
+                val routine = state.routine
+                if (routine != null && state.isRunning && !state.isFinished) {
+                    val signedRemainingMs = segmentEndEpochMillis - now
+                    val currentSeg = routine.segments.getOrNull(state.currentSegmentIndex)
+                    if (currentSeg != null) {
+                        if (signedRemainingMs > 0L) {
+                            val remainingSec = ((signedRemainingMs + 999L) / 1000L).toInt()
+                            if (state.totalMillisInSegment > 45_000L &&
+                                remainingSec == 30 &&
+                                warningPlayedSegmentId != currentSeg.segmentId
+                            ) {
+                                warningPlayedSegmentId = currentSeg.segmentId
+                                audioEngine.playWarningChime()
+                                persistCurrentSession(publishLive = false)
+                            }
+                            updateTimingAndFlex(remainingMs = signedRemainingMs, overtimeMs = 0L)
+                        } else {
+                            val overtimeMs = (-signedRemainingMs).coerceAtLeast(1L)
+                            var overtimeBanner: TimerFeedbackBanner? = null
+                            if (overtimeChimePlayedSegmentId != currentSeg.segmentId) {
+                                overtimeChimePlayedSegmentId = currentSeg.segmentId
+                                audioEngine.playOvertimeStartChime()
+                                overtimeBanner = createBanner(
+                                    message = "Time's up for ${currentSeg.title} — tap All Done when ready!",
+                                    kind = FeedbackKind.OVERTIME_STARTED
+                                )
+                                scheduleBannerClear(overtimeBanner.id)
+                                persistCurrentSession(publishLive = false)
+                            }
+                            updateTimingAndFlex(
+                                remainingMs = 0L,
+                                overtimeMs = overtimeMs,
+                                fallbackBanner = overtimeBanner
+                            )
+                        }
+                    }
+                    backgroundChanged = true
+                }
+
+                if (backgroundChanged) {
+                    refreshAllSessionsSnapshot()
+                }
+                if (childSlots.values.none { it.uiState.isRunning && !it.uiState.isFinished } &&
+                    !(state.isRunning && !state.isFinished)
+                ) {
+                    break
                 }
             }
         }
@@ -882,7 +1699,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = remainingSec,
             completedIds = state.completedSegmentIds,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -891,7 +1709,8 @@ class ActiveTimerController private constructor(
             completedIds = state.completedSegmentIds,
             flexPlan = newPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMap
+            savedRemainingSecondsById = savedRemSecMap,
+            skippedIds = state.skippedSegmentIds
         )
 
         val oldPlan = state.flexSchedule
@@ -997,7 +1816,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = 0,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMapBeforeNext
+            savedRemainingSecondsById = savedRemSecMapBeforeNext,
+            skippedIds = state.skippedSegmentIds
         )
 
         val restoredSteps = state.trimmedSegmentIds - recomputedPlan.trimmedSegmentIds
@@ -1010,7 +1830,8 @@ class ActiveTimerController private constructor(
         val nextIndex = TreeGrowthEngine.findEarliestUnfinishedIndex(
             segments = routine.segments,
             completedIds = updatedCompleted,
-            trimmedIds = recomputedPlan.trimmedSegmentIds
+            trimmedIds = recomputedPlan.trimmedSegmentIds,
+            skippedIds = state.skippedSegmentIds
         )
 
         if (nextIndex == null) {
@@ -1073,7 +1894,8 @@ class ActiveTimerController private constructor(
             remainingCurrentSegmentSeconds = nextRemSec,
             completedIds = updatedCompleted,
             secondsUntilTargetDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMapAfterNext
+            savedRemainingSecondsById = savedRemSecMapAfterNext,
+            skippedIds = state.skippedSegmentIds
         )
         val delta = computeScheduleDelta(
             segments = routine.segments,
@@ -1082,7 +1904,8 @@ class ActiveTimerController private constructor(
             completedIds = updatedCompleted,
             flexPlan = finalPlan,
             secondsUntilDeadline = secondsUntilDeadline,
-            savedRemainingSecondsById = savedRemSecMapAfterNext
+            savedRemainingSecondsById = savedRemSecMapAfterNext,
+            skippedIds = state.skippedSegmentIds
         )
 
         val banner = when {
@@ -1158,11 +1981,8 @@ class ActiveTimerController private constructor(
         val newTotalCompletions = priorTree.totalCompletions + 1
         val afterTree = TreeGrowthEngine.evaluate(newTotalOnTime, newTotalCompletions)
         val leveledUp = onTime && afterTree.stage != priorTree.stage
-
-        // Clear active session immediately so rebooting won't resurrect a finished routine
-        sessionStore.clear()
-        RoutineTimerService.stop(appContext)
-        RoutineNotificationHelper.cancelActiveNotification(appContext)
+        val finishedChildId = _uiState.value.childId
+        val finishedChildName = _uiState.value.childName
 
         _uiState.update {
             it.copy(
@@ -1178,9 +1998,31 @@ class ActiveTimerController private constructor(
                 starBurstCounter = it.starBurstCounter + 1,
                 updatedTreeState = afterTree,
                 leveledUpTree = leveledUp,
-                updatedRoutineOnTimeCount = routine.onTimeCompletions + if (onTime) 1 else 0,
+                updatedRoutineOnTimeCount = routine.onTimeCountFor(finishedChildId) + if (onTime) 1 else 0,
                 feedbackBanner = null
             )
+        }
+
+        // Update slot & publish terminal finished state to other caregivers via Pro Live Sync
+        saveFocusedIntoSlot()
+        publishFocusedLiveSessionIfEnabled()
+        // Remove finished child from persisted disk sessions so reboot won't resurrect it
+        persistAllSlotsToDisk()
+        refreshAllSessionsSnapshot()
+
+        if (childSlots.values.none { it.uiState.routine != null && !it.uiState.isFinished }) {
+            RoutineTimerService.stop(appContext)
+            RoutineNotificationHelper.cancelActiveNotification(appContext)
+        } else {
+            val another = childSlots.values.firstOrNull { it.uiState.routine != null && !it.uiState.isFinished }
+            if (another != null) {
+                RoutineNotificationHelper.postOrUpdateDirect(
+                    context = appContext,
+                    state = another.uiState,
+                    segmentEndEpochMillis = another.segmentEndEpochMillis,
+                    otherActiveCount = (childSlots.values.count { !it.uiState.isFinished } - 1).coerceAtLeast(0)
+                )
+            }
         }
 
         audioEngine.playRoutineCelebration(onTime)
@@ -1188,7 +2030,8 @@ class ActiveTimerController private constructor(
             RoutineNotificationHelper.postCompletionNotification(
                 context = appContext,
                 routineTitle = routine.title,
-                finishedOnTime = onTime
+                finishedOnTime = onTime,
+                childName = finishedChildName
             )
         }
 
@@ -1199,7 +2042,8 @@ class ActiveTimerController private constructor(
                 val result = repo.recordRoutineCompletion(
                     userId = ownerId,
                     routineId = routine.id,
-                    finishedOnTime = onTime
+                    finishedOnTime = onTime,
+                    childId = finishedChildId
                 )
                 if (result.isFailure) {
                     _uiState.update {
@@ -1222,42 +2066,107 @@ class ActiveTimerController private constructor(
         return resolved
     }
 
-    private fun persistCurrentSession() {
-        val state = _uiState.value
-        val routine = state.routine
-        if (routine == null || state.isFinished || activeOwnerId.isBlank()) {
-            sessionStore.clear()
+    private fun persistCurrentSession(publishLive: Boolean = true) {
+        saveFocusedIntoSlot()
+        refreshAllSessionsSnapshot()
+        persistAllSlotsToDisk()
+        if (publishLive) {
+            publishFocusedLiveSessionIfEnabled()
+        }
+    }
+
+    private fun publishFocusedLiveSessionIfEnabled() {
+        if (!activeIsCloudMode || activeOwnerId.isBlank() || !_isLiveSyncEnabled.value) return
+        val focusedId = _focusedChildId.value ?: return
+        val slot = childSlots[focusedId] ?: return
+        if (slot.uiState.routine == null) return
+
+        val nextRev = maxOf(slot.revision, lastKnownRevisionByChild[focusedId] ?: 0L) + 1L
+        slot.revision = nextRev
+        currentRevision = nextRev
+        lastKnownRevisionByChild[focusedId] = nextRev
+
+        val liveDoc = LiveTimerSyncBridge.toLiveSession(
+            slot = slot,
+            deviceId = localDeviceId,
+            caregiverName = activeCaregiverName
+        ) ?: return
+        val repo = resolveStore()
+        val ownerId = activeOwnerId
+        scope.launch {
+            val result = repo.publishLiveSession(ownerId, liveDoc)
+            if (result.isFailure) {
+                val err = result.exceptionOrNull()
+                Log.w(TAG, "Failed to publish live timer session for child=$focusedId", err)
+                SyncDiagnosticsLogger.error(
+                    category = SyncLogCategory.LIVE_TIMER,
+                    action = "publish_live_session_failed",
+                    message = err?.message ?: "Live timer publish failed for child=$focusedId (rev=$nextRev)",
+                    errorCode = err?.javaClass?.simpleName
+                )
+            }
+        }
+    }
+
+    private fun persistAllSlotsToDisk() {
+        if (activeOwnerId.isBlank()) {
+            ioScope.launch {
+                diskWriteMutex.withLock {
+                    runCatching { sessionStore.clear() }
+                        .onFailure { Log.w(TAG, "Could not clear active timer sessions", it) }
+                }
+            }
             return
         }
-        try {
-            val snapshot = PersistedTimerSession(
-                routine = routine,
-                currentSegmentIndex = state.currentSegmentIndex,
-                currentSegmentActiveItemCount = state.currentSegmentActiveItemCount,
-                totalMillisInSegment = state.totalMillisInSegment,
-                segmentEndEpochMillis = segmentEndEpochMillis,
-                pausedRemainingMillis = state.remainingMillisInSegment,
-                pausedOvertimeMillis = state.overtimeMillisInSegment,
-                isRunning = state.isRunning,
-                isMuted = state.isMuted,
-                routineStartEpochMillis = routineStartEpochMillis,
-                pauseStartedEpochMillis = pauseStartedEpochMillis,
-                totalPausedMillis = totalPausedMillis,
-                effectiveTargetEpochMillis = state.effectiveTargetEpochMillis,
-                completedSegmentIds = state.completedSegmentIds,
-                savedProgressBySegmentId = state.savedProgressBySegmentId,
-                segmentOvertimeMillisById = state.segmentOvertimeMillisById,
-                warningPlayedSegmentId = warningPlayedSegmentId,
-                overtimeChimePlayedSegmentId = overtimeChimePlayedSegmentId,
-                priorTreeOnTime = state.previousTreeState.totalOnTimeCompletions,
-                priorTreeTotal = state.previousTreeState.totalCompletions,
-                sessionOwnerId = activeOwnerId,
-                isCloudMode = activeIsCloudMode,
-                savedAtEpochMillis = System.currentTimeMillis()
-            )
-            sessionStore.save(snapshot)
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not persist active timer session", e)
+        val focusedIdSnapshot = _focusedChildId.value
+        val activePersisted = childSlots.values
+            .filter { it.uiState.routine != null && !it.uiState.isFinished }
+            .mapNotNull { slot ->
+                val routine = slot.uiState.routine ?: return@mapNotNull null
+                PersistedTimerSession(
+                    childId = slot.childId,
+                    childName = slot.childName,
+                    childColorKey = slot.childColorKey,
+                    routine = routine,
+                    currentSegmentIndex = slot.uiState.currentSegmentIndex,
+                    currentSegmentActiveItemCount = slot.uiState.currentSegmentActiveItemCount,
+                    totalMillisInSegment = slot.uiState.totalMillisInSegment,
+                    segmentEndEpochMillis = slot.segmentEndEpochMillis,
+                    pausedRemainingMillis = slot.uiState.remainingMillisInSegment,
+                    pausedOvertimeMillis = slot.uiState.overtimeMillisInSegment,
+                    isRunning = slot.uiState.isRunning,
+                    isMuted = slot.uiState.isMuted,
+                    routineStartEpochMillis = slot.routineStartEpochMillis,
+                    pauseStartedEpochMillis = slot.pauseStartedEpochMillis,
+                    totalPausedMillis = slot.totalPausedMillis,
+                    effectiveTargetEpochMillis = slot.uiState.effectiveTargetEpochMillis,
+                    completedSegmentIds = slot.uiState.completedSegmentIds,
+                    skippedSegmentIds = slot.uiState.skippedSegmentIds,
+                    hasLiveRoutineChanges = slot.uiState.hasLiveRoutineChanges,
+                    savedProgressBySegmentId = slot.uiState.savedProgressBySegmentId,
+                    segmentOvertimeMillisById = slot.uiState.segmentOvertimeMillisById,
+                    warningPlayedSegmentId = slot.warningPlayedSegmentId,
+                    overtimeChimePlayedSegmentId = slot.overtimeChimePlayedSegmentId,
+                    priorTreeOnTime = slot.uiState.previousTreeState.totalOnTimeCompletions,
+                    priorTreeTotal = slot.uiState.previousTreeState.totalCompletions,
+                    sessionOwnerId = activeOwnerId,
+                    isCloudMode = activeIsCloudMode,
+                    revision = slot.revision,
+                    savedAtEpochMillis = System.currentTimeMillis()
+                )
+            }
+        ioScope.launch {
+            diskWriteMutex.withLock {
+                try {
+                    if (activePersisted.isEmpty()) {
+                        sessionStore.clear()
+                    } else {
+                        sessionStore.saveAll(focusedIdSnapshot, activePersisted)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not persist active timer sessions", e)
+                }
+            }
         }
     }
 
@@ -1334,13 +2243,15 @@ class ActiveTimerController private constructor(
         completedIds: Set<String>,
         flexPlan: FlexSchedulePlan,
         secondsUntilDeadline: Int?,
-        savedRemainingSecondsById: Map<String, Int>
+        savedRemainingSecondsById: Map<String, Int>,
+        skippedIds: Set<String> = emptySet()
     ): Int? {
         if (secondsUntilDeadline == null) return null
         val otherUnfinished = segments.indices
             .filter { idx ->
                 idx != currentIndex &&
                     segments[idx].segmentId !in completedIds &&
+                    segments[idx].segmentId !in skippedIds &&
                     segments[idx].segmentId !in flexPlan.trimmedSegmentIds
             }
             .sumOf { idx ->

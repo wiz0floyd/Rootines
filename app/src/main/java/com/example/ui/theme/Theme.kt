@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 @Immutable
 data class SketchbookExtraColors(
     val isDark: Boolean,
+    val isChristmas: Boolean = false,
     val paperBackground: Color,
     val paperWarm: Color,
     val pencilGrain: Color,
@@ -23,12 +24,21 @@ data class SketchbookExtraColors(
     val starGold: Color,
     val starStroke: Color,
     val barkBrown: Color,
-    val trimmedStroke: Color
+    val trimmedStroke: Color,
+    val hollyRed: Color = XmasHollyLight,
+    val snowColor: Color = Color(0xFFFFFFFF),
+    val holidayLights: List<Color> = listOf(
+        Color(0xFFE03E3E),
+        Color(0xFFF4BE37),
+        Color(0xFF45B869),
+        Color(0xFF5AB8EE)
+    )
 )
 
 val LocalSketchbookColors = staticCompositionLocalOf {
     SketchbookExtraColors(
         isDark = false,
+        isChristmas = false,
         paperBackground = SketchPaperLight,
         paperWarm = SketchPaperWarm,
         pencilGrain = Color(0x168B5E3C),
@@ -94,6 +104,60 @@ private val DarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD5)
 )
 
+private val ChristmasLightColorScheme = lightColorScheme(
+    primary = XmasPineLight,
+    onPrimary = Color(0xFFFFFDF9),
+    primaryContainer = XmasPineContainerLight,
+    onPrimaryContainer = Color(0xFF0E3B23),
+    secondary = XmasHollyLight,
+    onSecondary = Color(0xFFFFFDF9),
+    secondaryContainer = XmasHollyContainerLight,
+    onSecondaryContainer = Color(0xFF5C1515),
+    tertiary = XmasGoldLight,
+    onTertiary = Color(0xFF2E2004),
+    tertiaryContainer = XmasGoldContainerLight,
+    onTertiaryContainer = Color(0xFF473204),
+    background = XmasPaperLight,
+    onBackground = GraphiteInkLight,
+    surface = XmasCardLight,
+    onSurface = GraphiteInkLight,
+    surfaceVariant = XmasPaperWarmLight,
+    onSurfaceVariant = GraphiteMutedLight,
+    outline = XmasOutlineLight,
+    outlineVariant = Color(0xFFE3D8C5),
+    error = Color(0xFFC63A3A),
+    onError = Color(0xFFFFFDF9),
+    errorContainer = Color(0xFFFDE2E2),
+    onErrorContainer = Color(0xFF5C1515)
+)
+
+private val ChristmasDarkColorScheme = darkColorScheme(
+    primary = XmasPineDark,
+    onPrimary = Color(0xFF0A2917),
+    primaryContainer = XmasPineContainerDark,
+    onPrimaryContainer = Color(0xFFC6F5D7),
+    secondary = XmasHollyDark,
+    onSecondary = Color(0xFF3D0E10),
+    secondaryContainer = XmasHollyContainerDark,
+    onSecondaryContainer = Color(0xFFFFD8D8),
+    tertiary = XmasGoldDark,
+    onTertiary = Color(0xFF2B2004),
+    tertiaryContainer = XmasGoldContainerDark,
+    onTertiaryContainer = Color(0xFFFFECC0),
+    background = XmasPaperDark,
+    onBackground = XmasChalkDark,
+    surface = XmasCardDark,
+    onSurface = XmasChalkDark,
+    surfaceVariant = XmasPaperWarmDark,
+    onSurfaceVariant = XmasChalkMutedDark,
+    outline = XmasOutlineDark,
+    outlineVariant = Color(0xFF2B3F38),
+    error = Color(0xFFFF867A),
+    onError = Color(0xFF450E0A),
+    errorContainer = Color(0xFF56211E),
+    onErrorContainer = Color(0xFFFFDAD5)
+)
+
 private val RootinesShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
@@ -105,12 +169,59 @@ private val RootinesShapes = Shapes(
 @Composable
 fun RootinesTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    christmasTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val extras = if (darkTheme) {
-        SketchbookExtraColors(
+    val colorScheme = when {
+        christmasTheme && darkTheme -> ChristmasDarkColorScheme
+        christmasTheme -> ChristmasLightColorScheme
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
+    val extras = when {
+        christmasTheme && darkTheme -> SketchbookExtraColors(
             isDark = true,
+            isChristmas = true,
+            paperBackground = XmasPaperDark,
+            paperWarm = XmasPaperWarmDark,
+            pencilGrain = Color(0x18F8F5EC),
+            vineGreen = XmasPineDark,
+            starGold = XmasGoldDark,
+            starStroke = Color(0xFFD99E1F),
+            barkBrown = Color(0xFFD39D73),
+            trimmedStroke = Color(0xFF6B8078),
+            hollyRed = XmasHollyDark,
+            snowColor = Color(0xFFEDF7F5),
+            holidayLights = listOf(
+                Color(0xFFFF6B6B),
+                Color(0xFFFFD863),
+                Color(0xFF6CE09A),
+                Color(0xFF7AD3FF)
+            )
+        )
+        christmasTheme -> SketchbookExtraColors(
+            isDark = false,
+            isChristmas = true,
+            paperBackground = XmasPaperLight,
+            paperWarm = XmasPaperWarmLight,
+            pencilGrain = Color(0x142A543E),
+            vineGreen = XmasPineLight,
+            starGold = Color(0xFFF5C131),
+            starStroke = Color(0xFFB87F10),
+            barkBrown = Color(0xFF7D5337),
+            trimmedStroke = Color(0xFFA6A096),
+            hollyRed = XmasHollyLight,
+            snowColor = Color(0xFFFFFFFF),
+            holidayLights = listOf(
+                Color(0xFFD93838),
+                Color(0xFFECA81A),
+                Color(0xFF2B8C52),
+                Color(0xFF3E9AD4)
+            )
+        )
+        darkTheme -> SketchbookExtraColors(
+            isDark = true,
+            isChristmas = false,
             paperBackground = SketchPaperDark,
             paperWarm = SketchPaperWarmDark,
             pencilGrain = Color(0x18F7F2E7),
@@ -120,9 +231,9 @@ fun RootinesTheme(
             barkBrown = CozyBarkDark,
             trimmedStroke = Color(0xFF6B708C)
         )
-    } else {
-        SketchbookExtraColors(
+        else -> SketchbookExtraColors(
             isDark = false,
+            isChristmas = false,
             paperBackground = SketchPaperLight,
             paperWarm = SketchPaperWarm,
             pencilGrain = Color(0x168B5E3C),

@@ -94,6 +94,15 @@ Run unit and Robolectric tests:
 gradle :app:testDebugUnitTest
 ```
 
+### Development Workflow (TDD)
+
+All feature development follows strict Test-Driven Development:
+1. **Clear & Testable AC Gate**: No task may begin until its acceptance criteria are clear, unambiguous, and testable.
+2. **Red-First Commit**: A failing test for the acceptance criteria must be written, verified failing, and committed before any feature implementation begins.
+3. **Green & Refactor**: Implement the feature until all tests pass, then refactor while keeping the suite green.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for full guidelines and templates.
+
 ---
 
 ## License

@@ -10,50 +10,61 @@ enum class TreeStage(
     val subtitle: String,
     val minOnTimeCompletions: Int,
     val nextMilestone: Int?,
-    @DrawableRes val illustrationRes: Int
+    @DrawableRes val illustrationRes: Int,
+    @DrawableRes val christmasIllustrationRes: Int
 ) {
     TINY_SEED(
         title = "Tiny Sprout",
         subtitle = "Finish your first routine on time to grow!",
         minOnTimeCompletions = 0,
         nextMilestone = 1,
-        illustrationRes = R.drawable.img_tree_sprout_1795998646369
+        illustrationRes = R.drawable.img_tree_sprout_1795998646369,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_sprout_1796220470107
     ),
     LITTLE_SPROUT(
         title = "Little Sprout",
         subtitle = "Your roots are taking hold!",
         minOnTimeCompletions = 1,
         nextMilestone = 3,
-        illustrationRes = R.drawable.img_tree_sprout_1795998646369
+        illustrationRes = R.drawable.img_tree_sprout_1795998646369,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_sprout_1796220470107
     ),
     HAPPY_SAPLING(
         title = "Happy Sapling",
         subtitle = "Fresh green branches are reaching up!",
         minOnTimeCompletions = 3,
         nextMilestone = 6,
-        illustrationRes = R.drawable.img_tree_sapling_1795998645996
+        illustrationRes = R.drawable.img_tree_sapling_1795998645996,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_sapling_1796220471330
     ),
     LEAFY_TREE(
         title = "Leafy Tree",
         subtitle = "So many blossoms and sunny leaves!",
         minOnTimeCompletions = 6,
         nextMilestone = 11,
-        illustrationRes = R.drawable.img_tree_sapling_1795998645996
+        illustrationRes = R.drawable.img_tree_sapling_1795998645996,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_sapling_1796220471330
     ),
     BLOOMING_ORCHARD(
         title = "Blooming Tree",
         subtitle = "Golden stars are twinkling in your canopy!",
         minOnTimeCompletions = 11,
         nextMilestone = 20,
-        illustrationRes = R.drawable.img_tree_blooming_1795998647476
+        illustrationRes = R.drawable.img_tree_blooming_1795998647476,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_blooming_1796220470936
     ),
     STARLIGHT_TREE(
         title = "Mighty Starlight Tree",
         subtitle = "A storybook tree full of on-time magic!",
         minOnTimeCompletions = 20,
         nextMilestone = null,
-        illustrationRes = R.drawable.img_tree_blooming_1795998647476
-    )
+        illustrationRes = R.drawable.img_tree_blooming_1795998647476,
+        christmasIllustrationRes = R.drawable.img_xmas_tree_blooming_1796220470936
+    );
+
+    @DrawableRes
+    fun illustrationFor(isChristmas: Boolean): Int =
+        if (isChristmas) christmasIllustrationRes else illustrationRes
 }
 
 data class TreeGrowthState(
@@ -130,7 +141,8 @@ object TreeGrowthEngine {
         remainingCurrentSegmentSeconds: Int,
         completedIds: Set<String>,
         secondsUntilTargetDeadline: Int?,
-        savedRemainingSecondsById: Map<String, Int> = emptyMap()
+        savedRemainingSecondsById: Map<String, Int> = emptyMap(),
+        skippedIds: Set<String> = emptySet()
     ): FlexSchedulePlan {
         if (segments.isEmpty()) return FlexSchedulePlan()
 
@@ -138,6 +150,7 @@ object TreeGrowthEngine {
             .filter { idx ->
                 idx != currentIndex &&
                     segments[idx].segmentId !in completedIds &&
+                    segments[idx].segmentId !in skippedIds &&
                     segments[idx].flexible
             }
             .map { segments[it] }
@@ -160,6 +173,7 @@ object TreeGrowthEngine {
                 .filter { idx ->
                     idx != currentIndex &&
                         segments[idx].segmentId !in completedIds &&
+                        segments[idx].segmentId !in skippedIds &&
                         !segments[idx].flexible
                 }
                 .sumOf { idx ->
@@ -360,10 +374,11 @@ object TreeGrowthEngine {
     fun findEarliestUnfinishedIndex(
         segments: List<RoutineSegment>,
         completedIds: Set<String>,
-        trimmedIds: Set<String>
+        trimmedIds: Set<String>,
+        skippedIds: Set<String> = emptySet()
     ): Int? = segments.indices.firstOrNull { idx ->
         val id = segments[idx].segmentId
-        id !in completedIds && id !in trimmedIds
+        id !in completedIds && id !in trimmedIds && id !in skippedIds
     }
 
     /**
@@ -375,14 +390,16 @@ object TreeGrowthEngine {
         remainingCurrentSegmentSeconds: Int,
         completedIds: Set<String>,
         secondsUntilTargetDeadline: Int?,
-        savedRemainingSecondsById: Map<String, Int> = emptyMap()
+        savedRemainingSecondsById: Map<String, Int> = emptyMap(),
+        skippedIds: Set<String> = emptySet()
     ): Set<String> = computeFlexSchedule(
         segments = segments,
         currentIndex = currentIndex,
         remainingCurrentSegmentSeconds = remainingCurrentSegmentSeconds,
         completedIds = completedIds,
         secondsUntilTargetDeadline = secondsUntilTargetDeadline,
-        savedRemainingSecondsById = savedRemainingSecondsById
+        savedRemainingSecondsById = savedRemainingSecondsById,
+        skippedIds = skippedIds
     ).trimmedSegmentIds
 
     fun formatDurationMinutesSeconds(totalSeconds: Int): String {

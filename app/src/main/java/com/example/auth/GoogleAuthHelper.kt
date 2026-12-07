@@ -10,6 +10,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.SyncDiagnosticsLogger
+import com.example.data.SyncLogCategory
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -67,11 +69,22 @@ fun attemptAutoSignIn(
                 Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
+                val user = Firebase.auth.currentUser
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.AUTH,
+                    action = "auto_sign_in_ok",
+                    message = "Auto signed in (uid=${SyncDiagnosticsLogger.shortUid(user?.uid)}, account=${SyncDiagnosticsLogger.maskEmail(user?.email)})"
+                )
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.AUTH,
+                action = "auto_sign_in_skipped",
+                message = "Silent sign-in unavailable (${e.javaClass.simpleName})"
+            )
             onUnauthenticated()
         }
     }
@@ -88,6 +101,11 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
+        SyncDiagnosticsLogger.error(
+            category = SyncLogCategory.AUTH,
+            action = "google_sign_in_config_missing",
+            message = "default_web_client_id string resource not found"
+        )
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
@@ -101,6 +119,11 @@ fun onGoogleSignInClicked(
         .build()
 
     scope.launch {
+        SyncDiagnosticsLogger.info(
+            category = SyncLogCategory.AUTH,
+            action = "google_sign_in_start",
+            message = "Starting Google Sign-In flow"
+        )
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -108,15 +131,37 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
+                val user = Firebase.auth.currentUser
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.AUTH,
+                    action = "google_sign_in_ok",
+                    message = "Google Sign-In succeeded (uid=${SyncDiagnosticsLogger.shortUid(user?.uid)}, account=${SyncDiagnosticsLogger.maskEmail(user?.email)})"
+                )
                 onAuthSuccess()
             } else {
+                SyncDiagnosticsLogger.warn(
+                    category = SyncLogCategory.AUTH,
+                    action = "google_sign_in_unexpected_cred",
+                    message = "Unexpected credential type: ${cred.type}"
+                )
                 onAuthError("Unexpected credential type received.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.AUTH,
+                action = "google_sign_in_cancelled",
+                message = "User dismissed Google Sign-In prompt"
+            )
             onAuthCancelled()
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
+            SyncDiagnosticsLogger.error(
+                category = SyncLogCategory.AUTH,
+                action = "google_sign_in_failed",
+                message = e.localizedMessage ?: "Sign in failed",
+                errorCode = e.javaClass.simpleName
+            )
             onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
         }
     }
@@ -129,12 +174,18 @@ fun signOut(
 ) {
     scope.launch {
         withContext(NonCancellable) {
+            val prevUid = SyncDiagnosticsLogger.shortUid(Firebase.auth.currentUser?.uid)
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
                 Firebase.auth.signOut()
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.AUTH,
+                    action = "sign_out",
+                    message = "Signed out from Google account (prevUid=$prevUid)"
+                )
                 onSignOutComplete()
             }
         }

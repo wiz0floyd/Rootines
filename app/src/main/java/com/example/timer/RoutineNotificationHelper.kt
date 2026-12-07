@@ -23,7 +23,8 @@ import com.example.viewmodel.ActiveTimerUiState
 
 /**
  * Builds and manages the live ongoing notification for the active routine step card,
- * including Android 16 (API 36) Live Update ProgressStyle promotion and clean API 24-35 fallback.
+ * including child name attribution, simultaneous-child indicator, Android 16 (API 36)
+ * Live Update ProgressStyle promotion, and clean API 24-35 fallback.
  */
 object RoutineNotificationHelper {
 
@@ -43,8 +44,6 @@ object RoutineNotificationHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-        // Use IMPORTANCE_DEFAULT with silent sound/vibration so Android 16 promoted Live Updates
-        // stay eligible without buzzing on every tick.
         if (nm.getNotificationChannel(CHANNEL_ACTIVE_TIMER) == null) {
             val activeChannel = NotificationChannel(
                 CHANNEL_ACTIVE_TIMER,
@@ -87,7 +86,8 @@ object RoutineNotificationHelper {
     fun buildActiveNotification(
         context: Context,
         state: ActiveTimerUiState,
-        segmentEndEpochMillis: Long
+        segmentEndEpochMillis: Long,
+        otherActiveCount: Int = 0
     ): Notification {
         ensureChannels(context)
 
@@ -95,6 +95,7 @@ object RoutineNotificationHelper {
         val segment = state.currentSegment
         val stepTitle = segment?.title ?: routine?.title ?: context.getString(R.string.app_name)
         val routineTitle = routine?.title ?: context.getString(R.string.app_name)
+        val childPrefix = state.childName.trim().takeIf { it.isNotEmpty() && it != "Kiddo" }?.let { "$it · " } ?: ""
         val swatch = if (state.isOvertime) {
             PencilBox.Coral
         } else {
@@ -108,13 +109,14 @@ object RoutineNotificationHelper {
             else -> TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)
         }
         val contentTitle = when {
-            state.isOvertime && state.isRunning -> "$stepTitle · $timeText over"
-            state.isOvertime && !state.isRunning -> "$stepTitle · Paused ($timeText over)"
-            !state.isRunning -> "$stepTitle · Paused ($timeText)"
-            else -> "$stepTitle · $timeText"
+            state.isOvertime && state.isRunning -> "$childPrefix$stepTitle · $timeText over"
+            state.isOvertime && !state.isRunning -> "$childPrefix$stepTitle · Paused ($timeText over)"
+            !state.isRunning -> "$childPrefix$stepTitle · Paused ($timeText)"
+            else -> "$childPrefix$stepTitle · $timeText"
         }
         val stepNumber = (state.completedStepsCount + 1).coerceAtMost(state.activeTotalStepsCount)
-        val contentText = "Step $stepNumber of ${state.activeTotalStepsCount} · $routineTitle"
+        val extraSuffix = if (otherActiveCount > 0) " · +$otherActiveCount other" else ""
+        val contentText = "Step $stepNumber of ${state.activeTotalStepsCount} · $routineTitle$extraSuffix"
         val shortChipText = if (!state.isRunning) {
             "Paused"
         } else {
@@ -230,8 +232,8 @@ object RoutineNotificationHelper {
             .setColor(accentColorInt)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_PROGRESS)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent)
             .setStyle(progressStyle)
             .setRequestPromotedOngoing(true)
@@ -249,14 +251,20 @@ object RoutineNotificationHelper {
     fun postOrUpdateDirect(
         context: Context,
         state: ActiveTimerUiState,
-        segmentEndEpochMillis: Long
+        segmentEndEpochMillis: Long,
+        otherActiveCount: Int = 0
     ) {
         if (!canPostNotifications(context)) return
         if (state.routine == null || state.isFinished) {
             cancelActiveNotification(context)
             return
         }
-        val notification = buildActiveNotification(context, state, segmentEndEpochMillis)
+        val notification = buildActiveNotification(
+            context = context,
+            state = state,
+            segmentEndEpochMillis = segmentEndEpochMillis,
+            otherActiveCount = otherActiveCount
+        )
         NotificationManagerCompat.from(context).notify(ACTIVE_NOTIFICATION_ID, notification)
     }
 
@@ -268,7 +276,8 @@ object RoutineNotificationHelper {
     fun postCompletionNotification(
         context: Context,
         routineTitle: String,
-        finishedOnTime: Boolean
+        finishedOnTime: Boolean,
+        childName: String? = null
     ) {
         if (!canPostNotifications(context)) return
         ensureChannels(context)
@@ -280,14 +289,17 @@ object RoutineNotificationHelper {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val subject = childName?.trim()?.takeIf { it.isNotEmpty() && it != "Kiddo" }?.let { "$it's tree" }
+            ?: "Your tree"
         val body = if (finishedOnTime) {
-            "All steps finished right on time — your tree earned a star!"
+            "All steps finished right on time — $subject earned a star!"
         } else {
             "All steps complete — great job finishing together!"
         }
+        val titlePrefix = childName?.trim()?.takeIf { it.isNotEmpty() && it != "Kiddo" }?.let { "$it · " } ?: ""
         val notification = NotificationCompat.Builder(context, CHANNEL_ROUTINE_COMPLETE)
             .setSmallIcon(R.drawable.ic_notif_rootines)
-            .setContentTitle("$routineTitle Complete!")
+            .setContentTitle("$titlePrefix$routineTitle Complete!")
             .setContentText(body)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

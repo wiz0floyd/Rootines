@@ -3,20 +3,27 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ChildProfile
 import com.example.data.CloudSyncStatus
 import com.example.data.CustomSketchIcon
+import com.example.data.Household
 import com.example.data.Routine
 import com.example.data.RoutineStore
+import com.example.data.SyncCheckReport
+import com.example.data.SyncDiagnosticsLogger
+import com.example.data.SyncLogEntry
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -29,9 +36,11 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RoutineListViewModel(
     private val repository: RoutineStore,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val userDisplayName: String? = null
 ) : ViewModel() {
 
     private var hasAttemptedSeed = false
@@ -41,6 +50,29 @@ class RoutineListViewModel(
 
     private val _isManualSyncing = MutableStateFlow(false)
     val isManualSyncing: StateFlow<Boolean> = _isManualSyncing.asStateFlow()
+
+    private val _isRunningSyncCheck = MutableStateFlow(false)
+    val isRunningSyncCheck: StateFlow<Boolean> = _isRunningSyncCheck.asStateFlow()
+
+    private val _isHouseholdBusy = MutableStateFlow(false)
+    val isHouseholdBusy: StateFlow<Boolean> = _isHouseholdBusy.asStateFlow()
+
+    private val _selectedChildId = MutableStateFlow<String?>(null)
+    val selectedChildId: StateFlow<String?> = _selectedChildId.asStateFlow()
+
+    private val _routinesRetryTrigger = MutableStateFlow(0)
+
+    val diagnosticLogs: StateFlow<List<SyncLogEntry>> = SyncDiagnosticsLogger.entries
+    val syncCheckReport: StateFlow<SyncCheckReport?> = SyncDiagnosticsLogger.latestReport
+
+    init {
+        viewModelScope.launch {
+            val res = repository.ensureHouseholdReady(currentUserId, userDisplayName)
+            if (res.isFailure) {
+                Log.w(TAG, "ensureHouseholdReady warning: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
 
     val syncStatus: StateFlow<CloudSyncStatus> = repository.observeSyncStatus()
         .onEach { status ->
@@ -55,6 +87,58 @@ class RoutineListViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = CloudSyncStatus()
         )
+
+    val household: StateFlow<Household?> = repository.observeHousehold(currentUserId)
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing household", error)
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val liveSyncEnabled: StateFlow<Boolean> = repository.observeLiveSyncEnabled(currentUserId)
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(repository.isCloudBacked)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = repository.isCloudBacked
+        )
+
+    val children: StateFlow<List<ChildProfile>> = repository.observeChildren(currentUserId)
+        .onEach { list ->
+            val current = _selectedChildId.value
+            if (list.isNotEmpty() && (current == null || list.none { it.id == current })) {
+                _selectedChildId.value = list.first().id
+            }
+        }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing children", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val selectedChild: StateFlow<ChildProfile?> = combine(children, _selectedChildId) { list, id ->
+        list.firstOrNull { it.id == id } ?: list.firstOrNull()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null
+    )
 
     val customIcons: StateFlow<List<CustomSketchIcon>> = repository.observeCustomIcons(currentUserId)
         .catch { error ->
@@ -82,25 +166,27 @@ class RoutineListViewModel(
     // Optimistic routine ID order while dragging and persisting sortOrder updates
     private val _pendingOrderIds = MutableStateFlow<List<String>?>(null)
 
-    private val rawRoutinesFlow = repository.observeRoutines(currentUserId)
-        .onEach { list ->
-            val currentSync = syncStatus.value
-            val waitingForFirstCloudFetch = currentSync.isFromCache && currentSync.isOnline
-            if (list.isEmpty() && !hasAttemptedSeed && !waitingForFirstCloudFetch) {
-                hasAttemptedSeed = true
-                seedDefaults()
+    private val rawRoutinesFlow = _routinesRetryTrigger.flatMapLatest {
+        repository.observeRoutines(currentUserId)
+            .onEach { list ->
+                val currentSync = syncStatus.value
+                val waitingForFirstCloudFetch = currentSync.isFromCache && currentSync.isOnline
+                if (list.isEmpty() && !hasAttemptedSeed && !waitingForFirstCloudFetch) {
+                    hasAttemptedSeed = true
+                    seedDefaults()
+                }
             }
-        }
-        .map<List<Routine>, UiState<List<Routine>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing routines", rootError)
-            emit(UiState.Error(rootError.message ?: "Unable to load routines right now."))
-        }
+            .map<List<Routine>, UiState<List<Routine>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing routines", rootError)
+                emit(UiState.Error(rootError.message ?: "Unable to load routines right now."))
+            }
+    }
 
     val routinesState: StateFlow<UiState<List<Routine>>> =
         combine(rawRoutinesFlow, _pendingOrderIds) { state, pendingOrder ->
@@ -118,22 +204,183 @@ class RoutineListViewModel(
             initialValue = UiState.Loading
         )
 
-    val treeGrowthState: StateFlow<TreeGrowthState> = routinesState
-        .map { state ->
-            when (state) {
-                is UiState.Success -> {
-                    val onTime = state.data.sumOf { it.onTimeCompletions }
-                    val total = state.data.sumOf { it.totalCompletions }
-                    TreeGrowthEngine.evaluate(onTime, total)
-                }
-                else -> TreeGrowthEngine.evaluate(0, 0)
+    val treeGrowthState: StateFlow<TreeGrowthState> =
+        combine(selectedChild, routinesState) { child, state ->
+            if (child != null) {
+                TreeGrowthEngine.evaluate(child.onTimeCompletions, child.totalCompletions)
+            } else if (state is UiState.Success) {
+                val onTime = state.data.sumOf { it.onTimeCompletions }
+                val total = state.data.sumOf { it.totalCompletions }
+                TreeGrowthEngine.evaluate(onTime, total)
+            } else {
+                TreeGrowthEngine.evaluate(0, 0)
             }
-        }
-        .stateIn(
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = TreeGrowthEngine.evaluate(0, 0)
         )
+
+    fun selectChild(childId: String) {
+        _selectedChildId.value = childId
+    }
+
+    fun createChild(name: String, avatarIconKey: String, colorKey: String) {
+        val cleanName = name.trim().take(30)
+        if (cleanName.isBlank()) {
+            _actionMessage.value = "Please enter a name for your child."
+            return
+        }
+        viewModelScope.launch {
+            val nextOrder = ((children.value.maxOfOrNull { it.sortOrder } ?: -1) + 1).coerceIn(0, 50)
+            val res = repository.createChild(
+                currentUserId,
+                ChildProfile(
+                    name = cleanName,
+                    avatarIconKey = avatarIconKey,
+                    colorKey = colorKey,
+                    sortOrder = nextOrder
+                )
+            )
+            if (res.isSuccess) {
+                val newId = res.getOrThrow()
+                _selectedChildId.value = newId
+                _actionMessage.value = "Added $cleanName's growing tree!"
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Could not add child profile right now."
+            }
+        }
+    }
+
+    fun updateChild(child: ChildProfile) {
+        val cleanName = child.name.trim().take(30)
+        if (cleanName.isBlank()) {
+            _actionMessage.value = "Please enter a name."
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.updateChild(currentUserId, child.copy(name = cleanName))
+            if (res.isSuccess) {
+                _actionMessage.value = "Updated $cleanName's profile!"
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Could not update child profile."
+            }
+        }
+    }
+
+    fun deleteChild(childId: String) {
+        if (children.value.size <= 1) {
+            _actionMessage.value = "Keep at least one child profile in your household."
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.deleteChild(currentUserId, childId)
+            if (res.isSuccess) {
+                if (_selectedChildId.value == childId) {
+                    _selectedChildId.value = children.value.firstOrNull { it.id != childId }?.id
+                }
+                _actionMessage.value = "Child profile removed."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Could not remove child profile."
+            }
+        }
+    }
+
+    fun toggleLiveSync(enabled: Boolean) {
+        viewModelScope.launch {
+            val res = repository.setLiveSyncEnabled(currentUserId, enabled)
+            if (res.isSuccess) {
+                _actionMessage.value = if (enabled) {
+                    "Live routine sync enabled across household devices!"
+                } else {
+                    "Live routine sync paused on this device."
+                }
+            } else {
+                _actionMessage.value = "Could not update live sync preference."
+            }
+        }
+    }
+
+    fun updateHouseholdName(name: String) {
+        val clean = name.trim().take(40)
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            _isHouseholdBusy.value = true
+            try {
+                val res = repository.updateHouseholdName(currentUserId, clean)
+                if (res.isSuccess) {
+                    _actionMessage.value = "Household renamed to \"$clean\""
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not rename household."
+                }
+            } finally {
+                _isHouseholdBusy.value = false
+            }
+        }
+    }
+
+    fun regenerateJoinCode() {
+        if (_isHouseholdBusy.value) return
+        viewModelScope.launch {
+            _isHouseholdBusy.value = true
+            try {
+                val res = repository.regenerateJoinCode(currentUserId)
+                if (res.isSuccess) {
+                    _actionMessage.value = "New household join code created!"
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not refresh join code."
+                }
+            } finally {
+                _isHouseholdBusy.value = false
+            }
+        }
+    }
+
+    fun joinHouseholdByCode(code: String, onJoined: () -> Unit = {}) {
+        if (_isHouseholdBusy.value) return
+        viewModelScope.launch {
+            _isHouseholdBusy.value = true
+            try {
+                val res = repository.joinHouseholdByCode(currentUserId, code, userDisplayName)
+                if (res.isSuccess) {
+                    val joined = res.getOrThrow()
+                    hasAttemptedSeed = true
+                    _selectedChildId.value = null
+                    _actionMessage.value = "Joined \"${joined.name}\"! All household routines are syncing now."
+                    onJoined()
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not join household with that code."
+                }
+            } finally {
+                _isHouseholdBusy.value = false
+            }
+        }
+    }
+
+    fun leaveHousehold() {
+        if (_isHouseholdBusy.value) return
+        viewModelScope.launch {
+            _isHouseholdBusy.value = true
+            try {
+                val res = repository.leaveHousehold(currentUserId, userDisplayName)
+                if (res.isSuccess) {
+                    _selectedChildId.value = null
+                    _actionMessage.value = "Left shared household and started your own family space."
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not leave household right now."
+                }
+            } finally {
+                _isHouseholdBusy.value = false
+            }
+        }
+    }
 
     fun syncNow() {
         if (_isManualSyncing.value) return
@@ -142,6 +389,9 @@ class RoutineListViewModel(
             try {
                 val res = repository.syncNow(currentUserId)
                 if (res.isSuccess) {
+                    if (routinesState.value is UiState.Error) {
+                        _routinesRetryTrigger.value = _routinesRetryTrigger.value + 1
+                    }
                     _actionMessage.value = "All routines synced to cloud!"
                 } else {
                     _actionMessage.value = res.exceptionOrNull()?.localizedMessage
@@ -151,6 +401,39 @@ class RoutineListViewModel(
                 _isManualSyncing.value = false
             }
         }
+    }
+
+    fun runSyncCheck() {
+        if (_isRunningSyncCheck.value) return
+        viewModelScope.launch {
+            _isRunningSyncCheck.value = true
+            try {
+                val report = repository.runSyncDiagnostics(currentUserId)
+                SyncDiagnosticsLogger.setLatestReport(report)
+                _actionMessage.value = when {
+                    report.hasFailures -> "Sync Check found issues — inspect or share the log dump."
+                    report.hasWarnings -> "Sync Check completed with warnings."
+                    else -> "Sync Check passed all checks (${report.totalDurationMs}ms)!"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _actionMessage.value = e.localizedMessage ?: "Sync Check failed unexpectedly."
+            } finally {
+                _isRunningSyncCheck.value = false
+            }
+        }
+    }
+
+    fun restartSyncListeners() {
+        repository.restartSyncListeners()
+        _routinesRetryTrigger.value = _routinesRetryTrigger.value + 1
+        _actionMessage.value = "Restarted cloud sync listeners."
+    }
+
+    fun clearDiagnosticLogs() {
+        SyncDiagnosticsLogger.clear()
+        _actionMessage.value = "Sync diagnostic log cleared."
     }
 
     private fun seedDefaults() {
@@ -214,14 +497,22 @@ class RoutineListViewModel(
 
     fun moveRoutineLocally(fromIndex: Int, toIndex: Int) {
         val currentList = (routinesState.value as? UiState.Success)?.data ?: return
-        val dailyList = currentList.filter { !it.oneTime }
-        val oneTimeList = currentList.filter { it.oneTime }
+        val activeChildId = selectedChild.value?.id
+        val visibleDaily = currentList.filter { !it.oneTime && it.isAssignedTo(activeChildId) }
         if (fromIndex == toIndex) return
-        if (fromIndex !in dailyList.indices || toIndex !in dailyList.indices) return
-        val mutableIds = dailyList.map { it.id }.toMutableList()
-        val moved = mutableIds.removeAt(fromIndex)
-        mutableIds.add(toIndex, moved)
-        _pendingOrderIds.value = mutableIds + oneTimeList.map { it.id }
+        if (fromIndex !in visibleDaily.indices || toIndex !in visibleDaily.indices) return
+
+        val reorderedVisible = visibleDaily.toMutableList()
+        val moved = reorderedVisible.removeAt(fromIndex)
+        reorderedVisible.add(toIndex, moved)
+
+        val visibleSet = visibleDaily.map { it.id }.toSet()
+        var visibleCursor = 0
+        val mergedDaily = currentList.filter { !it.oneTime }.map { routine ->
+            if (routine.id in visibleSet) reorderedVisible[visibleCursor++] else routine
+        }
+        val oneTimeList = currentList.filter { it.oneTime }
+        _pendingOrderIds.value = mergedDaily.map { it.id } + oneTimeList.map { it.id }
     }
 
     fun commitRoutineOrder() {
@@ -261,12 +552,16 @@ class RoutineListViewModel(
             id = "",
             userId = currentUserId,
             title = copyTitle,
+            iconKey = routine.resolvedIconKey(),
             sortOrder = nextSortOrder,
             oneTime = false,
+            assignedChildIds = routine.assignedChildIds,
             onTimeCompletions = 0,
             totalCompletions = 0,
             lastCompletedOnTime = false,
             lastCompletedAt = null,
+            childOnTimeCounts = emptyMap(),
+            childTotalCounts = emptyMap(),
             segments = copiedSegments,
             createdAt = null,
             updatedAt = null

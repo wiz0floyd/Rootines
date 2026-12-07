@@ -17,14 +17,19 @@ import java.util.UUID
 data class RoutineEditorState(
     val editingRoutineId: String? = null,
     val title: String = "",
+    val iconKey: String = "star",
+    val hasExplicitIconKey: Boolean = false,
     val themeKey: String = "meadow",
     val targetTimeEnabled: Boolean = false,
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
     val sortOrder: Int = 0,
     val oneTime: Boolean = false,
+    val assignedChildIds: List<String> = emptyList(),
     val onTimeCompletions: Int = 0,
     val totalCompletions: Int = 0,
+    val childOnTimeCounts: Map<String, Int> = emptyMap(),
+    val childTotalCounts: Map<String, Int> = emptyMap(),
     val segments: List<RoutineSegment> = emptyList(),
     val isSaving: Boolean = false,
     val errorMessage: String? = null
@@ -42,54 +47,68 @@ class RoutineEditorViewModel(
     private val _state = MutableStateFlow(RoutineEditorState())
     val state: StateFlow<RoutineEditorState> = _state.asStateFlow()
 
-    fun initNewRoutine(nextSortOrder: Int) {
+    fun initNewRoutine(
+        nextSortOrder: Int,
+        defaultAssignedChildIds: List<String> = emptyList()
+    ) {
         val defaultThemeKey = "meadow"
         val defaultCardColor = com.example.ui.theme.RoutinePalettes.defaultSegmentColorKeyFor(defaultThemeKey)
+        val initialSegments = listOf(
+            RoutineSegment(
+                segmentId = newSegmentId(),
+                title = "Potty",
+                iconKey = "potty",
+                durationSeconds = 180,
+                colorKey = defaultCardColor,
+                flexible = false,
+                soundCue = "bubbles"
+            ),
+            RoutineSegment(
+                segmentId = newSegmentId(),
+                title = "Brush Teeth",
+                iconKey = "brush_teeth",
+                durationSeconds = 120,
+                colorKey = defaultCardColor,
+                flexible = false,
+                soundCue = "chime"
+            )
+        )
         _state.value = RoutineEditorState(
             editingRoutineId = null,
             title = "",
+            iconKey = initialSegments.lastOrNull()?.iconKey ?: "star",
+            hasExplicitIconKey = false,
             themeKey = defaultThemeKey,
             targetTimeEnabled = false,
             targetHour = 8,
             targetMinute = 0,
             sortOrder = nextSortOrder.coerceIn(0, 1000),
             oneTime = false,
-            segments = listOf(
-                RoutineSegment(
-                    segmentId = newSegmentId(),
-                    title = "Potty",
-                    iconKey = "potty",
-                    durationSeconds = 180,
-                    colorKey = defaultCardColor,
-                    flexible = false,
-                    soundCue = "bubbles"
-                ),
-                RoutineSegment(
-                    segmentId = newSegmentId(),
-                    title = "Brush Teeth",
-                    iconKey = "brush_teeth",
-                    durationSeconds = 120,
-                    colorKey = defaultCardColor,
-                    flexible = false,
-                    soundCue = "chime"
-                )
-            )
+            assignedChildIds = defaultAssignedChildIds.distinct(),
+            segments = initialSegments
         )
     }
 
-    fun initOneTimeTemplate(template: Routine, nextSortOrder: Int) {
+    fun initOneTimeTemplate(
+        template: Routine,
+        nextSortOrder: Int,
+        defaultAssignedChildIds: List<String> = emptyList()
+    ) {
         val uniqueSegments = template.segments.map { seg ->
             seg.copy(segmentId = newSegmentId())
         }
         _state.value = RoutineEditorState(
             editingRoutineId = null,
             title = template.title,
+            iconKey = template.resolvedIconKey(),
+            hasExplicitIconKey = template.iconKey.isNotBlank(),
             themeKey = template.themeKey,
             targetTimeEnabled = template.targetTimeEnabled,
             targetHour = template.targetHour,
             targetMinute = template.targetMinute,
             sortOrder = nextSortOrder.coerceIn(0, 1000),
             oneTime = true,
+            assignedChildIds = defaultAssignedChildIds.distinct(),
             segments = uniqueSegments
         )
     }
@@ -107,20 +126,30 @@ class RoutineEditorViewModel(
         _state.value = RoutineEditorState(
             editingRoutineId = routine.id,
             title = routine.title,
+            iconKey = routine.resolvedIconKey(),
+            hasExplicitIconKey = true,
             themeKey = routine.themeKey,
             targetTimeEnabled = routine.targetTimeEnabled,
             targetHour = routine.targetHour,
             targetMinute = routine.targetMinute,
             sortOrder = routine.sortOrder,
             oneTime = routine.oneTime,
+            assignedChildIds = routine.assignedChildIds.distinct(),
             onTimeCompletions = routine.onTimeCompletions,
             totalCompletions = routine.totalCompletions,
+            childOnTimeCounts = routine.childOnTimeCounts,
+            childTotalCounts = routine.childTotalCounts,
             segments = uniqueSegments
         )
     }
 
     fun updateTitle(value: String) {
         _state.update { it.copy(title = value.take(60), errorMessage = null) }
+    }
+
+    fun updateIconKey(key: String) {
+        val cleanKey = key.trim().ifBlank { "star" }.take(40)
+        _state.update { it.copy(iconKey = cleanKey, hasExplicitIconKey = true, errorMessage = null) }
     }
 
     fun updateThemeKey(key: String) {
@@ -144,6 +173,31 @@ class RoutineEditorViewModel(
         _state.update { it.copy(oneTime = enabled) }
     }
 
+    fun selectAllChildren() {
+        _state.update { it.copy(assignedChildIds = emptyList()) }
+    }
+
+    fun toggleAssignedChild(childId: String, allChildIds: List<String> = emptyList()) {
+        _state.update { current ->
+            val currentList = current.assignedChildIds
+            val updated = if (currentList.isEmpty()) {
+                // Switching from "All Kids" to specifically this child
+                listOf(childId)
+            } else if (childId in currentList) {
+                currentList.filterNot { it == childId }
+            } else {
+                (currentList + childId).distinct()
+            }
+            // If every known child is selected, normalize to emptyList ("All Kids")
+            val normalized = if (allChildIds.size > 1 && updated.size >= allChildIds.size && allChildIds.all { it in updated }) {
+                emptyList()
+            } else {
+                updated
+            }
+            current.copy(assignedChildIds = normalized)
+        }
+    }
+
     fun moveSegment(fromIndex: Int, toIndex: Int) {
         _state.update { current ->
             if (fromIndex == toIndex) return@update current
@@ -153,7 +207,10 @@ class RoutineEditorViewModel(
             val mutable = current.segments.toMutableList()
             val item = mutable.removeAt(fromIndex)
             mutable.add(toIndex, item)
-            current.copy(segments = mutable)
+            current.copy(
+                segments = mutable,
+                iconKey = resolveIconAfterSegmentChange(current, mutable)
+            )
         }
     }
 
@@ -167,7 +224,11 @@ class RoutineEditorViewModel(
             val copy = original.copy(segmentId = newSegmentId())
             val mutable = current.segments.toMutableList()
             mutable.add(index + 1, copy)
-            current.copy(segments = mutable, errorMessage = null)
+            current.copy(
+                segments = mutable,
+                iconKey = resolveIconAfterSegmentChange(current, mutable),
+                errorMessage = null
+            )
         }
     }
 
@@ -179,7 +240,11 @@ class RoutineEditorViewModel(
             }
             val mutable = current.segments.toMutableList()
             mutable.removeAt(index)
-            current.copy(segments = mutable, errorMessage = null)
+            current.copy(
+                segments = mutable,
+                iconKey = resolveIconAfterSegmentChange(current, mutable),
+                errorMessage = null
+            )
         }
     }
 
@@ -208,8 +273,21 @@ class RoutineEditorViewModel(
                 }
                 mutable.add(sanitized)
             }
-            current.copy(segments = mutable, errorMessage = null)
+            current.copy(
+                segments = mutable,
+                iconKey = resolveIconAfterSegmentChange(current, mutable),
+                errorMessage = null
+            )
         }
+    }
+
+    private fun resolveIconAfterSegmentChange(
+        current: RoutineEditorState,
+        nextSegments: List<RoutineSegment>
+    ): String {
+        if (current.hasExplicitIconKey) return current.iconKey
+        val lastIcon = nextSegments.lastOrNull()?.iconKey?.trim().orEmpty()
+        return lastIcon.ifEmpty { current.iconKey.ifBlank { "star" } }.take(40)
     }
 
     fun previewChime(cueKey: String) {
@@ -242,19 +320,24 @@ class RoutineEditorViewModel(
             return
         }
 
-        // For an unsaved one-time routine started immediately, we can launch directly without
-        // cluttering the saved list (unless the user taps "Keep as Daily Routine" at the end!).
+        val resolvedIcon = current.iconKey.trim()
+            .ifBlank { current.segments.lastOrNull()?.iconKey?.trim().orEmpty() }
+            .ifBlank { "star" }
+            .take(40)
+
         if (startImmediately && current.oneTime && current.editingRoutineId == null) {
             val ephemeralRoutine = Routine(
                 id = "",
                 userId = currentUserId,
                 title = trimmedTitle,
+                iconKey = resolvedIcon,
                 themeKey = current.themeKey,
                 targetTimeEnabled = current.targetTimeEnabled,
                 targetHour = current.targetHour,
                 targetMinute = current.targetMinute,
                 sortOrder = current.sortOrder,
                 oneTime = true,
+                assignedChildIds = current.assignedChildIds,
                 segments = current.segments
             )
             onReady(ephemeralRoutine)
@@ -266,14 +349,18 @@ class RoutineEditorViewModel(
             id = current.editingRoutineId ?: "",
             userId = currentUserId,
             title = trimmedTitle,
+            iconKey = resolvedIcon,
             themeKey = current.themeKey,
             targetTimeEnabled = current.targetTimeEnabled,
             targetHour = current.targetHour,
             targetMinute = current.targetMinute,
             sortOrder = current.sortOrder,
             oneTime = current.oneTime,
+            assignedChildIds = current.assignedChildIds,
             onTimeCompletions = current.onTimeCompletions,
             totalCompletions = current.totalCompletions,
+            childOnTimeCounts = current.childOnTimeCounts,
+            childTotalCounts = current.childTotalCounts,
             segments = current.segments
         )
 

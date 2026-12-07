@@ -33,11 +33,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.audio.ChimeAudioEngine
 import com.example.auth.AuthScreen
 import com.example.auth.signOut
+import com.example.data.ChildProfile
 import com.example.data.LocalRoutineRepository
 import com.example.data.RoutineStore
 import com.example.data.RoutineStoreProvider
+import com.example.data.SyncDiagnosticsLogger
+import com.example.data.SyncLogCategory
 import com.example.timer.RoutineNotificationHelper
 import com.example.ui.ActiveTimerScreen
 import com.example.ui.RoutineEditorScreen
@@ -46,10 +50,13 @@ import com.example.ui.theme.RootinesTheme
 import com.example.viewmodel.RoutineEditorViewModel
 import com.example.viewmodel.RoutineListViewModel
 import com.example.viewmodel.TimerViewModel
+import androidx.lifecycle.lifecycleScope
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
 const val ROUTE_TIMER = "timer"
@@ -57,6 +64,8 @@ const val ROUTE_EDITOR = "editor"
 
 private const val PREFS_NAME = "rootines_prefs"
 private const val KEY_LOCAL_ONLY = "use_local_only"
+private const val KEY_DARK_MODE = "dark_mode_pref"
+private const val KEY_CHRISTMAS_MODE = "christmas_mode_enabled"
 
 class MainActivity : ComponentActivity() {
 
@@ -65,20 +74,55 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        RoutineNotificationHelper.ensureChannels(applicationContext)
         handleLaunchIntent(intent)
+        lifecycleScope.launch(Dispatchers.IO) {
+            SyncDiagnosticsLogger.init(applicationContext)
+            RoutineNotificationHelper.ensureChannels(applicationContext)
+        }
+
+        val appPrefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val initialDarkOverride: Boolean? = when (appPrefs.getString(KEY_DARK_MODE, "system")) {
+            "dark" -> true
+            "light" -> false
+            else -> null
+        }
+        val initialChristmas = appPrefs.getBoolean(KEY_CHRISTMAS_MODE, false)
+        ChimeAudioEngine.isChristmasMode = initialChristmas
 
         setContent {
             val systemDark = isSystemInDarkTheme()
-            var darkOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+            var darkOverride by rememberSaveable { mutableStateOf(initialDarkOverride) }
+            var isChristmasTheme by rememberSaveable { mutableStateOf(initialChristmas) }
             val effectiveDark = darkOverride ?: systemDark
             val openTimerSignal by openTimerTrigger.collectAsStateWithLifecycle()
+            val previewChimeEngine = remember { ChimeAudioEngine() }
 
-            RootinesTheme(darkTheme = effectiveDark) {
+            LaunchedEffect(isChristmasTheme) {
+                ChimeAudioEngine.isChristmasMode = isChristmasTheme
+            }
+
+            RootinesTheme(
+                darkTheme = effectiveDark,
+                christmasTheme = isChristmasTheme
+            ) {
                 RootinesAppContent(
                     isDarkTheme = effectiveDark,
+                    isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
-                    onToggleTheme = { darkOverride = !effectiveDark }
+                    onToggleTheme = {
+                        val nextDark = !effectiveDark
+                        darkOverride = nextDark
+                        appPrefs.edit().putString(KEY_DARK_MODE, if (nextDark) "dark" else "light").apply()
+                    },
+                    onToggleChristmasTheme = {
+                        val nextChristmas = !isChristmasTheme
+                        isChristmasTheme = nextChristmas
+                        ChimeAudioEngine.isChristmasMode = nextChristmas
+                        appPrefs.edit().putBoolean(KEY_CHRISTMAS_MODE, nextChristmas).apply()
+                        if (nextChristmas) {
+                            previewChimeEngine.playSleighBellPreview()
+                        }
+                    }
                 )
             }
         }
@@ -101,8 +145,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RootinesAppContent(
     isDarkTheme: Boolean,
+    isChristmasTheme: Boolean,
     openTimerSignal: Long,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    onToggleChristmasTheme: () -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -116,10 +162,22 @@ private fun RootinesAppContent(
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) {
+            val nextUser = auth.currentUser
+            currentUser = nextUser
+            if (nextUser != null) {
                 useLocalOnly = false
                 prefs.edit().putBoolean(KEY_LOCAL_ONLY, false).apply()
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.AUTH,
+                    action = "auth_state_signed_in",
+                    message = "Auth state -> signed in (uid=${SyncDiagnosticsLogger.shortUid(nextUser.uid)}, account=${SyncDiagnosticsLogger.maskEmail(nextUser.email)})"
+                )
+            } else {
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.AUTH,
+                    action = "auth_state_signed_out",
+                    message = "Auth state -> signed out (localOnly=$useLocalOnly)"
+                )
             }
         }
         Firebase.auth.addAuthStateListener(listener)
@@ -132,15 +190,21 @@ private fun RootinesAppContent(
     when {
         user != null -> {
             val uid = user.uid
+            val caregiverName = user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "Parent"
             key("cloud_$uid") {
                 RootinesWorkspace(
                     isCloudMode = true,
                     sessionKey = "cloud_$uid",
                     currentUserId = uid,
                     userEmail = user.email,
+                    userDisplayName = caregiverName,
                     isDarkTheme = isDarkTheme,
+                    isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
                     onToggleTheme = onToggleTheme,
+                    onToggleChristmasTheme = onToggleChristmasTheme,
                     onSignedInFromLocal = { currentUser = Firebase.auth.currentUser },
                     onSignedOutComplete = {
                         RoutineStoreProvider.clear()
@@ -158,9 +222,12 @@ private fun RootinesAppContent(
                     sessionKey = "local_only",
                     currentUserId = LocalRoutineRepository.LOCAL_USER_ID,
                     userEmail = null,
+                    userDisplayName = "Parent",
                     isDarkTheme = isDarkTheme,
+                    isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
                     onToggleTheme = onToggleTheme,
+                    onToggleChristmasTheme = onToggleChristmasTheme,
                     onSignedInFromLocal = {
                         useLocalOnly = false
                         prefs.edit().putBoolean(KEY_LOCAL_ONLY, false).apply()
@@ -193,15 +260,18 @@ private fun RootinesWorkspace(
     sessionKey: String,
     currentUserId: String,
     userEmail: String?,
+    userDisplayName: String,
     isDarkTheme: Boolean,
+    isChristmasTheme: Boolean,
     openTimerSignal: Long,
     onToggleTheme: () -> Unit,
+    onToggleChristmasTheme: () -> Unit,
     onSignedInFromLocal: () -> Unit,
     onSignedOutComplete: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { lazy { CredentialManager.create(context) } }
     val navController = rememberNavController()
 
     // Process-scoped shared RoutineStore so ViewModels, configuration changes,
@@ -219,7 +289,7 @@ private fun RootinesWorkspace(
         factory = viewModelFactory {
             initializer {
                 checkNotNull(this[APPLICATION_KEY])
-                RoutineListViewModel(store, currentUserId)
+                RoutineListViewModel(store, currentUserId, userDisplayName)
             }
         }
     )
@@ -229,7 +299,7 @@ private fun RootinesWorkspace(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                TimerViewModel(app, store, currentUserId, isCloudMode)
+                TimerViewModel(app, store, currentUserId, isCloudMode, userDisplayName)
             }
         }
     )
@@ -264,9 +334,9 @@ private fun RootinesWorkspace(
         }
     }
 
-    // Automatically restore an active routine across app kills or phone restarts
+    // Automatically restore an active routine across app kills or phone restarts off the main thread
     LaunchedEffect(sessionKey) {
-        val restored = timerViewModel.restoreSessionIfAvailable()
+        val restored = timerViewModel.restoreSessionIfAvailableAsync()
         if (restored && navController.currentDestination?.route != ROUTE_TIMER) {
             navController.navigate(ROUTE_TIMER) {
                 launchSingleTop = true
@@ -277,7 +347,7 @@ private fun RootinesWorkspace(
     // Open active timer screen whenever user taps the ongoing live notification
     LaunchedEffect(openTimerSignal) {
         if (openTimerSignal > 0L) {
-            val active = timerViewModel.restoreSessionIfAvailable()
+            val active = timerViewModel.restoreSessionIfAvailableAsync()
             if (active && navController.currentDestination?.route != ROUTE_TIMER) {
                 navController.navigate(ROUTE_TIMER) {
                     launchSingleTop = true
@@ -287,13 +357,22 @@ private fun RootinesWorkspace(
     }
 
     val routinesState by listViewModel.routinesState.collectAsStateWithLifecycle()
+    val children by listViewModel.children.collectAsStateWithLifecycle()
+    val selectedChild by listViewModel.selectedChild.collectAsStateWithLifecycle()
+    val household by listViewModel.household.collectAsStateWithLifecycle()
+    val liveSyncEnabled by listViewModel.liveSyncEnabled.collectAsStateWithLifecycle()
+    val isHouseholdBusy by listViewModel.isHouseholdBusy.collectAsStateWithLifecycle()
     val customIcons by listViewModel.customIcons.collectAsStateWithLifecycle()
     val customIconsByKey by listViewModel.customIconsByKey.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
     val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
     val isManualSyncing by listViewModel.isManualSyncing.collectAsStateWithLifecycle()
+    val diagnosticLogs by listViewModel.diagnosticLogs.collectAsStateWithLifecycle()
+    val syncCheckReport by listViewModel.syncCheckReport.collectAsStateWithLifecycle()
+    val isRunningSyncCheck by listViewModel.isRunningSyncCheck.collectAsStateWithLifecycle()
     val actionMessage by listViewModel.actionMessage.collectAsStateWithLifecycle()
     val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
+    val allTimerSessions by timerViewModel.allSessions.collectAsStateWithLifecycle()
     val editorState by editorViewModel.state.collectAsStateWithLifecycle()
 
     NavHost(
@@ -304,24 +383,53 @@ private fun RootinesWorkspace(
             RoutineHomeScreen(
                 routinesState = routinesState,
                 treeState = treeState,
+                children = children,
+                selectedChild = selectedChild,
+                household = household,
+                liveSyncEnabled = liveSyncEnabled,
+                isHouseholdBusy = isHouseholdBusy,
                 currentUserId = currentUserId,
                 customIconsByKey = customIconsByKey,
                 isCloudMode = isCloudMode,
                 syncStatus = syncStatus,
                 isManualSyncing = isManualSyncing,
+                diagnosticLogs = diagnosticLogs,
+                syncCheckReport = syncCheckReport,
+                isRunningSyncCheck = isRunningSyncCheck,
                 activeTimerState = timerState,
+                activeSessions = allTimerSessions,
                 userEmail = userEmail,
                 isDarkTheme = isDarkTheme,
+                isChristmasTheme = isChristmasTheme,
                 actionMessage = actionMessage,
                 onClearMessage = listViewModel::clearMessage,
                 onShowMessage = listViewModel::showMessage,
                 onToggleTheme = onToggleTheme,
+                onToggleChristmasTheme = onToggleChristmasTheme,
                 onSyncNow = listViewModel::syncNow,
+                onRunSyncCheck = listViewModel::runSyncCheck,
+                onRestartSyncListeners = listViewModel::restartSyncListeners,
+                onClearDiagnosticLogs = listViewModel::clearDiagnosticLogs,
+                onToggleLiveSync = listViewModel::toggleLiveSync,
+                onUpdateHouseholdName = listViewModel::updateHouseholdName,
+                onRegenerateJoinCode = listViewModel::regenerateJoinCode,
+                onJoinHouseholdByCode = { code -> listViewModel.joinHouseholdByCode(code) },
+                onLeaveHousehold = listViewModel::leaveHousehold,
+                onSelectChild = listViewModel::selectChild,
+                onCreateChild = listViewModel::createChild,
+                onUpdateChild = listViewModel::updateChild,
+                onDeleteChild = listViewModel::deleteChild,
                 onResumeActiveRoutine = {
                     if (timerState.routine != null && !timerState.isFinished) {
                         navController.navigate(ROUTE_TIMER) {
                             launchSingleTop = true
                         }
+                    }
+                },
+                onFocusActiveChild = { childId ->
+                    timerViewModel.focusChild(childId)
+                    navController.navigate(ROUTE_TIMER) {
+                        launchSingleTop = true
                     }
                 },
                 onExportBackupJson = listViewModel::exportBackupJson,
@@ -331,15 +439,17 @@ private fun RootinesWorkspace(
                 onSignedInFromLocal = onSignedInFromLocal,
                 onSignOut = {
                     timerViewModel.stopRoutine()
-                    signOut(credentialManager, scope, onSignOutComplete = onSignedOutComplete)
+                    signOut(credentialManager.value, scope, onSignOutComplete = onSignedOutComplete)
                 },
                 onStartRoutine = { routine, effectiveDeadlineMillis ->
                     requestNotificationsIfNeeded()
+                    val activeChild = selectedChild ?: ChildProfile.defaultChild()
                     timerViewModel.startRoutine(
                         routine = routine,
                         effectiveTargetEpochMillis = effectiveDeadlineMillis,
                         currentTotalOnTime = treeState.totalOnTimeCompletions,
-                        currentTotalCompletions = treeState.totalCompletions
+                        currentTotalCompletions = treeState.totalCompletions,
+                        child = activeChild
                     )
                     navController.navigate(ROUTE_TIMER) {
                         launchSingleTop = true
@@ -353,11 +463,21 @@ private fun RootinesWorkspace(
                 onMoveRoutine = listViewModel::moveRoutineLocally,
                 onCommitRoutineOrder = listViewModel::commitRoutineOrder,
                 onCreateRoutine = { nextOrder ->
-                    editorViewModel.initNewRoutine(nextOrder)
+                    val defaultAssigned = if (children.size > 1 && selectedChild != null) {
+                        listOf(selectedChild!!.id)
+                    } else {
+                        emptyList()
+                    }
+                    editorViewModel.initNewRoutine(nextOrder, defaultAssigned)
                     navController.navigate(ROUTE_EDITOR)
                 },
                 onCreateOneTimeTemplate = { template, nextOrder ->
-                    editorViewModel.initOneTimeTemplate(template, nextOrder)
+                    val defaultAssigned = if (children.size > 1 && selectedChild != null) {
+                        listOf(selectedChild!!.id)
+                    } else {
+                        emptyList()
+                    }
+                    editorViewModel.initOneTimeTemplate(template, nextOrder, defaultAssigned)
                     navController.navigate(ROUTE_EDITOR)
                 }
             )
@@ -366,12 +486,23 @@ private fun RootinesWorkspace(
         composable(ROUTE_TIMER) {
             ActiveTimerScreen(
                 state = timerState,
+                allSessions = allTimerSessions,
                 customIcons = customIcons,
                 customIconsByKey = customIconsByKey,
+                onSwitchActiveChild = timerViewModel::focusChild,
+                onMinimizeToHome = {
+                    navController.popBackStack(ROUTE_HOME, inclusive = false)
+                },
                 onMarkStepDone = timerViewModel::markStepDone,
                 onSwitchToSegment = timerViewModel::switchToSegment,
                 onMarkSegmentDoneEarly = timerViewModel::markSegmentDoneEarly,
                 onUndoCompletedSegment = timerViewModel::undoCompletedSegment,
+                onToggleSkipSegment = timerViewModel::toggleSkipSegment,
+                onAddLiveSegment = timerViewModel::addLiveSegment,
+                onReorderLiveSegment = timerViewModel::reorderLiveSegment,
+                onAdjustSegmentDuration = timerViewModel::adjustSegmentDuration,
+                onSetSaveChangesChecked = timerViewModel::setSaveChangesChecked,
+                onPreviewChime = timerViewModel::previewChime,
                 onTogglePause = timerViewModel::togglePause,
                 onAddOneMinute = timerViewModel::addOneMinute,
                 onPreviousStep = timerViewModel::goToPreviousStep,
@@ -383,7 +514,9 @@ private fun RootinesWorkspace(
                 onKeepOneTimeAsDaily = timerViewModel::keepOneTimeAsDaily,
                 onExitRoutine = {
                     timerViewModel.exitRoutine()
-                    navController.popBackStack(ROUTE_HOME, inclusive = false)
+                    if (timerViewModel.uiState.value.routine == null) {
+                        navController.popBackStack(ROUTE_HOME, inclusive = false)
+                    }
                 }
             )
         }
@@ -392,11 +525,17 @@ private fun RootinesWorkspace(
             val editingId = editorState.editingRoutineId
             RoutineEditorScreen(
                 state = editorState,
+                children = children,
                 customIcons = customIcons,
                 customIconsByKey = customIconsByKey,
                 onBack = { navController.popBackStack() },
                 onTitleChange = editorViewModel::updateTitle,
+                onIconChange = editorViewModel::updateIconKey,
                 onThemeChange = editorViewModel::updateThemeKey,
+                onToggleAssignedChild = { cid ->
+                    editorViewModel.toggleAssignedChild(cid, children.map { it.id })
+                },
+                onSelectAllChildren = editorViewModel::selectAllChildren,
                 onOneTimeChange = editorViewModel::updateOneTime,
                 onTargetTimeEnabledChange = editorViewModel::updateTargetTimeEnabled,
                 onTargetTimeChange = editorViewModel::updateTargetTime,
@@ -428,11 +567,13 @@ private fun RootinesWorkspace(
                         } else {
                             null
                         }
+                        val activeChild = selectedChild ?: ChildProfile.defaultChild()
                         timerViewModel.startRoutine(
                             routine = oneTimeRoutine,
                             effectiveTargetEpochMillis = deadlineMillis,
                             currentTotalOnTime = treeState.totalOnTimeCompletions,
-                            currentTotalCompletions = treeState.totalCompletions
+                            currentTotalCompletions = treeState.totalCompletions,
+                            child = activeChild
                         )
                         navController.navigate(ROUTE_TIMER) {
                             popUpTo(ROUTE_HOME) { inclusive = false }

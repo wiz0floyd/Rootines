@@ -1,5 +1,10 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,15 +19,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,12 +39,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -70,6 +84,8 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.CustomIconImageCodec
 import com.example.data.CustomSketchIcon
@@ -84,9 +100,12 @@ import com.example.ui.theme.GraphiteInkLight
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.SketchCardLight
+import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.pencilBorder
+import com.example.ui.theme.pencilWashBackground
 import kotlin.math.hypot
 
 data class SketchPencilColorOption(
@@ -692,3 +711,511 @@ fun SketchIconDrawerSheetContent(
         Spacer(modifier = Modifier.height(8.dp))
     }
 }
+
+/**
+ * Full-screen edge-to-edge drawing studio for sketching custom step icons with zero modal sheet
+ * drag conflicts and a collapsible colored-pencil & brush-size tool dock.
+ */
+@Composable
+fun FullScreenSketchpadDialog(
+    initialLabel: String = "",
+    onCancel: () -> Unit,
+    onSaveDrawing: (label: String, strokesData: String) -> Unit
+) {
+    val sketch = LocalSketchbookColors.current
+    var label by remember { mutableStateOf(initialLabel) }
+    var selectedColorKey by remember { mutableStateOf("coral") }
+    var selectedWidth by remember { mutableStateOf(SketchStrokeWidth.MEDIUM) }
+    var toolsExpanded by remember { mutableStateOf(true) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val committedStrokes = remember { mutableStateListOf<CustomSketchStroke>() }
+    var activePoints by remember { mutableStateOf<List<SketchPoint>>(emptyList()) }
+    val hasDrawing = committedStrokes.isNotEmpty() || activePoints.isNotEmpty()
+
+    val selectedColorOption = remember(selectedColorKey) {
+        SketchPencilPalette.all.firstOrNull { it.key == selectedColorKey } ?: SketchPencilPalette.Ink
+    }
+
+    fun requestClose() {
+        if (hasDrawing) {
+            showDiscardConfirm = true
+        } else {
+            onCancel()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { requestClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BackHandler { requestClose() }
+
+        SketchbookPaperBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("fullscreen_sketchpad_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Top action bar: Close, Studio Title, Undo, Clear, Save
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SketchIconButton(
+                        onClick = { requestClose() },
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Close drawing studio",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        ringColor = sketch.barkBrown,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        modifier = Modifier.testTag("fullscreen_sketch_close")
+                    )
+
+                    Text(
+                        text = stringResource(id = R.string.fullscreen_drawing_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
+                    )
+
+                    SketchIconButton(
+                        onClick = {
+                            if (committedStrokes.isNotEmpty()) {
+                                committedStrokes.removeAt(committedStrokes.lastIndex)
+                            }
+                        },
+                        enabled = committedStrokes.isNotEmpty(),
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(id = R.string.undo_stroke),
+                        tint = if (committedStrokes.isNotEmpty()) sketch.barkBrown else MaterialTheme.colorScheme.outline,
+                        ringColor = if (committedStrokes.isNotEmpty()) sketch.barkBrown else MaterialTheme.colorScheme.outline,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        modifier = Modifier.testTag("sketch_undo_button")
+                    )
+
+                    SketchIconButton(
+                        onClick = {
+                            committedStrokes.clear()
+                            activePoints = emptyList()
+                        },
+                        enabled = hasDrawing,
+                        icon = Icons.Rounded.DeleteSweep,
+                        contentDescription = stringResource(id = R.string.clear_canvas),
+                        tint = if (hasDrawing) PencilBox.Coral.stroke else MaterialTheme.colorScheme.outline,
+                        ringColor = if (hasDrawing) PencilBox.Coral.stroke else MaterialTheme.colorScheme.outline,
+                        washColor = PencilBox.Coral.fill,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        modifier = Modifier.testTag("sketch_clear_button")
+                    )
+
+                    SketchPrimaryButton(
+                        onClick = {
+                            val encoded = SketchStrokeCodec.encode(committedStrokes.toList())
+                            if (encoded.isNotBlank()) {
+                                onSaveDrawing(label.trim().ifBlank { "My Drawing" }, encoded)
+                            }
+                        },
+                        enabled = committedStrokes.isNotEmpty(),
+                        fillColor = MaterialTheme.colorScheme.primary,
+                        strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        cornerRadius = 18.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("save_drawing_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Save",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                }
+
+                // Maximized square cold-press sketchbook paper canvas
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val canvasSide = minOf(maxWidth, maxHeight).coerceAtLeast(220.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(canvasSide)
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(SketchCardLight)
+                            .pencilBorder(
+                                color = sketch.barkBrown.copy(alpha = 0.85f),
+                                cornerRadius = 30.dp,
+                                strokeWidth = 3.dp,
+                                seed = 4.1f
+                            )
+                            .testTag("sketchpad_canvas")
+                            .pointerInput(selectedColorKey, selectedWidth) {
+                                detectTapGestures { offset ->
+                                    val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    if (committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
+                                        committedStrokes.add(
+                                            CustomSketchStroke(
+                                                colorKey = selectedColorKey,
+                                                widthCode = selectedWidth.code,
+                                                points = listOf(SketchPoint(nx, ny))
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            .pointerInput(selectedColorKey, selectedWidth) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        activePoints = listOf(SketchPoint(nx, ny))
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        val last = activePoints.lastOrNull()
+                                        if (last == null || hypot(nx - last.x, ny - last.y) >= 0.010f) {
+                                            activePoints = activePoints + SketchPoint(nx, ny)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (activePoints.isNotEmpty() && committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
+                                            committedStrokes.add(
+                                                CustomSketchStroke(
+                                                    colorKey = selectedColorKey,
+                                                    widthCode = selectedWidth.code,
+                                                    points = activePoints
+                                                )
+                                            )
+                                        }
+                                        activePoints = emptyList()
+                                    },
+                                    onDragCancel = {
+                                        activePoints = emptyList()
+                                    }
+                                )
+                            }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val guideRadius = size.minDimension * 0.43f
+                            drawCircle(
+                                color = Color(0xFFD6C7AF).copy(alpha = 0.48f),
+                                radius = guideRadius,
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                style = Stroke(
+                                    width = 1.8.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
+                                )
+                            )
+
+                            for (stroke in committedStrokes) {
+                                drawColoredPencilStroke(stroke)
+                            }
+                            if (activePoints.isNotEmpty()) {
+                                drawColoredPencilStroke(
+                                    CustomSketchStroke(
+                                        colorKey = selectedColorKey,
+                                        widthCode = selectedWidth.code,
+                                        points = activePoints
+                                    )
+                                )
+                            }
+                        }
+
+                        if (!hasDrawing) {
+                            Text(
+                                text = "Draw here with your finger!",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF9C8F7C),
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
+                }
+
+                // Collapsible Color & Brush Tool Dock
+                AnimatedContent(
+                    targetState = toolsExpanded,
+                    transitionSpec = { fadeIn().togetherWith(fadeOut()) },
+                    label = "fullscreen_sketch_tools_dock",
+                    modifier = Modifier.fillMaxWidth()
+                ) { expanded ->
+                    if (expanded) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 620.dp)
+                                .fillMaxWidth()
+                                .pencilWashBackground(
+                                    paperBase = MaterialTheme.colorScheme.surface,
+                                    washColor = selectedColorOption.fill,
+                                    cornerRadius = 24.dp,
+                                    hatchAlpha = 0.08f
+                                )
+                                .pencilBorder(
+                                    color = sketch.barkBrown.copy(alpha = 0.72f),
+                                    cornerRadius = 24.dp,
+                                    strokeWidth = 2.dp
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Tool dock header with active color readout + Collapse button
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(selectedColorOption.fill)
+                                                .pencilBorder(
+                                                    color = selectedColorOption.stroke,
+                                                    cornerRadius = 10.dp,
+                                                    strokeWidth = 1.6.dp
+                                                )
+                                        )
+                                        Text(
+                                            text = selectedColorOption.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    SketchSecondaryButton(
+                                        onClick = { toolsExpanded = false },
+                                        tintColor = sketch.barkBrown,
+                                        strokeColor = sketch.barkBrown,
+                                        cornerRadius = 14.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("toggle_drawing_tools_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(id = R.string.hide_drawing_tools),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                // Colored-pencil color tray
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SketchPencilPalette.all.forEach { option ->
+                                        ColoredPencilSwatchCircle(
+                                            fillColor = option.fill,
+                                            strokeColor = option.stroke,
+                                            selected = selectedColorKey == option.key,
+                                            label = option.label,
+                                            checkTint = option.checkTint,
+                                            onClick = { selectedColorKey = option.key },
+                                            modifier = Modifier.testTag("sketch_color_${option.key}")
+                                        )
+                                    }
+                                }
+
+                                // Brush sizes + optional label input side by side
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SketchStrokeWidth.entries.forEach { widthOption ->
+                                        val isSelected = selectedWidth == widthOption
+                                        val dotSize = when (widthOption) {
+                                            SketchStrokeWidth.FINE -> 8.dp
+                                            SketchStrokeWidth.MEDIUM -> 14.dp
+                                            SketchStrokeWidth.CHUNKY -> 21.dp
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { selectedWidth = widthOption }
+                                                .pencilBorder(
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    cornerRadius = 14.dp,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                .testTag("sketch_size_${widthOption.code}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(dotSize)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (selectedColorKey == "eraser") {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            } else {
+                                                                SketchPencilPalette.colorFor(selectedColorKey)
+                                                            }
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = label,
+                                    onValueChange = { label = it.take(30) },
+                                    label = { Text("Name your drawing (optional)") },
+                                    placeholder = { Text("e.g., Cookie, Dino, Rocket") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("sketch_label_input")
+                                )
+                            }
+                        }
+                    } else {
+                        // Collapsed floating pill to maximize full-screen drawing area
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .clickable { toolsExpanded = true }
+                                    .pencilBorder(
+                                        color = selectedColorOption.stroke,
+                                        cornerRadius = 26.dp,
+                                        strokeWidth = 2.2.dp
+                                    )
+                                    .testTag("toggle_drawing_tools_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(selectedColorOption.fill)
+                                            .pencilBorder(
+                                                color = selectedColorOption.stroke,
+                                                cornerRadius = 11.dp,
+                                                strokeWidth = 1.6.dp
+                                            )
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Palette,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "${stringResource(id = R.string.show_drawing_tools)} · ${selectedColorOption.label}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showDiscardConfirm) {
+            AlertDialog(
+                onDismissRequest = { showDiscardConfirm = false },
+                title = { Text(stringResource(id = R.string.discard_drawing_title)) },
+                text = { Text(stringResource(id = R.string.discard_drawing_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardConfirm = false
+                            onCancel()
+                        },
+                        modifier = Modifier.testTag("confirm_discard_drawing_button")
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.discard),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardConfirm = false }) {
+                        Text(stringResource(id = R.string.keep_drawing))
+                    }
+                }
+            )
+        }
+    }
+}
+

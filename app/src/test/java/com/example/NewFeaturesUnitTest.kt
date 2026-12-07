@@ -154,4 +154,90 @@ class NewFeaturesUnitTest {
         assertEquals(1, decodedSingle.size)
         assertEquals("drw_cat123", decodedSingle[0].id)
     }
+
+    @Test
+    fun skippedStepsAreBypassedAndExcludedFromRemainingScheduleBudget() {
+        val routine = DefaultRoutines.bedtimeRoutine("user_1")
+        val secondId = routine.segments[1].segmentId
+        val thirdId = routine.segments[2].segmentId
+
+        // Earliest unfinished skips completed AND skipped segments
+        val nextIdx = com.example.domain.TreeGrowthEngine.findEarliestUnfinishedIndex(
+            segments = routine.segments,
+            completedIds = setOf(routine.segments[0].segmentId),
+            trimmedIds = emptySet(),
+            skippedIds = setOf(secondId)
+        )
+        assertEquals(2, nextIdx)
+
+        // Skipping a step frees time budget so flexible steps remain untouched
+        val schedule = com.example.domain.TreeGrowthEngine.computeFlexSchedule(
+            segments = routine.segments,
+            currentIndex = 0,
+            remainingCurrentSegmentSeconds = routine.segments[0].durationSeconds,
+            completedIds = emptySet(),
+            secondsUntilTargetDeadline = routine.totalDurationSeconds - routine.segments[1].durationSeconds,
+            skippedIds = setOf(secondId)
+        )
+        assertTrue(schedule.trimmedSegmentIds.isEmpty())
+        assertTrue(secondId !in schedule.trimmedSegmentIds)
+        assertTrue(thirdId !in schedule.trimmedSegmentIds)
+    }
+
+    @Test
+    fun persistedTimerRoundTripsSkippedStepsAndLiveRoutineChangesFlag() {
+        val routine = DefaultRoutines.morningPreschool("user_1")
+        val t0 = 1_750_000_000_000L
+        val skippedId = routine.segments.last().segmentId
+        val session = PersistedTimerSession(
+            routine = routine,
+            currentSegmentIndex = 0,
+            currentSegmentActiveItemCount = 1,
+            totalMillisInSegment = 180_000L,
+            segmentEndEpochMillis = t0 + 180_000L,
+            pausedRemainingMillis = 0L,
+            pausedOvertimeMillis = 0L,
+            isRunning = true,
+            isMuted = false,
+            routineStartEpochMillis = t0,
+            pauseStartedEpochMillis = null,
+            totalPausedMillis = 0L,
+            effectiveTargetEpochMillis = null,
+            completedSegmentIds = emptySet(),
+            skippedSegmentIds = setOf(skippedId),
+            hasLiveRoutineChanges = true,
+            savedProgressBySegmentId = emptyMap(),
+            segmentOvertimeMillisById = emptyMap(),
+            warningPlayedSegmentId = null,
+            overtimeChimePlayedSegmentId = null,
+            priorTreeOnTime = 2,
+            priorTreeTotal = 2,
+            sessionOwnerId = "user_1",
+            isCloudMode = false,
+            savedAtEpochMillis = t0
+        )
+
+        val tempFile = File.createTempFile("active_timer_live_edit_", ".json")
+        try {
+            val store = ActiveTimerSessionStore(tempFile)
+            store.save(session)
+            val restored = store.load(nowEpochMillis = t0 + 30_000L)
+            assertNotNull(restored)
+            assertEquals(setOf(skippedId), restored!!.skippedSegmentIds)
+            assertTrue(restored.hasLiveRoutineChanges)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun christmasTreeStagesProvideDistinctFestiveArtwork() {
+        com.example.domain.TreeStage.entries.forEach { stage ->
+            val normal = stage.illustrationFor(isChristmas = false)
+            val festive = stage.illustrationFor(isChristmas = true)
+            assertEquals(stage.illustrationRes, normal)
+            assertTrue("Expected distinct Christmas artwork for $stage", normal != festive)
+        }
+    }
 }
+

@@ -18,6 +18,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidJoinCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-HJ-NP-Z2-9]{6}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -30,6 +34,30 @@ service cloud.firestore {
       return key is string && key in ['sunrise', 'twilight', 'meadow', 'ocean', 'berry', 'sunshine'];
     }
 
+    function isValidMemberUids(list) {
+      return list is list && list.size() >= 1 && list.size() <= 10 && list[0] is string && list[0].size() >= 1 && list[0].size() <= 128;
+    }
+
+    function isValidIdList(list, maxSize) {
+      return list is list && list.size() <= maxSize && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 128));
+    }
+
+    function getHousehold(householdId) {
+      return get(/databases/$(database)/documents/households/$(householdId)).data;
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/households/$(householdId)) &&
+             request.auth.uid in getHousehold(householdId).memberUids;
+    }
+
+    function isHouseholdMemberAfter(householdId) {
+      return isSignedIn() &&
+             existsAfter(/databases/$(database)/documents/households/$(householdId)) &&
+             request.auth.uid in getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
+    }
+
     function isValidSegmentSample(seg) {
       return seg is map &&
              seg.keys().hasAll(['segmentId', 'title', 'iconKey', 'durationSeconds', 'colorKey', 'flexible', 'soundCue']) &&
@@ -37,7 +65,7 @@ service cloud.firestore {
              seg.segmentId is string && seg.segmentId.size() >= 1 && seg.segmentId.size() <= 64 &&
              seg.title is string && seg.title.size() >= 1 && seg.title.size() <= 40 &&
              seg.iconKey is string && seg.iconKey.size() >= 1 && seg.iconKey.size() <= 40 &&
-             seg.durationSeconds is int && seg.durationSeconds >= 30 && seg.durationSeconds <= 7200 &&
+             seg.durationSeconds is int && seg.durationSeconds >= 10 && seg.durationSeconds <= 7200 &&
              seg.colorKey is string && seg.colorKey.size() >= 1 && seg.colorKey.size() <= 30 &&
              seg.flexible is bool &&
              seg.soundCue is string && seg.soundCue.size() >= 1 && seg.soundCue.size() <= 30 &&
@@ -45,9 +73,141 @@ service cloud.firestore {
              (!('flexUnitSeconds' in seg) || (seg.flexUnitSeconds is int && seg.flexUnitSeconds >= 0 && seg.flexUnitSeconds <= 3600));
     }
 
-    function isValidRoutine(data, userId) {
+    // ---- Validation Blueprints ----
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             isValidId(data.activeHouseholdId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.liveSyncEnabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHousehold(data) {
+      return isValidId(data.ownerId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             isValidJoinCode(data.joinCode) &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberNames is map && data.memberNames.size() >= 1 && data.memberNames.size() <= 10 &&
+             data.proLiveSyncEnabled is bool &&
+             isValidIdList(data.childIds, 20) &&
+             isValidIdList(data.routineIds, 100) &&
+             isValidIdList(data.iconIds, 100) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHouseholdInvite(data) {
+      return isValidId(data.householdId) &&
+             isValidId(data.ownerId) &&
+             data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChildProfile(data, householdId) {
+      return data.householdId is string && data.householdId == householdId &&
+             isValidMemberUids(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 30 &&
+             data.avatarIconKey is string && data.avatarIconKey.size() >= 1 && data.avatarIconKey.size() <= 40 &&
+             data.colorKey is string && data.colorKey.size() >= 1 && data.colorKey.size() <= 30 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 20 &&
+             data.onTimeCompletions is int && data.onTimeCompletions >= 0 && data.onTimeCompletions <= 100000 &&
+             data.totalCompletions is int && data.totalCompletions >= 0 && data.totalCompletions <= 100000 &&
+             data.totalCompletions >= data.onTimeCompletions &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHouseholdRoutine(data, householdId) {
+      return data.householdId is string && data.householdId == householdId &&
+             isValidMemberUids(data.memberUids) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             (!('iconKey' in data) || (data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40)) &&
+             isValidThemeKey(data.themeKey) &&
+             data.targetTimeEnabled is bool &&
+             data.targetHour is int && data.targetHour >= 0 && data.targetHour <= 23 &&
+             data.targetMinute is int && data.targetMinute >= 0 && data.targetMinute <= 59 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             (!('oneTime' in data) || data.oneTime is bool) &&
+             isValidIdList(data.assignedChildIds, 20) &&
+             data.onTimeCompletions is int && data.onTimeCompletions >= 0 && data.onTimeCompletions <= 100000 &&
+             data.totalCompletions is int && data.totalCompletions >= 0 && data.totalCompletions <= 100000 &&
+             data.totalCompletions >= data.onTimeCompletions &&
+             data.lastCompletedOnTime is bool &&
+             (!('lastCompletedAt' in data) || (data.lastCompletedAt is timestamp && data.lastCompletedAt <= request.time)) &&
+             (!('childOnTimeCounts' in data) || (data.childOnTimeCounts is map && data.childOnTimeCounts.size() <= 20)) &&
+             (!('childTotalCounts' in data) || (data.childTotalCounts is map && data.childTotalCounts.size() <= 20)) &&
+             data.segments is list && data.segments.size() >= 1 && data.segments.size() <= 25 &&
+             isValidSegmentSample(data.segments[0]) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHouseholdCustomIcon(data, householdId) {
+      return data.householdId is string && data.householdId == householdId &&
+             isValidMemberUids(data.memberUids) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 30 &&
+             data.strokesData is string && data.strokesData.size() >= 1 && data.strokesData.size() <= 16000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDeleteRegisterEntry(data, householdId, entryId) {
+      return data.householdId is string && data.householdId == householdId &&
+             isValidMemberUids(data.memberUids) &&
+             data.entityType is string && data.entityType in ['child', 'routine', 'icon'] &&
+             isValidId(data.entityId) &&
+             entryId == (data.entityType + '_' + data.entityId) &&
+             isValidId(data.deletedByUid) &&
+             data.deletedAtEpochMillis is int && data.deletedAtEpochMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasExplicitDeleteRegisterEntry(householdId, entityType, entityId) {
+      return existsAfter(/databases/$(database)/documents/households/$(householdId)/deleteRegister/$(entityType + '_' + entityId));
+    }
+
+    function isValidActiveSession(data, householdId, childId) {
+      return data.householdId is string && data.householdId == householdId &&
+             isValidMemberUids(data.memberUids) &&
+             data.childId is string && data.childId == childId &&
+             data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 30 &&
+             data.routine is map &&
+             data.routine.title is string && data.routine.title.size() >= 1 && data.routine.title.size() <= 60 &&
+             (!('iconKey' in data.routine) || (data.routine.iconKey is string && data.routine.iconKey.size() >= 1 && data.routine.iconKey.size() <= 40)) &&
+             data.routine.segments is list && data.routine.segments.size() >= 1 && data.routine.segments.size() <= 25 &&
+             data.status is string && data.status in ['running', 'paused', 'finished'] &&
+             data.currentSegmentIndex is int && data.currentSegmentIndex >= 0 && data.currentSegmentIndex < 25 &&
+             data.currentSegmentActiveItemCount is int && data.currentSegmentActiveItemCount >= 1 && data.currentSegmentActiveItemCount <= 12 &&
+             data.totalMillisInSegment is int && data.totalMillisInSegment >= 1000 && data.totalMillisInSegment <= 14400000 &&
+             data.segmentEndEpochMillis is int && data.segmentEndEpochMillis >= 0 &&
+             data.pausedRemainingMillis is int && data.pausedRemainingMillis >= 0 &&
+             data.pausedOvertimeMillis is int && data.pausedOvertimeMillis >= 0 &&
+             data.routineStartEpochMillis is int && data.routineStartEpochMillis >= 0 &&
+             data.totalPausedMillis is int && data.totalPausedMillis >= 0 &&
+             data.effectiveTargetEpochMillis is int && data.effectiveTargetEpochMillis >= 0 &&
+             data.completedSegmentIds is list && data.completedSegmentIds.size() <= 25 &&
+             data.skippedSegmentIds is list && data.skippedSegmentIds.size() <= 25 &&
+             data.savedProgressBySegmentId is map && data.savedProgressBySegmentId.size() <= 25 &&
+             data.segmentOvertimeMillisById is map && data.segmentOvertimeMillisById.size() <= 25 &&
+             data.finishedOnTime is bool &&
+             data.hasLiveRoutineChanges is bool &&
+             data.updatedByDeviceId is string && data.updatedByDeviceId.size() >= 1 && data.updatedByDeviceId.size() <= 64 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 40 &&
+             data.revision is int && data.revision >= 1 && data.revision <= 100000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLegacyRoutine(data, userId) {
       return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             (!('iconKey' in data) || (data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40)) &&
              isValidThemeKey(data.themeKey) &&
              data.targetTimeEnabled is bool &&
              data.targetHour is int && data.targetHour >= 0 && data.targetHour <= 23 &&
@@ -65,7 +225,7 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidCustomIcon(data, userId) {
+    function isValidLegacyCustomIcon(data, userId) {
       return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
              data.label is string && data.label.size() >= 1 && data.label.size() <= 30 &&
              data.strokesData is string && data.strokesData.size() >= 1 && data.strokesData.size() <= 16000 &&
@@ -73,6 +233,416 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // ---- 1. Private User Profile ----
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow delete: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'activeHouseholdId', 'displayName', 'liveSyncEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'activeHouseholdId', 'displayName', 'liveSyncEnabled', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['activeHouseholdId', 'displayName', 'liveSyncEnabled', 'updatedAt']);
+    }
+
+    // ---- 2. Shared Households ----
+    match /households/{householdId} {
+      allow get: if isSignedIn() && isValidId(householdId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'name', 'joinCode', 'memberUids', 'memberNames',
+                         'proLiveSyncEnabled', 'childIds', 'routineIds', 'iconIds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'name', 'joinCode', 'memberUids', 'memberNames',
+                         'proLiveSyncEnabled', 'childIds', 'routineIds', 'iconIds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       isValidHousehold(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidHousehold(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Member updates household settings, joinCode, memberNames, or document registries
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'joinCode', 'memberNames', 'proLiveSyncEnabled',
+                             'childIds', 'routineIds', 'iconIds', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: New caregiver joins via a valid /householdInvites/{joinCode}
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 10 &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt']) &&
+                           exists(/databases/$(database)/documents/householdInvites/$(existing().joinCode)) &&
+                           get(/databases/$(database)/documents/householdInvites/$(existing().joinCode)).data.householdId == householdId
+                         ) ||
+                         // Action 3: Existing member leaves a multi-member household
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           existing().memberUids.size() > 1 &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       existing().ownerId == request.auth.uid &&
+                       existing().memberUids == [request.auth.uid];
+    }
+
+    // ---- 3. Household Invites (Exact Code Lookup Only, Non-Listable) ----
+    match /householdInvites/{joinCode} {
+      allow get: if isSignedIn() && isValidJoinCode(joinCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidJoinCode(joinCode) &&
+                       incoming().keys().hasAll(['householdId', 'ownerId', 'householdName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['householdId', 'ownerId', 'householdName', 'createdAt', 'updatedAt']) &&
+                       isValidHouseholdInvite(incoming()) &&
+                       isHouseholdMemberAfter(incoming().householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidJoinCode(joinCode) &&
+                       isValidHouseholdInvite(incoming()) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['householdName', 'updatedAt']) &&
+                       isHouseholdMember(existing().householdId);
+
+      allow delete: if isSignedIn() &&
+                       isValidJoinCode(joinCode) &&
+                       isHouseholdMember(existing().householdId);
+    }
+
+    // ---- 4. Household Children (Per-Child Trees) ----
+    match /households/{householdId}/children/{childId} {
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       (
+                         (resource != null && request.auth.uid in existing().memberUids) ||
+                         (resource == null && isHouseholdMember(householdId))
+                       ) &&
+                       hasExplicitDeleteRegisterEntry(householdId, 'child', childId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       incoming().keys().hasAll([
+                         'householdId', 'memberUids', 'name', 'avatarIconKey', 'colorKey',
+                         'sortOrder', 'onTimeCompletions', 'totalCompletions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'householdId', 'memberUids', 'name', 'avatarIconKey', 'colorKey',
+                         'sortOrder', 'onTimeCompletions', 'totalCompletions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidChildProfile(incoming(), householdId) &&
+                       isHouseholdMemberAfter(householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       isValidChildProfile(incoming(), householdId) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit child profile
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'avatarIconKey', 'colorKey', 'sortOrder', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Increment or monotonically restore child's Growing Tree completions
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'avatarIconKey', 'colorKey', 'sortOrder',
+                             'onTimeCompletions', 'totalCompletions', 'updatedAt'
+                           ]) &&
+                           incoming().totalCompletions >= existing().totalCompletions &&
+                           incoming().onTimeCompletions >= existing().onTimeCompletions &&
+                           (incoming().totalCompletions - existing().totalCompletions) >=
+                             (incoming().onTimeCompletions - existing().onTimeCompletions)
+                         ) ||
+                         // Action 3: Sync household memberUids after join/leave
+                         (
+                           isHouseholdMember(householdId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids == getHousehold(householdId).memberUids
+                         )
+                       );
+    }
+
+    // ---- 5. Household Routines ----
+    match /households/{householdId}/routines/{routineId} {
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(routineId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(routineId) &&
+                       (
+                         (resource != null && request.auth.uid in existing().memberUids) ||
+                         (resource == null && isHouseholdMember(householdId))
+                       ) &&
+                       hasExplicitDeleteRegisterEntry(householdId, 'routine', routineId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(routineId) &&
+                       incoming().keys().hasAll([
+                         'householdId', 'memberUids', 'userId', 'title', 'themeKey',
+                         'targetTimeEnabled', 'targetHour', 'targetMinute', 'sortOrder',
+                         'assignedChildIds', 'onTimeCompletions', 'totalCompletions',
+                         'lastCompletedOnTime', 'segments', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'householdId', 'memberUids', 'userId', 'title', 'iconKey', 'themeKey',
+                         'targetTimeEnabled', 'targetHour', 'targetMinute', 'sortOrder',
+                         'oneTime', 'assignedChildIds', 'onTimeCompletions', 'totalCompletions',
+                         'lastCompletedOnTime', 'lastCompletedAt', 'childOnTimeCounts',
+                         'childTotalCounts', 'segments', 'createdAt', 'updatedAt'
+                       ]) &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidHouseholdRoutine(incoming(), householdId) &&
+                       isHouseholdMemberAfter(householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(routineId) &&
+                       isValidHouseholdRoutine(incoming(), householdId) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit routine definition, icon, segments, order, child assignments, or promote oneTime
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'iconKey', 'themeKey', 'targetTimeEnabled', 'targetHour', 'targetMinute',
+                             'sortOrder', 'oneTime', 'assignedChildIds', 'segments', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Record routine completion or monotonically reconcile higher local progress
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
+                             'lastCompletedAt', 'childOnTimeCounts', 'childTotalCounts', 'updatedAt'
+                           ]) &&
+                           incoming().totalCompletions >= existing().totalCompletions &&
+                           incoming().onTimeCompletions >= existing().onTimeCompletions &&
+                           (incoming().totalCompletions - existing().totalCompletions) >=
+                             (incoming().onTimeCompletions - existing().onTimeCompletions) &&
+                           (
+                             incoming().totalCompletions > existing().totalCompletions ||
+                             incoming().onTimeCompletions == existing().onTimeCompletions
+                           )
+                         ) ||
+                         // Action 3: Sync household memberUids after join/leave
+                         (
+                           isHouseholdMember(householdId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids == getHousehold(householdId).memberUids
+                         )
+                       );
+    }
+
+    // ---- 6. Household Custom Sketch Icons ----
+    match /households/{householdId}/customIcons/{iconId} {
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(iconId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(iconId) &&
+                       (
+                         (resource != null && request.auth.uid in existing().memberUids) ||
+                         (resource == null && isHouseholdMember(householdId))
+                       ) &&
+                       hasExplicitDeleteRegisterEntry(householdId, 'icon', iconId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(iconId) &&
+                       incoming().keys().hasAll([
+                         'householdId', 'memberUids', 'userId', 'label', 'strokesData', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'householdId', 'memberUids', 'userId', 'label', 'strokesData', 'createdAt', 'updatedAt'
+                       ]) &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidHouseholdCustomIcon(incoming(), householdId) &&
+                       isHouseholdMemberAfter(householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(iconId) &&
+                       isValidHouseholdCustomIcon(incoming(), householdId) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit icon label or strokes
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['label', 'strokesData', 'updatedAt'])
+                         ) ||
+                         // Action 2: Sync household memberUids after join/leave
+                         (
+                           isHouseholdMember(householdId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids == getHousehold(householdId).memberUids
+                         )
+                       );
+    }
+
+    // ---- 6b. Explicit Cloud Delete Register (Tombstones for Non-Destructive Sync) ----
+    match /households/{householdId}/deleteRegister/{entryId} {
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(entryId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() && isValidId(householdId) && isValidId(entryId) && isHouseholdMember(householdId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll([
+                         'householdId', 'memberUids', 'entityType', 'entityId',
+                         'deletedByUid', 'deletedAtEpochMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'householdId', 'memberUids', 'entityType', 'entityId',
+                         'deletedByUid', 'deletedAtEpochMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().deletedByUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidDeleteRegisterEntry(incoming(), householdId, entryId) &&
+                       isHouseholdMemberAfter(householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(entryId) &&
+                       isValidDeleteRegisterEntry(incoming(), householdId, entryId) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().entityType == existing().entityType &&
+                       incoming().entityId == existing().entityId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Member re-records an explicit delete
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().deletedByUid == request.auth.uid &&
+                           incoming().deletedAtEpochMillis >= existing().deletedAtEpochMillis &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'deletedByUid', 'deletedAtEpochMillis', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Sync household memberUids after join/leave
+                         (
+                           isHouseholdMember(householdId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids == getHousehold(householdId).memberUids
+                         )
+                       );
+    }
+
+    // ---- 7. Pro Live Routine Sync Active Sessions (Per Child) ----
+    match /households/{householdId}/activeSessions/{childId} {
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       incoming().keys().hasOnly([
+                         'householdId', 'memberUids', 'childId', 'childName', 'routine',
+                         'status', 'currentSegmentIndex', 'currentSegmentActiveItemCount',
+                         'totalMillisInSegment', 'segmentEndEpochMillis',
+                         'pausedRemainingMillis', 'pausedOvertimeMillis',
+                         'routineStartEpochMillis', 'totalPausedMillis',
+                         'effectiveTargetEpochMillis', 'completedSegmentIds',
+                         'skippedSegmentIds', 'savedProgressBySegmentId',
+                         'segmentOvertimeMillisById', 'finishedOnTime',
+                         'hasLiveRoutineChanges', 'updatedByDeviceId', 'updatedByName',
+                         'revision', 'createdAt', 'updatedAt'
+                       ]) &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidActiveSession(incoming(), householdId, childId) &&
+                       isHouseholdMemberAfter(householdId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       isValidActiveSession(incoming(), householdId, childId) &&
+                       incoming().householdId == existing().householdId &&
+                       incoming().childId == existing().childId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Caregiver live timer control (terminal lock on finished unless starting a new run)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().revision >= existing().revision &&
+                           (
+                             existing().status != 'finished' ||
+                             (incoming().status == 'running' && incoming().routineStartEpochMillis > existing().routineStartEpochMillis)
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'childName', 'routine', 'status', 'currentSegmentIndex',
+                             'currentSegmentActiveItemCount', 'totalMillisInSegment',
+                             'segmentEndEpochMillis', 'pausedRemainingMillis',
+                             'pausedOvertimeMillis', 'routineStartEpochMillis',
+                             'totalPausedMillis', 'effectiveTargetEpochMillis',
+                             'completedSegmentIds', 'skippedSegmentIds',
+                             'savedProgressBySegmentId', 'segmentOvertimeMillisById',
+                             'finishedOnTime', 'hasLiveRoutineChanges',
+                             'updatedByDeviceId', 'updatedByName', 'revision', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Sync household memberUids after join/leave
+                         (
+                           isHouseholdMember(householdId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids == getHousehold(householdId).memberUids
+                         )
+                       );
+    }
+
+    // ---- 8. Legacy User-Scoped Collections (Retained for Seamless Migration) ----
     match /users/{userId}/routines/{routineId} {
       allow list: if isOwner(userId);
       allow get: if isOwner(userId) && isValidId(routineId);
@@ -87,7 +657,7 @@ service cloud.firestore {
                          'segments', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'title', 'themeKey', 'targetTimeEnabled',
+                         'userId', 'title', 'iconKey', 'themeKey', 'targetTimeEnabled',
                          'targetHour', 'targetMinute', 'sortOrder', 'oneTime',
                          'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
                          'lastCompletedAt', 'segments', 'createdAt', 'updatedAt'
@@ -95,21 +665,19 @@ service cloud.firestore {
                        incoming().onTimeCompletions == 0 &&
                        incoming().totalCompletions == 0 &&
                        incoming().lastCompletedOnTime == false &&
-                       isValidRoutine(incoming(), userId);
+                       isValidLegacyRoutine(incoming(), userId);
 
       allow update: if isOwner(userId) &&
                        isValidId(routineId) &&
-                       isValidRoutine(incoming(), userId) &&
+                       isValidLegacyRoutine(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action 1: Edit routine definition, segments, or promote oneTime -> daily
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'themeKey', 'targetTimeEnabled',
+                           'title', 'iconKey', 'themeKey', 'targetTimeEnabled',
                            'targetHour', 'targetMinute', 'sortOrder', 'oneTime',
                            'segments', 'updatedAt'
                          ]) ||
-                         // Action 2: Record routine completion & on-time progress
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'onTimeCompletions', 'totalCompletions',
@@ -133,11 +701,11 @@ service cloud.firestore {
                        isValidId(iconId) &&
                        incoming().keys().hasAll(['userId', 'label', 'strokesData', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'label', 'strokesData', 'createdAt', 'updatedAt']) &&
-                       isValidCustomIcon(incoming(), userId);
+                       isValidLegacyCustomIcon(incoming(), userId);
 
       allow update: if isOwner(userId) &&
                        isValidId(iconId) &&
-                       isValidCustomIcon(incoming(), userId) &&
+                       isValidLegacyCustomIcon(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'strokesData', 'updatedAt']);

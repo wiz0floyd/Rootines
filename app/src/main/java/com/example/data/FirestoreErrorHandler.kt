@@ -44,8 +44,10 @@ fun handleFirestoreError(
         put("providerInfo", JSONArray(providerInfoList))
     }
 
+    val firestoreCode = (rootError as? FirebaseFirestoreException)?.code?.name
     val errorInfoJson = JSONObject().apply {
         put("error", rootError.message ?: rootError.toString())
+        put("code", firestoreCode ?: rootError::class.java.simpleName)
         put("operationType", operationType.value)
         put("path", path)
         put("authInfo", authInfoJson)
@@ -53,5 +55,17 @@ fun handleFirestoreError(
 
     val jsonString = errorInfoJson.toString()
     Log.e("FirestoreError", "Firestore Error: $jsonString")
+    SyncDiagnosticsLogger.error(
+        category = when (operationType) {
+            OperationType.CREATE, OperationType.UPDATE, OperationType.DELETE, OperationType.WRITE ->
+                SyncLogCategory.WRITE
+            OperationType.LIST -> SyncLogCategory.LISTENER
+            OperationType.GET -> SyncLogCategory.SYNC
+        },
+        action = "firestore_${operationType.value}_error",
+        message = "${rootError.message ?: rootError::class.java.simpleName} (uid=${SyncDiagnosticsLogger.shortUid(currentUser?.uid)})",
+        path = path,
+        errorCode = firestoreCode ?: rootError::class.java.simpleName
+    )
     return jsonString
 }

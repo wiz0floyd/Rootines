@@ -45,7 +45,8 @@ class RoutineTimerService : Service() {
         val notification = RoutineNotificationHelper.buildActiveNotification(
             context = applicationContext,
             state = state,
-            segmentEndEpochMillis = controller.segmentEndEpochMillis
+            segmentEndEpochMillis = controller.segmentEndEpochMillis,
+            otherActiveCount = controller.otherActiveSessionsCount
         )
 
         try {
@@ -63,7 +64,8 @@ class RoutineTimerService : Service() {
             RoutineNotificationHelper.postOrUpdateDirect(
                 context = applicationContext,
                 state = state,
-                segmentEndEpochMillis = controller.segmentEndEpochMillis
+                segmentEndEpochMillis = controller.segmentEndEpochMillis,
+                otherActiveCount = controller.otherActiveSessionsCount
             )
             stopSelf()
             return START_NOT_STICKY
@@ -85,7 +87,8 @@ class RoutineTimerService : Service() {
                 RoutineNotificationHelper.postOrUpdateDirect(
                     context = applicationContext,
                     state = current,
-                    segmentEndEpochMillis = controller.segmentEndEpochMillis
+                    segmentEndEpochMillis = controller.segmentEndEpochMillis,
+                    otherActiveCount = controller.otherActiveSessionsCount
                 )
                 delay(1000L)
             }
@@ -129,7 +132,12 @@ class RoutineTimerService : Service() {
             }
 
             // Always update notification immediately if permitted, then attempt FGS for live 1s updates.
-            RoutineNotificationHelper.postOrUpdateDirect(appCtx, state, controller.segmentEndEpochMillis)
+            RoutineNotificationHelper.postOrUpdateDirect(
+                context = appCtx,
+                state = state,
+                segmentEndEpochMillis = controller.segmentEndEpochMillis,
+                otherActiveCount = controller.otherActiveSessionsCount
+            )
             if (!RoutineNotificationHelper.canPostNotifications(appCtx)) return
 
             try {

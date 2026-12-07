@@ -36,8 +36,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -322,6 +324,61 @@ fun SketchIconButton(
 }
 
 /**
+ * Lightweight single-pass hand-sketched circular medallion background & ring (zero clipPath).
+ */
+private fun Modifier.sketchMedallionSurface(
+    baseColor: Color,
+    washColor: Color,
+    strokeColor: Color,
+    washAlpha: Float,
+    dashed: Boolean,
+    seed: Float
+): Modifier = this.drawWithCache {
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val sw = 2.dp.toPx()
+    val radius = (size.minDimension / 2f - sw * 0.7f).coerceAtLeast(2f)
+    val washBrush = Brush.linearGradient(
+        colors = listOf(
+            washColor.copy(alpha = washAlpha * 1.25f),
+            washColor.copy(alpha = washAlpha * 0.45f),
+            washColor.copy(alpha = washAlpha * 1.05f)
+        ),
+        start = Offset.Zero,
+        end = Offset(size.width, size.height)
+    )
+    val wobbleAmp = if (dashed) 0.55.dp.toPx() else 0.75.dp.toPx()
+    val segments = 16
+    val ringPath = Path().apply {
+        for (i in 0..segments) {
+            val angle = (i * 360.0 / segments) * PI / 180.0
+            val wobble = sin(i * 1.85f + seed) * wobbleAmp
+            val r = radius + wobble
+            val px = center.x + (cos(angle) * r).toFloat()
+            val py = center.y + (sin(angle) * r).toFloat()
+            if (i == 0) moveTo(px, py) else lineTo(px, py)
+        }
+        close()
+    }
+    val dashEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f) else null
+    val coreStroke = Stroke(
+        width = sw,
+        cap = StrokeCap.Round,
+        join = StrokeJoin.Round,
+        pathEffect = dashEffect
+    )
+    val coreColor = strokeColor.copy(alpha = if (dashed) 0.78f else 0.90f)
+    val softRingColor = strokeColor.copy(alpha = 0.24f)
+    val softStroke = Stroke(width = sw * 1.65f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dashEffect)
+
+    onDrawBehind {
+        drawCircle(color = baseColor, radius = radius, center = center)
+        drawCircle(brush = washBrush, radius = radius, center = center)
+        drawPath(path = ringPath, color = softRingColor, style = softStroke)
+        drawPath(path = ringPath, color = coreColor, style = coreStroke)
+    }
+}
+
+/**
  * Hand-shaded colored-pencil circular medallion behind a Material icon.
  */
 @Composable
@@ -340,19 +397,13 @@ fun SketchIconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .pencilWashBackground(
-                paperBase = base,
+            .sketchMedallionSurface(
+                baseColor = base,
                 washColor = swatch.fill,
-                cornerRadius = size / 2f,
-                hatchAlpha = if (sketch.isDark) 0.28f else 0.26f
-            )
-            .pencilBorder(
-                color = swatch.stroke,
-                cornerRadius = size / 2f,
-                strokeWidth = 2.dp,
+                strokeColor = swatch.stroke,
+                washAlpha = if (sketch.isDark) 0.28f else 0.26f,
                 dashed = dashed,
-                seed = swatch.key.hashCode().toFloat()
+                seed = (swatch.key.hashCode() and 0xFF) * 0.1f
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -394,19 +445,13 @@ fun SketchStepIconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .pencilWashBackground(
-                paperBase = base,
+            .sketchMedallionSurface(
+                baseColor = base,
                 washColor = swatch.fill,
-                cornerRadius = size / 2f,
-                hatchAlpha = if (isCustom) 0.10f else if (sketch.isDark) 0.28f else 0.26f
-            )
-            .pencilBorder(
-                color = swatch.stroke,
-                cornerRadius = size / 2f,
-                strokeWidth = 2.dp,
+                strokeColor = swatch.stroke,
+                washAlpha = if (isCustom) 0.10f else if (sketch.isDark) 0.28f else 0.26f,
                 dashed = dashed,
-                seed = swatch.key.hashCode().toFloat()
+                seed = (swatch.key.hashCode() and 0xFF) * 0.1f
             ),
         contentAlignment = Alignment.Center
     ) {
