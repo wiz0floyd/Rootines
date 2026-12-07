@@ -126,8 +126,9 @@
     <string name="sync_diag_subtitle_format">%1$d saved events · persisted across restarts</string>
     <string name="sync_diag_environment_header">ENVIRONMENT SUMMARY</string>
     <string name="sync_diag_run_check">Run Sync Check</string>
-    <string name="sync_diag_running_check">Running 8-Step Sync Check…</string>
+    <string name="sync_diag_running_check">Running 10-Step Sync Check…</string>
     <string name="sync_diag_probe_results_title">Sync Check Results</string>
+    <string name="sync_diag_sdk_logcat_title">Firestore SDK Logcat (%1$d)</string>
     <string name="sync_diag_copy">Copy</string>
     <string name="sync_diag_share">Share</string>
     <string name="sync_diag_save_txt">Save .txt</string>

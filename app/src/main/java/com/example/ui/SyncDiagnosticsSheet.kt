@@ -61,6 +61,7 @@ import com.example.data.CloudSyncStatus
 import com.example.data.Household
 import com.example.data.SyncCheckReport
 import com.example.data.SyncDiagnosticsLogger
+import com.example.data.SyncDiagnosticsProbe
 import com.example.data.SyncLogCategory
 import com.example.data.SyncLogEntry
 import com.example.data.SyncLogLevel
@@ -110,6 +111,8 @@ fun SyncDiagnosticsSheetContent(
     val dbId = remember(context) {
         runCatching { context.getString(R.string.firestore_database_id) }.getOrDefault("unknown")
     }
+    val firebaseMeta = remember { SyncDiagnosticsProbe.readFirebaseMetadata() }
+    val signingInfo = remember(context) { SyncDiagnosticsProbe.readAppSigningInfo(context) }
 
     val extraEnvironment = remember(
         isCloudMode, currentUserId, userEmail, household, syncStatus, liveSyncEnabled
@@ -238,7 +241,10 @@ fun SyncDiagnosticsSheetContent(
                         color = PencilBox.Sky.stroke
                     )
                     EnvLine("Mode", if (isCloudMode) "Cloud (${syncStatus.state.name})" else "Local Only")
+                    EnvLine("Project", firebaseMeta.projectId)
                     EnvLine("Database", dbId)
+                    EnvLine("Installer", signingInfo.installer)
+                    EnvLine("APK SHA-1", signingInfo.sha1)
                     EnvLine("Household", household?.id?.ifBlank { "none" } ?: "none")
                     EnvLine("UID / Account", "${SyncDiagnosticsLogger.shortUid(currentUserId)} · ${SyncDiagnosticsLogger.maskEmail(userEmail)}")
                     EnvLine(
@@ -293,6 +299,11 @@ fun SyncDiagnosticsSheetContent(
         if (syncCheckReport != null) {
             item(key = "diag_probe_report") {
                 SyncCheckReportCard(report = syncCheckReport)
+            }
+            if (syncCheckReport.sdkLogcatLines.isNotEmpty()) {
+                item(key = "diag_sdk_logcat") {
+                    SdkLogcatTailCard(lines = syncCheckReport.sdkLogcatLines)
+                }
             }
         }
 
@@ -653,6 +664,74 @@ private fun SyncProbeStepRow(step: SyncProbeStep) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SdkLogcatTailCard(lines: List<String>) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pencilWashBackground(
+                paperBase = MaterialTheme.colorScheme.surface,
+                washColor = PencilBox.Periwinkle.fill,
+                cornerRadius = 18.dp,
+                hatchAlpha = 0.08f
+            )
+            .pencilBorder(
+                color = PencilBox.Periwinkle.stroke,
+                cornerRadius = 18.dp,
+                strokeWidth = 1.6.dp
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = stringResource(id = R.string.sync_diag_sdk_logcat_title, lines.size),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sdk_logcat_tail_box")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    lines.takeLast(25).forEach { line ->
+                        val isErrorLine = line.contains("Stream closed", ignoreCase = true) ||
+                            line.contains("Status{", ignoreCase = true) ||
+                            line.contains("Exception", ignoreCase = true) ||
+                            line.contains("UNAVAILABLE", ignoreCase = true) ||
+                            line.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                            line.contains("UNAUTHENTICATED", ignoreCase = true)
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            ),
+                            color = if (isErrorLine) {
+                                PencilBox.Coral.stroke
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
             }
         }
     }

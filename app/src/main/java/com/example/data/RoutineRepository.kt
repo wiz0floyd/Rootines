@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.util.Log
 import com.example.R
 import com.google.android.gms.tasks.Task
@@ -248,6 +247,7 @@ class RoutineRepository(
         // off the main thread so first-frame composition never blocks SurfaceSyncGroup.
         repoScope.launch {
             if (isReleased) return@launch
+            runCatching { FirebaseFirestore.setLoggingEnabled(true) }
             isDeviceOnline = queryDeviceOnline()
             val initialUid = runCatching { auth.currentUser?.uid }.getOrNull()
             if (initialUid != null && !isReleased) {
@@ -714,7 +714,8 @@ class RoutineRepository(
                     iconsHasPendingWrites = snap.metadata.hasPendingWrites()
                     iconsFromCache = snap.metadata.isFromCache
                     val src = if (iconsFromCache) "cache" else "srv"
-                    listenerStatusMap["customIcons"] = "OK($src,${snap.size()})"
+                    val pendingTag = if (iconsHasPendingWrites) ",pending" else ""
+                    listenerStatusMap["customIcons"] = "OK($src,${snap.size()}$pendingTag)"
                     val icons = snap.toObjects(
                         CustomSketchIcon::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1157,25 +1158,45 @@ class RoutineRepository(
         persistentSyncError = null
         routinesListenerErrorFlow.value = null
         bootstrapVerifiedThisSession = false
+        isDeviceOnline = queryDeviceOnline()
         detachDeleteRegisterListener()
-        runCatching { db.enableNetwork() }
-        val nextGen = listenerGeneration.value + 1
-        listenerGeneration.value = nextGen
-        if (uid != null) {
-            attachUserProfileListener(uid)
-            activeHouseholdIdFlow.value?.let { hhId ->
-                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
-            }
+        synchronized(listenerLock) {
+            userProfileRegistration?.remove()
+            userProfileRegistration = null
         }
-        SyncDiagnosticsLogger.info(
-            category = SyncLogCategory.LISTENER,
-            action = "restart_listeners",
-            message = "Restarted Firestore listeners (gen=$nextGen, hh=${activeHouseholdIdFlow.value ?: "none"})"
-        )
         publishSyncStatus(snackbarError = null)
+
+        repoScope.launch {
+            if (isReleased) return@launch
+            // Force-cycle Firestore's network state so a wedged gRPC channel / WatchStream backoff
+            // is torn down and rebuilt instead of no-oping on enableNetwork().
+            val resetOk = runCatching {
+                withTimeoutOrNull(2_000L) { db.disableNetwork().await() }
+                withTimeoutOrNull(2_000L) { db.enableNetwork().await() }
+                true
+            }.getOrDefault(false)
+            if (isReleased) return@launch
+            isDeviceOnline = queryDeviceOnline()
+            val nextGen = listenerGeneration.value + 1
+            listenerGeneration.value = nextGen
+            if (uid != null) {
+                attachUserProfileListener(uid)
+                activeHouseholdIdFlow.value?.let { hhId ->
+                    attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+                }
+            }
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.LISTENER,
+                action = "restart_listeners",
+                message = "Restarted Firestore listeners & cycled gRPC network (gen=$nextGen, resetOk=$resetOk, online=$isDeviceOnline, hh=${activeHouseholdIdFlow.value ?: "none"})"
+            )
+            publishSyncStatus(snackbarError = null)
+        }
     }
 
     override suspend fun runSyncDiagnostics(userId: String): SyncCheckReport = withContext(Dispatchers.IO) {
+        isDeviceOnline = queryDeviceOnline()
+        publishSyncStatus()
         SyncDiagnosticsProbe(db, auth, appContext).run(
             expectedUserId = userId,
             activeHouseholdId = activeHouseholdIdFlow.value,
@@ -3188,7 +3209,8 @@ class RoutineRepository(
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val nowOnline = queryDeviceOnline()
+                val nowOnline = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (isDeviceOnline != nowOnline) {
                     isDeviceOnline = nowOnline
                     if (nowOnline) {
@@ -3202,7 +3224,7 @@ class RoutineRepository(
                     SyncDiagnosticsLogger.info(
                         category = SyncLogCategory.NETWORK,
                         action = "network_capability_changed",
-                        message = "Active network validated internet -> $nowOnline"
+                        message = "Default network validated internet -> $nowOnline"
                     )
                     publishSyncStatus()
                 }
@@ -3224,12 +3246,9 @@ class RoutineRepository(
         }
         networkCallback = callback
         runCatching {
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            cm.registerNetworkCallback(request, callback)
+            cm.registerDefaultNetworkCallback(callback)
         }.onFailure { err ->
-            Log.w(TAG, "Unable to register network monitor; defaulting to online", err)
+            Log.w(TAG, "Unable to register default network monitor; defaulting to online", err)
             networkCallback = null
         }
     }
@@ -3264,7 +3283,7 @@ class RoutineRepository(
             } else {
                 CloudSyncState.SYNCING
             }
-            fromCache && hasReceivedAnySnapshot && !isDeviceOnline -> CloudSyncState.WAITING_FOR_CONNECTION
+            fromCache && hasReceivedAnySnapshot -> CloudSyncState.WAITING_FOR_CONNECTION
             !hasReceivedAnySnapshot && !isDeviceOnline -> CloudSyncState.WAITING_FOR_CONNECTION
             else -> CloudSyncState.SYNCED
         }

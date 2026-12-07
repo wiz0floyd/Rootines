@@ -78,7 +78,8 @@ data class SyncCheckReport(
     val checkedAtMillis: Long,
     val overallStatus: SyncProbeStatus,
     val environment: Map<String, String>,
-    val steps: List<SyncProbeStep>
+    val steps: List<SyncProbeStep>,
+    val sdkLogcatLines: List<String> = emptyList()
 ) {
     val hasFailures: Boolean get() = overallStatus == SyncProbeStatus.FAIL || steps.any { it.status == SyncProbeStatus.FAIL }
     val hasWarnings: Boolean get() = overallStatus == SyncProbeStatus.WARN || steps.any { it.status == SyncProbeStatus.WARN }
@@ -260,12 +261,17 @@ object SyncDiagnosticsLogger {
         val dbId = runCatching {
             context?.applicationContext?.getString(R.string.firestore_database_id)
         }.getOrNull() ?: "unknown"
+        val firebaseMeta = SyncDiagnosticsProbe.readFirebaseMetadata()
+        val signingInfo = SyncDiagnosticsProbe.readAppSigningInfo(context)
 
         return buildString {
             appendLine("=== ROOTINES SYNC DIAGNOSTIC DUMP ===")
             appendLine("Generated: ${isoFormatter.format(Date())}")
             appendLine("App: ${BuildConfig.APPLICATION_ID} v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Installer: ${signingInfo.installer}")
+            appendLine("APK SHA-1: ${signingInfo.sha1}")
+            appendLine("Firebase Project: ${firebaseMeta.projectId} (gmpAppId=${firebaseMeta.applicationId}, apiKey=${firebaseMeta.maskedApiKey})")
             appendLine("Firestore DB ID: $dbId")
             extraEnvironment.forEach { (k, v) ->
                 appendLine("$k: $v")
@@ -280,6 +286,13 @@ object SyncDiagnosticsLogger {
                     appendLine("  [${step.status.label}] ${step.title} (${step.durationMs}ms): ${step.summary}")
                     if (!step.detail.isNullOrBlank()) {
                         appendLine("      detail: ${step.detail}")
+                    }
+                }
+                if (report.sdkLogcatLines.isNotEmpty()) {
+                    appendLine()
+                    appendLine("--- FIRESTORE SDK LOGCAT TAIL (${report.sdkLogcatLines.size} lines) ---")
+                    report.sdkLogcatLines.forEach { line ->
+                        appendLine(line)
                     }
                 }
             }

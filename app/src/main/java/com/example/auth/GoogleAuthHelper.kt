@@ -151,7 +151,7 @@ fun onGoogleSignInClicked(
             SyncDiagnosticsLogger.info(
                 category = SyncLogCategory.AUTH,
                 action = "google_sign_in_cancelled",
-                message = "User dismissed Google Sign-In prompt"
+                message = "Google Sign-In cancelled (${e.message ?: "user dismissed"})"
             )
             onAuthCancelled()
         } catch (e: Exception) {
