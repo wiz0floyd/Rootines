@@ -18,6 +18,7 @@ data class CloudSyncStatus(
     val hasPendingWrites: Boolean = false,
     val isFromCache: Boolean = false,
     val isOnline: Boolean = true,
+    val hasReceivedAuthoritativeSnapshot: Boolean = false,
     val pendingWriteCount: Int = 0,
     val protectedLocalItemCount: Int = 0,
     val lastSyncedAtMillis: Long? = null,
@@ -35,6 +36,7 @@ interface RoutineStore {
     val isCloudBacked: Boolean
         get() = false
 
+    fun observeActiveHouseholdId(): Flow<String?> = flowOf(null)
     fun observeHousehold(userId: String): Flow<Household?> = flowOf(null)
     fun observeChildren(userId: String): Flow<List<ChildProfile>> = flowOf(emptyList())
     fun observeRoutines(userId: String): Flow<List<Routine>>

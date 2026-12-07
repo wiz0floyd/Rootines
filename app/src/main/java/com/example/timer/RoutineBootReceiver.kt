@@ -25,14 +25,15 @@ class RoutineBootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
                 val controller = ActiveTimerController.getInstance(appCtx)
-                val restored = controller.ensureRestoredFromDisk(allowStartForegroundService = false)
+                val restored = controller.ensureRestoredFromDiskAsync(allowStartForegroundService = false)
                 if (restored) {
                     val state = controller.uiState.value
                     if (state.routine != null && !state.isFinished) {
                         RoutineNotificationHelper.postOrUpdateDirect(
                             context = appCtx,
                             state = state,
-                            segmentEndEpochMillis = controller.segmentEndEpochMillis
+                            segmentEndEpochMillis = controller.segmentEndEpochMillis,
+                            otherActiveCount = controller.otherActiveSessionsCount
                         )
                     }
                 }

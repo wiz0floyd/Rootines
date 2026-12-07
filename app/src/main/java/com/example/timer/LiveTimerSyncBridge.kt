@@ -1,8 +1,10 @@
 package com.example.timer
 
 import android.content.Context
+import com.example.data.ChildProfile
 import com.example.data.LiveRoutineSession
 import com.example.data.LiveSavedStepProgress
+import com.example.data.Routine
 import com.example.domain.TreeGrowthEngine
 import com.example.viewmodel.ActiveTimerUiState
 import com.example.viewmodel.SavedStepProgress
@@ -24,7 +26,9 @@ internal data class ChildTimerSlot(
     var pauseStartedEpochMillis: Long?,
     var totalPausedMillis: Long,
     var plannedRoutineMillis: Long,
-    var revision: Long = 1L
+    var revision: Long = 1L,
+    var lastUpdatedByDeviceId: String = "",
+    var lastRemoteUpdatedAtMillis: Long = 0L
 )
 
 /**
@@ -95,7 +99,9 @@ internal object LiveTimerSyncBridge {
         existingSlot: ChildTimerSlot?,
         childColorKey: String,
         isMuted: Boolean,
-        nowEpoch: Long = System.currentTimeMillis()
+        nowEpoch: Long = System.currentTimeMillis(),
+        hydratedChild: ChildProfile? = null,
+        hydratedRoutine: Routine? = null
     ): ChildTimerSlot {
         val isRunning = remote.status == LiveRoutineSession.STATUS_RUNNING
         val isFinished = remote.status == LiveRoutineSession.STATUS_FINISHED
@@ -166,8 +172,11 @@ internal object LiveTimerSyncBridge {
             deadlineSec - (remSec + otherUnfinished)
         }
 
-        val priorTree = existingSlot?.uiState?.previousTreeState ?: TreeGrowthEngine.evaluate(0, 0)
-        val updatedTree = if (isFinished) {
+        val priorTree = existingSlot?.uiState?.previousTreeState
+            ?: hydratedChild?.let { TreeGrowthEngine.evaluate(it.onTimeCompletions, it.totalCompletions) }
+            ?: TreeGrowthEngine.evaluate(0, 0)
+        val countsForTree = isFinished && !remote.routine.oneTime
+        val updatedTree = if (countsForTree) {
             TreeGrowthEngine.evaluate(
                 priorTree.totalOnTimeCompletions + if (remote.finishedOnTime) 1 else 0,
                 priorTree.totalCompletions + 1
@@ -175,6 +184,8 @@ internal object LiveTimerSyncBridge {
         } else {
             priorTree
         }
+        val baseRoutineOnTime = hydratedRoutine?.onTimeCountFor(remote.childId)
+            ?: remote.routine.onTimeCountFor(remote.childId)
 
         val uiState = ActiveTimerUiState(
             childId = remote.childId,
@@ -201,13 +212,14 @@ internal object LiveTimerSyncBridge {
             starBurstCounter = completedIds.size,
             previousTreeState = priorTree,
             updatedTreeState = updatedTree,
-            leveledUpTree = isFinished && remote.finishedOnTime && updatedTree.stage != priorTree.stage,
-            updatedRoutineOnTimeCount = remote.routine.onTimeCompletions + if (isFinished && remote.finishedOnTime) 1 else 0,
+            leveledUpTree = countsForTree && remote.finishedOnTime && updatedTree.stage != priorTree.stage,
+            updatedRoutineOnTimeCount = baseRoutineOnTime + if (countsForTree && remote.finishedOnTime) 1 else 0,
             isLiveSynced = true,
             lastUpdatedByName = remote.updatedByName.takeIf { it.isNotBlank() }
         )
 
         val currentSegId = remote.routine.segments.getOrNull(uiState.currentSegmentIndex)?.segmentId
+        val remoteUpdatedAtMs = remote.updatedAt?.toDate()?.time ?: nowEpoch
         return ChildTimerSlot(
             childId = remote.childId,
             childName = uiState.childName,
@@ -220,7 +232,9 @@ internal object LiveTimerSyncBridge {
             pauseStartedEpochMillis = if (!isRunning && !isFinished) nowEpoch else null,
             totalPausedMillis = remote.totalPausedMillis,
             plannedRoutineMillis = remote.routine.totalDurationSeconds * 1000L,
-            revision = remote.revision
+            revision = remote.revision,
+            lastUpdatedByDeviceId = remote.updatedByDeviceId,
+            lastRemoteUpdatedAtMillis = remoteUpdatedAtMs
         )
     }
 }

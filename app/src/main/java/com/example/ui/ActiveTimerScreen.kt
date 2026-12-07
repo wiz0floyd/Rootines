@@ -180,8 +180,12 @@ fun ActiveTimerScreen(
         }
     }
 
-    BackHandler(enabled = !state.isFinished) {
-        showExitConfirm = true
+    BackHandler(enabled = true) {
+        if (state.isFinished) {
+            onExitRoutine()
+        } else {
+            showExitConfirm = true
+        }
     }
 
     SketchbookPaperBackground(modifier = Modifier.fillMaxSize()) {

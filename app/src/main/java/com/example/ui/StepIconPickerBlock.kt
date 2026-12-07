@@ -681,7 +681,7 @@ private fun CustomAndBuiltInGrid(
     val sketch = LocalSketchbookColors.current
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 80.dp),
+        columns = GridCells.Adaptive(minSize = if (showCustomTileActions) 104.dp else 80.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
@@ -711,7 +711,7 @@ private fun CustomAndBuiltInGrid(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
-                            top = if (showCustomTileActions) 22.dp else 8.dp,
+                            top = if (showCustomTileActions) 44.dp else 8.dp,
                             bottom = 8.dp,
                             start = 4.dp,
                             end = 4.dp
@@ -737,28 +737,28 @@ private fun CustomAndBuiltInGrid(
                         onClick = { onDownloadCustomIcon(custom) },
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .size(28.dp)
+                            .size(48.dp)
                             .testTag("download_custom_icon_${custom.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "Download ${custom.label}",
                             tint = PencilBox.Sky.stroke,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(
                         onClick = { onDeleteCustomIcon(custom.id) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(28.dp)
+                            .size(48.dp)
                             .testTag("delete_custom_icon_${custom.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Delete ${custom.label}",
                             tint = PencilBox.Coral.stroke,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

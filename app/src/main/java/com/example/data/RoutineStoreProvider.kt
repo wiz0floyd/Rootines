@@ -24,6 +24,7 @@ object RoutineStoreProvider {
         if (existing != null && cachedSessionKey == sessionKey) {
             return existing
         }
+        (existing as? RoutineRepository)?.release()
         val appContext = context.applicationContext
         val created: RoutineStore = if (isCloudMode) {
             val dbId = appContext.getString(R.string.firestore_database_id)

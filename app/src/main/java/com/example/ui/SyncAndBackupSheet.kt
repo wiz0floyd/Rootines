@@ -104,7 +104,7 @@ fun SyncAndBackupSheetContent(
     onToggleLiveSync: (Boolean) -> Unit = {},
     onUpdateHouseholdName: (String) -> Unit = {},
     onRegenerateJoinCode: () -> Unit = {},
-    onJoinHouseholdByCode: (String) -> Unit = {},
+    onJoinHouseholdByCode: (String, () -> Unit) -> Unit = { _, _ -> },
     onLeaveHousehold: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onOpenSyncDiagnostics: () -> Unit = {},
@@ -680,8 +680,9 @@ fun SyncAndBackupSheetContent(
                         )
                         SketchPrimaryButton(
                             onClick = {
-                                onJoinHouseholdByCode(normalizedJoin)
-                                joinCodeInput = ""
+                                onJoinHouseholdByCode(normalizedJoin) {
+                                    joinCodeInput = ""
+                                }
                             },
                             enabled = normalizedJoin.length == 6 && !isHouseholdBusy,
                             fillColor = PencilBox.Lavender.fill,

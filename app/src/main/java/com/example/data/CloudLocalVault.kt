@@ -47,27 +47,61 @@ data class CloudVaultSnapshot(
 }
 
 /**
- * Atomic file-backed durable vault for Cloud Mode, isolated per signed-in Firebase UID.
+ * Atomic file-backed durable vault for Cloud Mode, isolated per signed-in Firebase UID and household.
  */
 class CloudLocalVault(
-    private val storageFile: File?
+    private val storageFile: File?,
+    private val legacyUserStorageFile: File? = null
 ) {
-    constructor(context: Context?, userId: String) : this(
+    constructor(context: Context?, userId: String, householdId: String? = null) : this(
         storageFile = context?.applicationContext?.filesDir?.let { dir ->
-            val safeUid = userId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64).ifBlank { "default" }
-            File(dir, "${FILE_PREFIX}${safeUid}.json")
+            val safeUid = sanitizeFileToken(userId, "default")
+            val cleanHh = householdId?.trim().orEmpty()
+            if (cleanHh.isNotEmpty()) {
+                val safeHh = sanitizeFileToken(cleanHh, "hh")
+                File(dir, "${FILE_PREFIX}${safeUid}_${safeHh}.json")
+            } else {
+                File(dir, "${FILE_PREFIX}${safeUid}.json")
+            }
+        },
+        legacyUserStorageFile = context?.applicationContext?.filesDir?.let { dir ->
+            val safeUid = sanitizeFileToken(userId, "default")
+            if (!householdId.isNullOrBlank()) {
+                File(dir, "${FILE_PREFIX}${safeUid}.json")
+            } else {
+                null
+            }
         }
     )
 
-    fun load(targetUserId: String): CloudVaultSnapshot {
-        val file = storageFile ?: return CloudVaultSnapshot()
-        if (!file.exists()) return CloudVaultSnapshot()
+    fun load(targetUserId: String, expectedHouseholdId: String? = null): CloudVaultSnapshot {
+        val file = storageFile ?: return CloudVaultSnapshot(householdId = expectedHouseholdId.orEmpty())
+        val expectedHh = expectedHouseholdId?.trim().orEmpty()
+        val candidateFile = when {
+            file.exists() -> file
+            legacyUserStorageFile != null && legacyUserStorageFile.exists() -> legacyUserStorageFile
+            else -> return CloudVaultSnapshot(householdId = expectedHh)
+        }
         return try {
-            val raw = file.readText()
-            if (raw.isBlank()) CloudVaultSnapshot() else decode(raw, targetUserId)
+            val raw = candidateFile.readText()
+            if (raw.isBlank()) {
+                CloudVaultSnapshot(householdId = expectedHh)
+            } else {
+                val decoded = decode(raw, targetUserId)
+                // Strictly refuse to load a vault belonging to a DIFFERENT household!
+                if (expectedHh.isNotEmpty() && decoded.householdId.isNotEmpty() && decoded.householdId != expectedHh) {
+                    CloudVaultSnapshot(householdId = expectedHh)
+                } else {
+                    if (expectedHh.isNotEmpty() && decoded.householdId.isEmpty()) {
+                        decoded.copy(householdId = expectedHh)
+                    } else {
+                        decoded
+                    }
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to decode cloud vault file; starting with empty vault", e)
-            CloudVaultSnapshot()
+            CloudVaultSnapshot(householdId = expectedHh)
         }
     }
 
@@ -94,6 +128,9 @@ class CloudLocalVault(
         private const val TAG = "CloudLocalVault"
         private const val VAULT_VERSION = 1
         private const val FILE_PREFIX = "rootines_cloud_vault_"
+
+        private fun sanitizeFileToken(raw: String, fallback: String): String =
+            raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64).ifBlank { fallback }
 
         fun encode(snapshot: CloudVaultSnapshot): String {
             val root = JSONObject().apply {

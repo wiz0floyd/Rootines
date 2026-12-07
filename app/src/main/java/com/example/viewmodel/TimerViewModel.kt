@@ -346,4 +346,8 @@ class TimerViewModel(
     fun stopRoutine() {
         controller.stopRoutine()
     }
+
+    fun stopAllRoutines(clearRemoteLiveSession: Boolean = true) {
+        controller.stopAllRoutines(clearRemoteLiveSession = clearRemoteLiveSession)
+    }
 }

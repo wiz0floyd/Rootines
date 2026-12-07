@@ -321,18 +321,15 @@ test("Household join by 6-char invite code grants instant access to partner, whi
 
   await seedHouseholdWithData(alice);
 
-  // Before joining, Bob cannot read household or Alice's routine, and filtered list returns 0 docs
+  // Before joining, Bob cannot read household, routine, or list household subcollections
   await assertFails(bob.collection("households").doc(HH_ID).get());
   await assertFails(
     bob.collection("households").doc(HH_ID).collection("routines").doc(ROUTINE_1).get()
   );
-  const preJoinList = await assertSucceeds(
+  await assertFails(
     bob.collection("households").doc(HH_ID).collection("routines")
       .where("memberUids", "array-contains", BOB_UID).get()
   );
-  if (!preJoinList.empty) {
-    throw new Error("Expected 0 routines before joining");
-  }
 
   // Bob looks up exact join code (valid)
   const inviteSnap = await assertSucceeds(bob.collection("householdInvites").doc(JOIN_CODE).get());
@@ -802,5 +799,179 @@ test("Monotonic routine progress reconciliation: multi-step increase succeeds; d
     })
   );
 });
+
+test("Household leave: atomic batch removes departing member cleanly and immediately revokes all subcollection access", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await seedHouseholdWithData(alice);
+
+  const bobHhRef = bob.collection("households").doc(HH_ID);
+  const tsJoin = pastDate(4000);
+  // Bob joins Alice's household
+  await assertSucceeds(
+    bobHhRef.update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      updatedAt: tsJoin,
+    })
+  );
+
+  // Sync memberUids to child, routine, and icon so Bob has full access
+  await assertSucceeds(
+    bobHhRef.collection("children").doc(CHILD_A).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertSucceeds(
+    bobHhRef.collection("routines").doc(ROUTINE_1).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertSucceeds(
+    bobHhRef.collection("customIcons").doc(ICON_1).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Verify Bob can read before leaving
+  await assertSucceeds(bobHhRef.collection("routines").doc(ROUTINE_1).get());
+
+  // Bob leaves atomically in a single batch removing himself from household and subcollections
+  const leaveBatch = bob.batch();
+  const tsLeave = pastDate(2000);
+  leaveBatch.update(bobHhRef, {
+    memberUids: [ALICE_UID],
+    memberNames: { [ALICE_UID]: "Alice" },
+    updatedAt: tsLeave,
+  });
+  leaveBatch.update(bobHhRef.collection("children").doc(CHILD_A), {
+    memberUids: [ALICE_UID],
+    updatedAt: tsLeave,
+  });
+  leaveBatch.update(bobHhRef.collection("routines").doc(ROUTINE_1), {
+    memberUids: [ALICE_UID],
+    updatedAt: tsLeave,
+  });
+  // Intentionally leave ICON_1 with stale memberUids to prove live isHouseholdMember check still blocks Bob!
+  await assertSucceeds(leaveBatch.commit());
+
+  // Bob is immediately denied get, list, update, and delete on ALL subcollections (even ICON_1 with stale memberUids)
+  await assertFails(bobHhRef.get());
+  await assertFails(bobHhRef.collection("children").doc(CHILD_A).get());
+  await assertFails(bobHhRef.collection("routines").doc(ROUTINE_1).get());
+  await assertFails(bobHhRef.collection("customIcons").doc(ICON_1).get());
+  await assertFails(
+    bobHhRef.collection("customIcons").where("memberUids", "array-contains", BOB_UID).get()
+  );
+  await assertFails(
+    bobHhRef.collection("customIcons").doc(ICON_1).update({
+      label: "Stolen",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobHhRef.collection("customIcons").doc(ICON_1).delete());
+});
+
+test("Missing subcollection doc get (resource == null) succeeds for household members and fails for outsiders", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const eve = testEnv.authenticatedContext(EVE_UID).firestore();
+
+  await seedHouseholdWithData(alice);
+
+  const aliceHh = alice.collection("households").doc(HH_ID);
+  const eveHh = eve.collection("households").doc(HH_ID);
+
+  // Member reading missing docs returns exists === false without PERMISSION_DENIED
+  const missingChecks = [
+    aliceHh.collection("children").doc("child_missing").get(),
+    aliceHh.collection("routines").doc("routine_missing").get(),
+    aliceHh.collection("customIcons").doc("icon_missing").get(),
+    aliceHh.collection("deleteRegister").doc("routine_missing").get(),
+    aliceHh.collection("activeSessions").doc("child_missing").get(),
+  ];
+  for (const promise of missingChecks) {
+    const snap = await assertSucceeds(promise);
+    if (snap.exists) {
+      throw new Error("Expected missing document snap.exists === false");
+    }
+  }
+
+  // User reading own not-yet-created personal household hh_{uid} succeeds
+  const eveOwnHh = await assertSucceeds(eve.collection("households").doc(`hh_${EVE_UID}`).get());
+  if (eveOwnHh.exists) {
+    throw new Error("Expected uncreated personal household to not exist yet");
+  }
+
+  // Outsider Eve is strictly denied even for missing docs in Alice's household
+  await assertFails(eveHh.collection("children").doc("child_missing").get());
+  await assertFails(eveHh.collection("routines").doc("routine_missing").get());
+  await assertFails(eveHh.collection("customIcons").doc("icon_missing").get());
+  await assertFails(eveHh.collection("deleteRegister").doc("routine_missing").get());
+  await assertFails(eveHh.collection("activeSessions").doc("child_missing").get());
+});
+
+test("DeleteRegister re-delete by newly joined partner atomically repairs memberUids and advances timestamp", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await seedHouseholdWithData(alice);
+
+  const aliceHh = alice.collection("households").doc(HH_ID);
+  const delDocId = `routine_${ROUTINE_1}`;
+  const firstDeleteMs = Date.now() - 10_000;
+  const ts1 = pastDate(5000);
+
+  // Alice deletes ROUTINE_1 while solo (tombstone has memberUids: [ALICE_UID])
+  const delBatch1 = alice.batch();
+  delBatch1.set(aliceHh.collection("deleteRegister").doc(delDocId), {
+    householdId: HH_ID,
+    memberUids: [ALICE_UID],
+    entityType: "routine",
+    entityId: ROUTINE_1,
+    deletedByUid: ALICE_UID,
+    deletedAtEpochMillis: firstDeleteMs,
+    createdAt: ts1,
+    updatedAt: ts1,
+  });
+  delBatch1.delete(aliceHh.collection("routines").doc(ROUTINE_1));
+  await assertSucceeds(delBatch1.commit());
+
+  // Bob joins the household and re-creates ROUTINE_1
+  const bobHh = bob.collection("households").doc(HH_ID);
+  await assertSucceeds(
+    bobHh.update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    bobHh.collection("routines").doc(ROUTINE_1).set(
+      validHouseholdRoutine(HH_ID, [ALICE_UID, BOB_UID], { userId: BOB_UID })
+    )
+  );
+
+  // Bob re-deletes ROUTINE_1, updating the existing deleteRegister tombstone and repairing memberUids in one batch
+  const delBatch2 = bob.batch();
+  delBatch2.update(bobHh.collection("deleteRegister").doc(delDocId), {
+    memberUids: [ALICE_UID, BOB_UID],
+    deletedByUid: BOB_UID,
+    deletedAtEpochMillis: firstDeleteMs + 5000,
+    updatedAt: pastDate(1000),
+  });
+  delBatch2.delete(bobHh.collection("routines").doc(ROUTINE_1));
+  await assertSucceeds(delBatch2.commit());
+
+  // Bob can read the updated tombstone
+  const snap = await assertSucceeds(bobHh.collection("deleteRegister").doc(delDocId).get());
+  if (!snap.exists || snap.data().deletedByUid !== BOB_UID) {
+    throw new Error("Expected updated deleteRegister tombstone by Bob");
+  }
+});
+
 
 

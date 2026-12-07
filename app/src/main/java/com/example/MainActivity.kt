@@ -96,6 +96,9 @@ class MainActivity : ComponentActivity() {
             val effectiveDark = darkOverride ?: systemDark
             val openTimerSignal by openTimerTrigger.collectAsStateWithLifecycle()
             val previewChimeEngine = remember { ChimeAudioEngine() }
+            DisposableEffect(previewChimeEngine) {
+                onDispose { previewChimeEngine.release() }
+            }
 
             LaunchedEffect(isChristmasTheme) {
                 ChimeAudioEngine.isChristmasMode = isChristmasTheme
@@ -413,7 +416,9 @@ private fun RootinesWorkspace(
                 onToggleLiveSync = listViewModel::toggleLiveSync,
                 onUpdateHouseholdName = listViewModel::updateHouseholdName,
                 onRegenerateJoinCode = listViewModel::regenerateJoinCode,
-                onJoinHouseholdByCode = { code -> listViewModel.joinHouseholdByCode(code) },
+                onJoinHouseholdByCode = { code, onJoined ->
+                    listViewModel.joinHouseholdByCode(code, onJoined)
+                },
                 onLeaveHousehold = listViewModel::leaveHousehold,
                 onSelectChild = listViewModel::selectChild,
                 onCreateChild = listViewModel::createChild,
@@ -438,7 +443,10 @@ private fun RootinesWorkspace(
                 onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onSignedInFromLocal = onSignedInFromLocal,
                 onSignOut = {
-                    timerViewModel.stopRoutine()
+                    // Stop all running child timers and detach Firestore listeners BEFORE FirebaseAuth signs out
+                    // so active snapshot listeners don't emit spurious PERMISSION_DENIED errors.
+                    timerViewModel.stopAllRoutines(clearRemoteLiveSession = false)
+                    RoutineStoreProvider.clear()
                     signOut(credentialManager.value, scope, onSignOutComplete = onSignedOutComplete)
                 },
                 onStartRoutine = { routine, effectiveDeadlineMillis ->
@@ -556,14 +564,14 @@ private fun RootinesWorkspace(
                     editorViewModel.saveAndStartOneTime { oneTimeRoutine ->
                         requestNotificationsIfNeeded()
                         val deadlineMillis = if (oneTimeRoutine.targetTimeEnabled) {
-                            val cal = java.util.Calendar.getInstance().apply {
-                                set(java.util.Calendar.HOUR_OF_DAY, oneTimeRoutine.targetHour)
-                                set(java.util.Calendar.MINUTE, oneTimeRoutine.targetMinute)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                            }
-                            val diff = cal.timeInMillis - System.currentTimeMillis()
-                            if (diff in 60_000L..(6 * 3600_000L)) cal.timeInMillis else null
+                            val nowMs = System.currentTimeMillis()
+                            val targetMs = com.example.domain.TreeGrowthEngine.computeTargetEpochMillis(
+                                targetHour = oneTimeRoutine.targetHour,
+                                targetMinute = oneTimeRoutine.targetMinute,
+                                nowMillis = nowMs
+                            )
+                            val diff = targetMs - nowMs
+                            if (diff in 60_000L..(6 * 3600_000L)) targetMs else null
                         } else {
                             null
                         }

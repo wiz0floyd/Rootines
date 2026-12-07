@@ -177,12 +177,19 @@ object FirestorePayloadCodec {
 
     fun buildDeleteRegisterUpdatePayload(
         deletedByUid: String,
-        deletedAtEpochMillis: Long
-    ): Map<String, Any> = mapOf(
-        "deletedByUid" to deletedByUid.trim().take(128),
-        "deletedAtEpochMillis" to deletedAtEpochMillis.coerceAtLeast(0L),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+        deletedAtEpochMillis: Long,
+        memberUids: List<String>? = null
+    ): Map<String, Any> {
+        val payload = mutableMapOf<String, Any>(
+            "deletedByUid" to deletedByUid.trim().take(128),
+            "deletedAtEpochMillis" to deletedAtEpochMillis.coerceAtLeast(0L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (!memberUids.isNullOrEmpty()) {
+            payload["memberUids"] = memberUids.distinct().take(10)
+        }
+        return payload
+    }
 
     fun buildLiveSessionMap(
         householdId: String,

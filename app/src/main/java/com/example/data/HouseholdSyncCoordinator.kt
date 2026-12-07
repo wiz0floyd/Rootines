@@ -526,33 +526,57 @@ internal class HouseholdSyncCoordinator(
         uid: String,
         household: Household
     ): String {
-        val newCode = FirestorePayloadCodec.generateJoinCode()
         val hhRef = db.collection("households").document(household.id)
-        val newInviteRef = db.collection("householdInvites").document(newCode)
+        val serverHhSnap = runCatching {
+            withTimeout(SERVER_LOOKUP_TIMEOUT_MS) { hhRef.get(Source.SERVER).await() }
+        }.getOrNull()
+        val currentJoinCode = serverHhSnap?.getString("joinCode")?.takeIf { FirestorePayloadCodec.isValidJoinCode(it) }
+            ?: household.joinCode
+        val currentName = serverHhSnap?.getString("name")?.takeIf { it.isNotBlank() }
+            ?: household.name
 
-        val batch = db.batch()
-        batch.set(
-            newInviteRef,
-            mapOf(
-                "householdId" to household.id,
-                "ownerId" to household.ownerId.ifBlank { uid },
-                "householdName" to FirestorePayloadCodec.sanitizeHouseholdName(household.name),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+        var lastError: Exception? = null
+        repeat(5) { attempt ->
+            val newCode = FirestorePayloadCodec.generateJoinCode()
+            if (newCode == currentJoinCode) return@repeat
+            val newInviteRef = db.collection("householdInvites").document(newCode)
+            val batch = db.batch()
+            batch.set(
+                newInviteRef,
+                mapOf(
+                    "householdId" to household.id,
+                    "ownerId" to household.ownerId.ifBlank { uid },
+                    "householdName" to FirestorePayloadCodec.sanitizeHouseholdName(currentName),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        )
-        batch.update(
-            hhRef,
-            mapOf(
-                "joinCode" to newCode,
-                "updatedAt" to FieldValue.serverTimestamp()
+            batch.update(
+                hhRef,
+                mapOf(
+                    "joinCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
             )
-        )
-        if (FirestorePayloadCodec.isValidJoinCode(household.joinCode) && household.joinCode != newCode) {
-            batch.delete(db.collection("householdInvites").document(household.joinCode))
+            if (FirestorePayloadCodec.isValidJoinCode(currentJoinCode) && currentJoinCode != newCode) {
+                batch.delete(db.collection("householdInvites").document(currentJoinCode))
+            }
+            try {
+                batch.commit().await()
+                return newCode
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                val code = extractFirestoreCodeName(e)
+                val retryableCollision = code == FirebaseFirestoreException.Code.PERMISSION_DENIED.name ||
+                    code == FirebaseFirestoreException.Code.ALREADY_EXISTS.name
+                if (!retryableCollision || attempt == 4) {
+                    throw e
+                }
+            }
         }
-        batch.commit().await()
-        return newCode
+        throw lastError ?: IllegalStateException("Could not generate a unique household code.")
     }
 
     suspend fun leaveHouseholdAndCreatePersonal(
@@ -560,21 +584,94 @@ internal class HouseholdSyncCoordinator(
         currentHousehold: Household,
         displayName: String?
     ): String {
-        require(currentHousehold.memberUids.size > 1) {
+        val hhRef = db.collection("households").document(currentHousehold.id)
+        val authoritativeSnap = runCatching {
+            withTimeout(SERVER_LOOKUP_TIMEOUT_MS) { hhRef.get(Source.SERVER).await() }
+        }.getOrNull()
+        val liveMembers = (authoritativeSnap?.get("memberUids") as? List<*>)
+            ?.filterIsInstance<String>()
+            ?.takeIf { it.isNotEmpty() }
+            ?: currentHousehold.memberUids
+        val liveNamesRaw = (authoritativeSnap?.get("memberNames") as? Map<*, *>)
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+                val key = k as? String
+                val value = v as? String
+                if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value else null
+            }
+            ?.toMap()
+            ?.takeIf { it.isNotEmpty() }
+            ?: currentHousehold.memberNames
+
+        require(liveMembers.size > 1) {
             "You are the only member in this household."
         }
-        val remainingMembers = currentHousehold.memberUids.filterNot { it == uid }
-        val remainingNames = currentHousehold.memberNames.filterKeys { it != uid }
+        val remainingMembers = liveMembers.filterNot { it == uid }
+        require(remainingMembers.isNotEmpty()) {
+            "You are the only member in this household."
+        }
+        val remainingNames = liveNamesRaw.filterKeys { it != uid }
             .ifEmpty { mapOf(remainingMembers.first() to "Caregiver") }
 
-        val hhRef = db.collection("households").document(currentHousehold.id)
-        hhRef.update(
+        // Gather existing subcollection documents containing our UID so we strip ourselves atomically
+        // in the same batch as updating the household's memberUids.
+        val subcollectionNames = listOf("children", "routines", "customIcons", "deleteRegister", "activeSessions")
+        val existingDocRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        for (col in subcollectionNames) {
+            val docs = runCatching {
+                withTimeout(SERVER_LOOKUP_TIMEOUT_MS) {
+                    hhRef.collection(col)
+                        .whereArrayContains("memberUids", uid)
+                        .get(Source.SERVER)
+                        .await()
+                        .documents
+                }
+            }.getOrDefault(emptyList())
+            docs.forEach { doc -> existingDocRefs.add(doc.reference) }
+        }
+
+        val leaveBatch = db.batch()
+        leaveBatch.update(
+            hhRef,
             mapOf(
                 "memberUids" to remainingMembers,
                 "memberNames" to remainingNames,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        ).await()
+        )
+        // Firestore batch limit is 500 operations; reserve room for hhRef + up to 450 subcollection docs.
+        // Remaining members also auto-reconcile any stragglers when household.memberUids updates.
+        existingDocRefs.take(450).forEach { ref ->
+            leaveBatch.update(
+                ref,
+                mapOf(
+                    "memberUids" to remainingMembers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        try {
+            leaveBatch.commit().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Fallback: if a subcollection doc changed concurrently during the batch, at least update the
+            // household doc immediately (which revokes subcollection access via firestore.rules).
+            SyncDiagnosticsLogger.warn(
+                category = SyncLogCategory.BOOTSTRAP,
+                action = "leave_atomic_batch_fallback",
+                message = "Atomic subcollection cleanup batch failed (${e.message}); falling back to household leave update",
+                path = hhRef.path,
+                errorCode = extractFirestoreCodeName(e)
+            )
+            hhRef.update(
+                mapOf(
+                    "memberUids" to remainingMembers,
+                    "memberNames" to remainingNames,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
 
         val cleanName = FirestorePayloadCodec.sanitizeDisplayName(displayName)
         return createFreshHousehold(
@@ -583,6 +680,75 @@ internal class HouseholdSyncCoordinator(
             userProfileExists = true,
             migrateExistingData = false
         )
+    }
+
+    /**
+     * Propagates authoritative household `memberUids` to any subcollection documents (including
+     * `deleteRegister` tombstones and `activeSessions`) whose `memberUids` list has drifted.
+     */
+    suspend fun propagateHouseholdMembersToSubcollections(
+        householdId: String,
+        uid: String,
+        authoritativeMembers: List<String>
+    ): Int {
+        val targetSet = authoritativeMembers.distinct().toSet()
+        if (targetSet.isEmpty() || uid !in targetSet) return 0
+        val normalizedMembers = authoritativeMembers.distinct()
+        val hhRef = db.collection("households").document(householdId)
+        val collections = listOf("children", "routines", "customIcons", "deleteRegister", "activeSessions")
+        val driftedRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+
+        for (col in collections) {
+            val docs = runCatching {
+                withTimeout(SERVER_LOOKUP_TIMEOUT_MS) {
+                    hhRef.collection(col)
+                        .whereArrayContains("memberUids", uid)
+                        .get(Source.SERVER)
+                        .await()
+                        .documents
+                }
+            }.getOrDefault(emptyList())
+            docs.forEach { doc ->
+                val docMembers = (doc.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    ?.toSet()
+                    .orEmpty()
+                if (docMembers != targetSet) {
+                    driftedRefs.add(doc.reference)
+                }
+            }
+        }
+
+        if (driftedRefs.isEmpty()) return 0
+        var updatedCount = 0
+        driftedRefs.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref ->
+                batch.update(
+                    ref,
+                    mapOf(
+                        "memberUids" to normalizedMembers,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            runCatching { batch.commit().await() }
+                .onSuccess { updatedCount += chunk.size }
+                .onFailure {
+                    // Resilient per-doc fallback if one doc was deleted mid-batch
+                    chunk.forEach { ref ->
+                        runCatching {
+                            ref.update(
+                                mapOf(
+                                    "memberUids" to normalizedMembers,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onSuccess { updatedCount++ }
+                    }
+                }
+        }
+        return updatedCount
     }
 
     private suspend fun ensureAtLeastOneChildAndMigrateIfNeeded(

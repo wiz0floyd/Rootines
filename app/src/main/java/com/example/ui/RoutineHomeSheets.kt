@@ -192,6 +192,7 @@ internal fun TreeGardenProgressSheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -346,7 +347,7 @@ internal fun StartDeadlinePromptSheet(
     routine: Routine,
     onStartWithDeadline: (Long?) -> Unit
 ) {
-    val nowMillis = System.currentTimeMillis()
+    val nowMillis = remember(routine.id) { System.currentTimeMillis() }
     val exactFitMillis = nowMillis + routine.totalDurationSeconds * 1000L
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
@@ -357,6 +358,7 @@ internal fun StartDeadlinePromptSheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

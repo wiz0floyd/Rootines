@@ -202,7 +202,7 @@ object TreeGrowthEngine {
         var allocation: Map<String, Pair<Int, Int>>? = null // id -> (effectiveSeconds, effectiveItemCount)
 
         while (activeFlex.isNotEmpty()) {
-            val attempt = tryAllocateFlexBudget(activeFlex, availableFlexBudget)
+            val attempt = tryAllocateFlexBudget(activeFlex, availableFlexBudget, savedRemainingSecondsById)
             if (attempt != null) {
                 allocation = attempt
                 break
@@ -223,15 +223,23 @@ object TreeGrowthEngine {
                 }
             } else {
                 val pair = allocation?.get(seg.segmentId)
-                val effSec = pair?.first ?: seg.effectivePlannedSeconds
+                val baselineSec = savedRemainingSecondsById[seg.segmentId]
+                    ?.coerceIn(0, seg.effectivePlannedSeconds)
+                    ?: seg.effectivePlannedSeconds
+                val effSec = pair?.first ?: baselineSec
                 val effCount = pair?.second ?: seg.flexUnitCount
                 effectiveDurations[seg.segmentId] = effSec
                 if (seg.isCountedFlex) {
                     effectiveCounts[seg.segmentId] = effCount
-                    if (effCount < seg.flexUnitCount) {
+                    val baselineCount = if (savedRemainingSecondsById.containsKey(seg.segmentId)) {
+                        (baselineSec / seg.flexUnitSeconds.coerceAtLeast(1)).coerceIn(0, seg.flexUnitCount)
+                    } else {
+                        seg.flexUnitCount
+                    }
+                    if (effCount < baselineCount || effSec < baselineSec) {
                         shrunkIds.add(seg.segmentId)
                     }
-                } else if (effSec < seg.effectivePlannedSeconds) {
+                } else if (effSec < baselineSec) {
                     shrunkIds.add(seg.segmentId)
                 }
             }
@@ -247,18 +255,46 @@ object TreeGrowthEngine {
 
     private fun tryAllocateFlexBudget(
         activeFlex: List<RoutineSegment>,
-        budgetSeconds: Int
+        budgetSeconds: Int,
+        savedRemainingSecondsById: Map<String, Int> = emptyMap()
     ): Map<String, Pair<Int, Int>>? {
         if (activeFlex.isEmpty()) return emptyMap()
 
-        // Minimum alive duration for each flex step:
-        // - Counted flex: 1 full item (flexUnitSeconds)
-        // - Continuous flex: 60s (or full duration if step is shorter than 60s)
-        val minimums = activeFlex.associate { seg ->
-            val minSec = if (seg.isCountedFlex) {
-                seg.flexUnitSeconds
+        // Cap each segment at its saved remaining seconds (if partially completed) so paused steps
+        // never re-expand past their remaining time or steal budget from other flexible steps.
+        val caps = activeFlex.associate { seg ->
+            val saved = savedRemainingSecondsById[seg.segmentId]
+            val capSec = if (saved != null) {
+                saved.coerceIn(0, seg.effectivePlannedSeconds)
             } else {
-                min(seg.effectivePlannedSeconds, MIN_CONTINUOUS_FLEX_SECONDS)
+                seg.effectivePlannedSeconds
+            }
+            seg.segmentId to capSec
+        }
+
+        val maxCounts = activeFlex.associate { seg ->
+            val capSec = caps.getValue(seg.segmentId)
+            val maxCnt = if (!seg.isCountedFlex) {
+                1
+            } else if (savedRemainingSecondsById.containsKey(seg.segmentId)) {
+                (capSec / seg.flexUnitSeconds.coerceAtLeast(1)).coerceIn(0, seg.flexUnitCount)
+            } else {
+                seg.flexUnitCount
+            }
+            seg.segmentId to maxCnt
+        }
+
+        // Minimum alive duration for each flex step:
+        // - Saved step with 0s remaining: 0s
+        // - Counted flex: 1 full item (or capped remaining seconds if partially completed below 1 unit)
+        // - Continuous flex: 60s (or cap if shorter than 60s)
+        val minimums = activeFlex.associate { seg ->
+            val capSec = caps.getValue(seg.segmentId)
+            val minSec = when {
+                capSec == 0 -> 0
+                seg.isCountedFlex && maxCounts.getValue(seg.segmentId) >= 1 ->
+                    min(capSec, seg.flexUnitSeconds)
+                else -> min(capSec, MIN_CONTINUOUS_FLEX_SECONDS)
             }
             seg.segmentId to minSec
         }
@@ -266,42 +302,57 @@ object TreeGrowthEngine {
         val totalMin = minimums.values.sum()
         if (totalMin > budgetSeconds) return null
 
-        // Single counted flex segment fast path: exact floor division rounded down!
-        if (activeFlex.size == 1 && activeFlex[0].isCountedFlex) {
+        // Single counted flex segment fast path (only when not partially saved below a whole unit)
+        if (activeFlex.size == 1 && activeFlex[0].isCountedFlex && !savedRemainingSecondsById.containsKey(activeFlex[0].segmentId)) {
             val seg = activeFlex[0]
             val count = (budgetSeconds / seg.flexUnitSeconds).coerceIn(1, seg.flexUnitCount)
             return mapOf(seg.segmentId to (count * seg.flexUnitSeconds to count))
         }
 
-        // Single continuous flex segment fast path
+        // Single continuous or partially-saved flex segment fast path
         if (activeFlex.size == 1) {
             val seg = activeFlex[0]
-            val eff = budgetSeconds.coerceIn(minimums.getValue(seg.segmentId), seg.effectivePlannedSeconds)
-            return mapOf(seg.segmentId to (eff to 1))
+            val capSec = caps.getValue(seg.segmentId)
+            val eff = budgetSeconds.coerceIn(minimums.getValue(seg.segmentId), capSec)
+            val cnt = if (seg.isCountedFlex) {
+                if (eff == 0) 0 else ((eff + seg.flexUnitSeconds - 1) / seg.flexUnitSeconds.coerceAtLeast(1))
+                    .coerceIn(1, seg.flexUnitCount)
+            } else {
+                1
+            }
+            return mapOf(seg.segmentId to (eff to cnt))
         }
 
         // Start every active step at its minimum alive duration
         val allocatedSec = minimums.toMutableMap()
         val allocatedCount = activeFlex.associate { seg ->
-            seg.segmentId to if (seg.isCountedFlex) 1 else 1
+            val minSec = minimums.getValue(seg.segmentId)
+            val initCnt = when {
+                !seg.isCountedFlex -> 1
+                minSec == 0 -> 0
+                else -> 1
+            }
+            seg.segmentId to initCnt
         }.toMutableMap()
 
         var surplus = budgetSeconds - totalMin
         val totalHeadroom = activeFlex.sumOf { seg ->
-            (seg.effectivePlannedSeconds - minimums.getValue(seg.segmentId)).coerceAtLeast(0)
+            (caps.getValue(seg.segmentId) - minimums.getValue(seg.segmentId)).coerceAtLeast(0)
         }
 
         if (surplus > 0 && totalHeadroom > 0) {
             // Pass 1: Allocate proportional share of surplus; counted flex rounds DOWN to whole units
             val plannedRatio = (surplus.toDouble() / totalHeadroom.toDouble()).coerceIn(0.0, 1.0)
             for (seg in activeFlex) {
+                val capSec = caps.getValue(seg.segmentId)
                 val base = allocatedSec.getValue(seg.segmentId)
-                val headroom = (seg.effectivePlannedSeconds - base).coerceAtLeast(0)
+                val headroom = (capSec - base).coerceAtLeast(0)
                 if (headroom == 0) continue
                 val share = (headroom * plannedRatio).toInt().coerceAtMost(surplus)
-                if (seg.isCountedFlex) {
+                if (seg.isCountedFlex && !savedRemainingSecondsById.containsKey(seg.segmentId)) {
+                    val maxCnt = maxCounts.getValue(seg.segmentId)
                     val extraItems = (share / seg.flexUnitSeconds)
-                        .coerceIn(0, seg.flexUnitCount - allocatedCount.getValue(seg.segmentId))
+                        .coerceIn(0, (maxCnt - allocatedCount.getValue(seg.segmentId)).coerceAtLeast(0))
                     if (extraItems > 0) {
                         val used = extraItems * seg.flexUnitSeconds
                         allocatedCount[seg.segmentId] = allocatedCount.getValue(seg.segmentId) + extraItems
@@ -320,9 +371,10 @@ object TreeGrowthEngine {
             while (surplus > 0 && addedItem) {
                 addedItem = false
                 for (seg in activeFlex) {
-                    if (!seg.isCountedFlex) continue
+                    if (!seg.isCountedFlex || savedRemainingSecondsById.containsKey(seg.segmentId)) continue
                     val currentCount = allocatedCount.getValue(seg.segmentId)
-                    if (currentCount < seg.flexUnitCount && surplus >= seg.flexUnitSeconds) {
+                    val maxCnt = maxCounts.getValue(seg.segmentId)
+                    if (currentCount < maxCnt && surplus >= seg.flexUnitSeconds) {
                         allocatedCount[seg.segmentId] = currentCount + 1
                         allocatedSec[seg.segmentId] = allocatedSec.getValue(seg.segmentId) + seg.flexUnitSeconds
                         surplus -= seg.flexUnitSeconds
@@ -331,9 +383,10 @@ object TreeGrowthEngine {
                 }
             }
 
-            // Then give any remaining seconds evenly to continuous flex steps with headroom
+            // Then give any remaining seconds evenly to continuous (or saved partial) flex steps with headroom
             val continuousWithRoom = activeFlex.filter {
-                !it.isCountedFlex && allocatedSec.getValue(it.segmentId) < it.effectivePlannedSeconds
+                (!it.isCountedFlex || savedRemainingSecondsById.containsKey(it.segmentId)) &&
+                    allocatedSec.getValue(it.segmentId) < caps.getValue(it.segmentId)
             }
             if (surplus > 0 && continuousWithRoom.isNotEmpty()) {
                 var remainingPool = surplus
@@ -344,7 +397,8 @@ object TreeGrowthEngine {
                     var distributedAny = false
                     while (iter.hasNext() && remainingPool > 0) {
                         val seg = iter.next()
-                        val room = seg.effectivePlannedSeconds - allocatedSec.getValue(seg.segmentId)
+                        val capSec = caps.getValue(seg.segmentId)
+                        val room = capSec - allocatedSec.getValue(seg.segmentId)
                         if (room <= 0) {
                             iter.remove()
                             continue
@@ -353,7 +407,7 @@ object TreeGrowthEngine {
                         allocatedSec[seg.segmentId] = allocatedSec.getValue(seg.segmentId) + grant
                         remainingPool -= grant
                         distributedAny = true
-                        if (allocatedSec.getValue(seg.segmentId) >= seg.effectivePlannedSeconds) {
+                        if (allocatedSec.getValue(seg.segmentId) >= capSec) {
                             iter.remove()
                         }
                     }
@@ -363,7 +417,14 @@ object TreeGrowthEngine {
         }
 
         return activeFlex.associate { seg ->
-            seg.segmentId to (allocatedSec.getValue(seg.segmentId) to allocatedCount.getValue(seg.segmentId))
+            val sec = allocatedSec.getValue(seg.segmentId)
+            val cnt = if (seg.isCountedFlex && savedRemainingSecondsById.containsKey(seg.segmentId)) {
+                if (sec == 0) 0 else ((sec + seg.flexUnitSeconds - 1) / seg.flexUnitSeconds.coerceAtLeast(1))
+                    .coerceIn(1, seg.flexUnitCount)
+            } else {
+                allocatedCount.getValue(seg.segmentId)
+            }
+            seg.segmentId to (sec to cnt)
         }
     }
 
@@ -451,5 +512,27 @@ object TreeGrowthEngine {
                 if (m == 0) "${h}h" else "${h}h ${m}m"
             }
         }
+    }
+
+    /**
+     * Resolves a target wall-clock time (hour:minute) into an epoch timestamp, rolling forward
+     * by one day if the target appears more than 6 hours in the past (e.g. 11:30 PM -> 12:15 AM).
+     */
+    fun computeTargetEpochMillis(
+        targetHour: Int,
+        targetMinute: Int,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long {
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(java.util.Calendar.HOUR_OF_DAY, targetHour.coerceIn(0, 23))
+            set(java.util.Calendar.MINUTE, targetMinute.coerceIn(0, 59))
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis < nowMillis - 6L * 3_600_000L) {
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        return cal.timeInMillis
     }
 }

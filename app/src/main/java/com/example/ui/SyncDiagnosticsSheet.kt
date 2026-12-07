@@ -434,7 +434,7 @@ fun SyncDiagnosticsSheetContent(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) swatch.fill else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .pencilBorder(
                                     color = if (isSelected) swatch.stroke else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                                     cornerRadius = 14.dp,
@@ -480,7 +480,7 @@ fun SyncDiagnosticsSheetContent(
         } else {
             items(
                 items = filteredLogs,
-                key = { entry -> "${entry.timestampMillis}_${entry.action}_${entry.message.hashCode()}" }
+                key = { entry -> entry.sequenceId }
             ) { entry ->
                 SyncLogEntryRow(entry = entry, timeFormatter = timeFormatter)
             }

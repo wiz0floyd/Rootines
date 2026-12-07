@@ -12,7 +12,8 @@ internal data class VaultReconcileResult(
     val healedItemCount: Int,
     val pushedProgressCount: Int,
     val replayedDeleteCount: Int,
-    val executedCloudDeleteCount: Int
+    val executedCloudDeleteCount: Int,
+    val hadProgressPushFailures: Boolean = false
 )
 
 /**
@@ -98,6 +99,7 @@ internal class CloudVaultReconciler(
         var replayedDeleteCount = 0
         var healedItemCount = 0
         var pushedProgressCount = 0
+        var progressPushFailures = 0
 
         // 2. Replay any pending local explicit deletes to the Cloud Delete Register
         val updatedTombstones = workingVault.tombstones.toMutableMap()
@@ -106,12 +108,15 @@ internal class CloudVaultReconciler(
             try {
                 val batch = db.batch()
                 val regRef = hhRef.collection("deleteRegister").document(entryId)
-                if (entryId in serverDeleteById) {
+                val existingEntry = serverDeleteById[entryId]
+                if (existingEntry != null) {
+                    val needsMemberSync = existingEntry.memberUids.toSet() != safeMembers.toSet()
                     batch.update(
                         regRef,
                         FirestorePayloadCodec.buildDeleteRegisterUpdatePayload(
                             deletedByUid = tombstone.deletedByUid.ifBlank { uid },
-                            deletedAtEpochMillis = tombstone.deletedAtEpochMillis
+                            deletedAtEpochMillis = maxOf(tombstone.deletedAtEpochMillis, existingEntry.deletedAtEpochMillis),
+                            memberUids = if (needsMemberSync) safeMembers else null
                         )
                     )
                 } else {
@@ -240,6 +245,7 @@ internal class CloudVaultReconciler(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                progressPushFailures++
                 SyncDiagnosticsLogger.warn(
                     category = SyncLogCategory.SYNC,
                     action = "push_child_progress_deferred",
@@ -329,6 +335,7 @@ internal class CloudVaultReconciler(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                progressPushFailures++
                 SyncDiagnosticsLogger.warn(
                     category = SyncLogCategory.SYNC,
                     action = "push_routine_progress_deferred",
@@ -435,7 +442,8 @@ internal class CloudVaultReconciler(
             healedItemCount = healedItemCount,
             pushedProgressCount = pushedProgressCount,
             replayedDeleteCount = replayedDeleteCount,
-            executedCloudDeleteCount = mergeResult.executedExplicitDeletes.size
+            executedCloudDeleteCount = mergeResult.executedExplicitDeletes.size,
+            hadProgressPushFailures = progressPushFailures > 0
         )
     }
 

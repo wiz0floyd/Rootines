@@ -26,7 +26,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +56,7 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Household-scoped Cloud Firestore RoutineStore with reliable multi-device sync, shared
@@ -126,12 +130,18 @@ class RoutineRepository(
     private val liveSyncEnabledFlow = MutableStateFlow(true)
     private val vaultStateFlow = MutableStateFlow<CloudVaultSnapshot?>(null)
     private val routinesSnapshotReadyFlow = MutableStateFlow(false)
+    private val routinesListenerErrorFlow = MutableStateFlow<Throwable?>(null)
     private val knownIconIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val knownSessionIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val knownDeleteRegisterIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val protectedChildIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val protectedRoutineIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private val protectedIconIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val writeGenCounter = AtomicLong(0L)
+    private val childWriteGenerations = ConcurrentHashMap<String, Long>()
+    private val routineWriteGenerations = ConcurrentHashMap<String, Long>()
+    private val iconWriteGenerations = ConcurrentHashMap<String, Long>()
+    private val lastMemberSetByHousehold = ConcurrentHashMap<String, Set<String>>()
     private val listenerStatusMap = ConcurrentHashMap<String, String>()
 
     @Volatile
@@ -139,6 +149,9 @@ class RoutineRepository(
 
     @Volatile
     private var vaultLoadedUid: String? = null
+
+    @Volatile
+    private var vaultLoadedHouseholdId: String? = null
 
     @Volatile
     private var isReleased: Boolean = false
@@ -166,6 +179,9 @@ class RoutineRepository(
 
     @Volatile
     private var hasReceivedAnySnapshot: Boolean = false
+
+    @Volatile
+    private var hasReceivedAuthoritativeSnapshot: Boolean = false
 
     @Volatile
     private var hasServerDeleteRegisterSnapshot: Boolean = false
@@ -210,6 +226,21 @@ class RoutineRepository(
     private var deleteRegisterHouseholdId: String? = null
 
     @Volatile
+    private var householdRegistration: ListenerRegistration? = null
+
+    @Volatile
+    private var childrenRegistration: ListenerRegistration? = null
+
+    @Volatile
+    private var routinesRegistration: ListenerRegistration? = null
+
+    @Volatile
+    private var customIconsRegistration: ListenerRegistration? = null
+
+    @Volatile
+    private var attachedSubcollectionKey: String? = null
+
+    @Volatile
     private var autoReconcileJob: Job? = null
 
     init {
@@ -220,11 +251,11 @@ class RoutineRepository(
             isDeviceOnline = queryDeviceOnline()
             val initialUid = runCatching { auth.currentUser?.uid }.getOrNull()
             if (initialUid != null && !isReleased) {
-                ensureVaultLoaded(initialUid)
+                val cachedHh = coordinator.getCachedHouseholdId(initialUid)
+                ensureVaultLoaded(initialUid, cachedHh)
                 if (lastSyncedAtMillis == null) {
                     lastSyncedAtMillis = coordinator.getLastSyncedAtMillis(initialUid)
                 }
-                val cachedHh = coordinator.getCachedHouseholdId(initialUid)
                 if (cachedHh != null && activeHouseholdIdFlow.value == null) {
                     activeHouseholdIdFlow.value = cachedHh
                 }
@@ -234,6 +265,9 @@ class RoutineRepository(
                     message = "Cloud repo started (uid=${SyncDiagnosticsLogger.shortUid(initialUid)}, cachedHh=${cachedHh ?: "none"}, online=$isDeviceOnline)"
                 )
                 attachUserProfileListener(initialUid)
+                if (cachedHh != null) {
+                    attachHouseholdSubcollectionListenersIfNeeded(initialUid, cachedHh)
+                }
             }
             if (!isReleased) {
                 registerNetworkMonitor()
@@ -251,9 +285,7 @@ class RoutineRepository(
         synchronized(listenerLock) {
             userProfileRegistration?.remove()
             userProfileRegistration = null
-            deleteRegisterRegistration?.remove()
-            deleteRegisterRegistration = null
-            deleteRegisterHouseholdId = null
+            detachHouseholdSubcollectionListenersLocked()
             snapshotsInSyncRegistration?.remove()
             snapshotsInSyncRegistration = null
             val cb = networkCallback
@@ -264,24 +296,94 @@ class RoutineRepository(
         }
     }
 
-    private suspend fun ensureVaultLoaded(uid: String): CloudVaultSnapshot =
-        vaultMutex.withLock { ensureVaultLoadedLocked(uid) }
+    private suspend fun ensureVaultLoaded(
+        uid: String,
+        householdId: String? = activeHouseholdIdFlow.value
+    ): CloudVaultSnapshot = vaultMutex.withLock { ensureVaultLoadedLocked(uid, householdId) }
 
-    private fun ensureVaultLoadedLocked(uid: String): CloudVaultSnapshot {
+    private fun ensureVaultLoadedLocked(
+        uid: String,
+        householdId: String? = activeHouseholdIdFlow.value
+    ): CloudVaultSnapshot {
+        val targetHh = householdId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: activeHouseholdIdFlow.value?.trim()?.takeIf { it.isNotEmpty() }
+            ?: coordinator.getCachedHouseholdId(uid)
         val current = vaultStateFlow.value
-        if (vaultLoadedUid == uid && vaultStorage != null && current != null) {
+        if (vaultLoadedUid == uid && vaultLoadedHouseholdId == targetHh && vaultStorage != null && current != null) {
             return current
         }
-        val storage = CloudLocalVault(appContext, uid)
-        val loaded = storage.load(uid)
+        val storage = CloudLocalVault(appContext, uid, targetHh)
+        val loaded = storage.load(uid, expectedHouseholdId = targetHh)
         val (withLocalMode, absorbed) = reconciler.absorbLocalModeDataIfModified(uid, loaded)
+        val finalSnapshot = if (!targetHh.isNullOrEmpty() && withLocalMode.householdId != targetHh) {
+            withLocalMode.copy(householdId = targetHh)
+        } else {
+            withLocalMode
+        }
         if (absorbed) {
-            storage.save(withLocalMode)
+            storage.save(finalSnapshot)
         }
         vaultStorage = storage
         vaultLoadedUid = uid
-        vaultStateFlow.value = withLocalMode
-        return withLocalMode
+        vaultLoadedHouseholdId = targetHh
+        vaultStateFlow.value = finalSnapshot
+        return finalSnapshot
+    }
+
+    private suspend fun switchActiveHousehold(
+        uid: String,
+        newHouseholdId: String,
+        newHouseholdObj: Household? = null
+    ) {
+        val previousHh = activeHouseholdIdFlow.value
+        if (previousHh == newHouseholdId && newHouseholdObj == null) return
+
+        autoReconcileJob?.cancel()
+        autoReconcileJob = null
+
+        synchronized(listenerLock) {
+            detachHouseholdSubcollectionListenersLocked()
+        }
+
+        knownIconIds.clear()
+        knownSessionIds.clear()
+        knownDeleteRegisterIds.clear()
+        protectedChildIds.clear()
+        protectedRoutineIds.clear()
+        protectedIconIds.clear()
+        childWriteGenerations.clear()
+        routineWriteGenerations.clear()
+        iconWriteGenerations.clear()
+        protectedLocalItemCount = 0
+        hasPendingProgressPush = false
+        hasServerDeleteRegisterSnapshot = false
+        hasReceivedAuthoritativeSnapshot = false
+        routinesHasPendingWrites = false
+        childrenHasPendingWrites = false
+        iconsHasPendingWrites = false
+        routinesFromCache = false
+        childrenFromCache = false
+        iconsFromCache = false
+        routinesSnapshotReadyFlow.value = false
+        routinesListenerErrorFlow.value = null
+        latestHousehold.value = newHouseholdObj
+
+        coordinator.saveCachedHouseholdId(uid, newHouseholdId)
+
+        // Isolate the local vault strictly to the new (uid, householdId) BEFORE attaching listeners
+        // so data and tombstones from the previous household can NEVER bleed into or upload to the new one.
+        vaultMutex.withLock {
+            val storage = CloudLocalVault(appContext, uid, newHouseholdId)
+            val loaded = storage.load(uid, expectedHouseholdId = newHouseholdId)
+            vaultStorage = storage
+            vaultLoadedUid = uid
+            vaultLoadedHouseholdId = newHouseholdId
+            vaultStateFlow.value = loaded
+        }
+
+        activeHouseholdIdFlow.value = newHouseholdId
+        attachHouseholdSubcollectionListenersIfNeeded(uid, newHouseholdId)
+        publishSyncStatus()
     }
 
     private suspend fun mutateVault(
@@ -300,9 +402,15 @@ class RoutineRepository(
         hhId: String,
         bundle: CloudSnapshotBundle,
         isFromServer: Boolean
-    ): NonDestructiveMergeResult {
+    ): NonDestructiveMergeResult? {
+        if (activeHouseholdIdFlow.value != null && activeHouseholdIdFlow.value != hhId) {
+            return null
+        }
         val result = vaultMutex.withLock {
-            val current = ensureVaultLoadedLocked(uid)
+            if (activeHouseholdIdFlow.value != null && activeHouseholdIdFlow.value != hhId) {
+                return@withLock null
+            }
+            val current = ensureVaultLoadedLocked(uid, hhId)
             val merged = NonDestructiveSyncMerger.merge(
                 localVault = current,
                 cloudBundle = bundle,
@@ -311,7 +419,7 @@ class RoutineRepository(
             vaultStateFlow.value = merged.mergedVault
             vaultStorage?.save(merged.mergedVault)
             merged
-        }
+        } ?: return null
 
         if (bundle.children != null) {
             protectedChildIds.clear()
@@ -353,35 +461,120 @@ class RoutineRepository(
         return result
     }
 
+    private fun detachHouseholdSubcollectionListenersLocked() {
+        householdRegistration?.remove()
+        householdRegistration = null
+        childrenRegistration?.remove()
+        childrenRegistration = null
+        routinesRegistration?.remove()
+        routinesRegistration = null
+        customIconsRegistration?.remove()
+        customIconsRegistration = null
+        deleteRegisterRegistration?.remove()
+        deleteRegisterRegistration = null
+        deleteRegisterHouseholdId = null
+        attachedSubcollectionKey = null
+        hasServerDeleteRegisterSnapshot = false
+    }
+
     private fun attachDeleteRegisterListenerIfNeeded(uid: String, hhId: String) {
+        attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+    }
+
+    private fun detachDeleteRegisterListener() {
+        synchronized(listenerLock) {
+            detachHouseholdSubcollectionListenersLocked()
+        }
+    }
+
+    /**
+     * Maintains a SINGLE shared Firestore snapshot listener per household collection
+     * (household, deleteRegister, children, routines, customIcons) so multiple UI/timer
+     * collectors never open duplicate listeners or race on shared sync state.
+     */
+    private fun attachHouseholdSubcollectionListenersIfNeeded(uid: String, hhId: String) {
+        val gen = listenerGeneration.value
+        val key = "$uid:$hhId:$gen"
         synchronized(listenerLock) {
             if (isReleased) return
-            if (deleteRegisterRegistration != null && deleteRegisterHouseholdId == hhId) return
-            deleteRegisterRegistration?.remove()
+            if (attachedSubcollectionKey == key && routinesRegistration != null) return
+            detachHouseholdSubcollectionListenersLocked()
+            attachedSubcollectionKey = key
             deleteRegisterHouseholdId = hhId
             hasServerDeleteRegisterSnapshot = false
+
+            val hhRef = db.collection("households").document(hhId)
+
+            // 1. Household document listener (also auto-propagates memberUids changes to subcollections)
+            val hhPath = "households/$hhId"
+            listenerStatusMap["household"] = "ATTACHING"
+            householdRegistration = hhRef.addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                if (err != null) {
+                    listenerStatusMap["household"] = "ERR(${err.code.name})"
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(err, OperationType.GET, hhPath)
+                    }
+                    return@addSnapshotListener
+                }
+                if (snap == null || activeHouseholdIdFlow.value != hhId) return@addSnapshotListener
+                val household = if (snap.exists()) {
+                    snap.toObject(
+                        Household::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else null
+                val src = if (snap.metadata.isFromCache) "cache" else "srv"
+                listenerStatusMap["household"] = "OK($src,${household?.memberUids?.size ?: 0}m)"
+                latestHousehold.value = household
+                if (household != null) {
+                    hasReceivedAnySnapshot = true
+                    val currentMembers = household.memberUids.distinct()
+                    val currentSet = currentMembers.toSet()
+                    val prevSet = lastMemberSetByHousehold.put(hhId, currentSet)
+                    if (!snap.metadata.isFromCache && prevSet != null && prevSet != currentSet && uid in currentSet) {
+                        repoScope.launch {
+                            val updated = runCatching {
+                                coordinator.propagateHouseholdMembersToSubcollections(hhId, uid, currentMembers)
+                            }.getOrDefault(0)
+                            if (updated > 0) {
+                                SyncDiagnosticsLogger.info(
+                                    category = SyncLogCategory.SYNC,
+                                    action = "household_members_auto_propagated",
+                                    message = "Auto-synced memberUids (${currentMembers.size} members) to $updated subcollection doc(s)",
+                                    path = hhPath
+                                )
+                            }
+                        }
+                    }
+                    if (!snap.metadata.isFromCache && !snap.metadata.hasPendingWrites()) {
+                        markSyncedNow(uid)
+                    }
+                    publishSyncStatus()
+                }
+            }
+
+            // 2. Delete Register listener
+            val delPath = "households/$hhId/deleteRegister"
             listenerStatusMap["deleteRegister"] = "ATTACHING"
-            val path = "households/$hhId/deleteRegister"
-            deleteRegisterRegistration = db.collection("households").document(hhId)
-                .collection("deleteRegister")
+            deleteRegisterRegistration = hhRef.collection("deleteRegister")
                 .whereArrayContains("memberUids", uid)
                 .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
                     if (err != null) {
                         listenerStatusMap["deleteRegister"] = "ERR(${err.code.name})"
                         if (auth.currentUser?.uid == uid) {
-                            handleFirestoreError(err, OperationType.LIST, path)
+                            handleFirestoreError(err, OperationType.LIST, delPath)
                         }
                         return@addSnapshotListener
                     }
-                    if (snap == null) return@addSnapshotListener
+                    if (snap == null || activeHouseholdIdFlow.value != hhId) return@addSnapshotListener
                     val entries = snap.toObjects(
                         CloudDeleteEntry::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                     knownDeleteRegisterIds.clear()
                     entries.forEach { entry ->
-                        val key = entry.id.ifBlank { CloudDeleteEntry.entryId(entry.entityType, entry.entityId) }
-                        if (key.isNotBlank()) knownDeleteRegisterIds.add(key)
+                        val entryKey = entry.id.ifBlank { CloudDeleteEntry.entryId(entry.entityType, entry.entityId) }
+                        if (entryKey.isNotBlank()) knownDeleteRegisterIds.add(entryKey)
                     }
                     val isServer = !snap.metadata.isFromCache
                     if (isServer) {
@@ -398,21 +591,157 @@ class RoutineRepository(
                         publishSyncStatus()
                     }
                 }
-        }
-    }
 
-    private fun detachDeleteRegisterListener() {
-        synchronized(listenerLock) {
-            deleteRegisterRegistration?.remove()
-            deleteRegisterRegistration = null
-            deleteRegisterHouseholdId = null
-            hasServerDeleteRegisterSnapshot = false
+            // 3. Children listener
+            val childrenPath = "households/$hhId/children"
+            listenerStatusMap["children"] = "ATTACHING"
+            childrenRegistration = hhRef.collection("children")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                    if (err != null) {
+                        listenerStatusMap["children"] = "ERR(${err.code.name})"
+                        childrenHasPendingWrites = false
+                        childrenFromCache = false
+                        if (auth.currentUser?.uid == uid) {
+                            handleFirestoreError(err, OperationType.LIST, childrenPath)
+                        }
+                        publishSyncStatus()
+                        return@addSnapshotListener
+                    }
+                    if (snap == null || activeHouseholdIdFlow.value != hhId) return@addSnapshotListener
+                    hasReceivedAnySnapshot = true
+                    childrenHasPendingWrites = snap.metadata.hasPendingWrites()
+                    childrenFromCache = snap.metadata.isFromCache
+                    val src = if (childrenFromCache) "cache" else "srv"
+                    val pendingTag = if (childrenHasPendingWrites) ",pending" else ""
+                    listenerStatusMap["children"] = "OK($src,${snap.size()}$pendingTag)"
+                    val cloudChildren = snap.toObjects(
+                        ChildProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(compareBy<ChildProfile> { it.sortOrder }.thenBy { it.name.lowercase() })
+                    repoScope.launch {
+                        applyCloudSnapshotToVault(
+                            uid = uid,
+                            hhId = hhId,
+                            bundle = CloudSnapshotBundle(children = cloudChildren),
+                            isFromServer = !childrenFromCache && !childrenHasPendingWrites
+                        )
+                        if (!childrenHasPendingWrites && !childrenFromCache) {
+                            isDeviceOnline = true
+                            markSyncedNow(uid)
+                        }
+                        publishSyncStatus()
+                    }
+                }
+
+            // 4. Routines listener
+            val routinesPath = "households/$hhId/routines"
+            listenerStatusMap["routines"] = "ATTACHING"
+            routinesRegistration = hhRef.collection("routines")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                    if (err != null) {
+                        listenerStatusMap["routines"] = "ERR(${err.code.name})"
+                        if (auth.currentUser?.uid == uid) {
+                            handleFirestoreError(err, OperationType.LIST, routinesPath)
+                            persistentSyncError = buildFriendlySyncError(err.code)
+                            publishSyncStatus()
+                        }
+                        if (vaultStateFlow.value?.routines.isNullOrEmpty()) {
+                            routinesListenerErrorFlow.value = err
+                        }
+                        return@addSnapshotListener
+                    }
+                    if (snap == null || activeHouseholdIdFlow.value != hhId) return@addSnapshotListener
+                    routinesListenerErrorFlow.value = null
+                    val prevStatus = listenerStatusMap["routines"]
+                    hasReceivedAnySnapshot = true
+                    routinesHasPendingWrites = snap.metadata.hasPendingWrites()
+                    routinesFromCache = snap.metadata.isFromCache
+                    val isAuthoritative = !routinesFromCache && !routinesHasPendingWrites
+                    if (isAuthoritative) {
+                        hasReceivedAuthoritativeSnapshot = true
+                    }
+                    val src = if (routinesFromCache) "cache" else "srv"
+                    val pendingTag = if (routinesHasPendingWrites) ",pending" else ""
+                    val nextStatus = "OK($src,${snap.size()}$pendingTag)"
+                    listenerStatusMap["routines"] = nextStatus
+                    if (prevStatus != nextStatus) {
+                        SyncDiagnosticsLogger.info(
+                            category = SyncLogCategory.LISTENER,
+                            action = "routines_snapshot",
+                            message = "Routines listener -> $nextStatus",
+                            path = routinesPath
+                        )
+                    }
+                    val cloudRoutines = snap.toObjects(
+                        Routine::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(compareBy<Routine> { it.sortOrder }.thenBy { it.title.lowercase() })
+                    repoScope.launch {
+                        applyCloudSnapshotToVault(
+                            uid = uid,
+                            hhId = hhId,
+                            bundle = CloudSnapshotBundle(routines = cloudRoutines),
+                            isFromServer = isAuthoritative
+                        )
+                        routinesSnapshotReadyFlow.value = true
+                        if (isAuthoritative) {
+                            isDeviceOnline = true
+                            markSyncedNow(uid)
+                        }
+                        publishSyncStatus()
+                    }
+                }
+
+            // 5. Custom Icons listener
+            val iconsPath = "households/$hhId/customIcons"
+            listenerStatusMap["customIcons"] = "ATTACHING"
+            customIconsRegistration = hhRef.collection("customIcons")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
+                    if (err != null) {
+                        listenerStatusMap["customIcons"] = "ERR(${err.code.name})"
+                        iconsFromCache = false
+                        iconsHasPendingWrites = false
+                        if (auth.currentUser?.uid == uid) {
+                            handleFirestoreError(err, OperationType.LIST, iconsPath)
+                        }
+                        publishSyncStatus()
+                        return@addSnapshotListener
+                    }
+                    if (snap == null || activeHouseholdIdFlow.value != hhId) return@addSnapshotListener
+                    iconsHasPendingWrites = snap.metadata.hasPendingWrites()
+                    iconsFromCache = snap.metadata.isFromCache
+                    val src = if (iconsFromCache) "cache" else "srv"
+                    listenerStatusMap["customIcons"] = "OK($src,${snap.size()})"
+                    val icons = snap.toObjects(
+                        CustomSketchIcon::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    knownIconIds.clear()
+                    icons.forEach { if (it.id.isNotBlank()) knownIconIds.add(it.id) }
+                    repoScope.launch {
+                        applyCloudSnapshotToVault(
+                            uid = uid,
+                            hhId = hhId,
+                            bundle = CloudSnapshotBundle(customIcons = icons),
+                            isFromServer = !iconsFromCache && !iconsHasPendingWrites
+                        )
+                        if (!iconsHasPendingWrites && !iconsFromCache) {
+                            markSyncedNow(uid)
+                        }
+                        publishSyncStatus()
+                    }
+                }
         }
     }
 
     private fun scheduleAutoReconcileIfReady(uid: String, hhId: String) {
         if (isReleased || !isDeviceOnline || !hasServerDeleteRegisterSnapshot || isManualSyncRunning) return
+        if (activeHouseholdIdFlow.value != hhId) return
         val vault = vaultStateFlow.value ?: return
+        if (vault.householdId.isNotEmpty() && vault.householdId != hhId) return
         val needsWork = protectedLocalItemCount > 0 ||
             hasPendingProgressPush ||
             vault.pendingChildUpserts.isNotEmpty() ||
@@ -424,14 +753,14 @@ class RoutineRepository(
         autoReconcileJob?.cancel()
         autoReconcileJob = repoScope.launch {
             delay(AUTO_RECONCILE_DEBOUNCE_MS)
-            if (isReleased || !isDeviceOnline || isManualSyncRunning) return@launch
+            if (isReleased || !isDeviceOnline || isManualSyncRunning || activeHouseholdIdFlow.value != hhId) return@launch
             runServerReconcile(uid, hhId)
         }
     }
 
     private suspend fun runServerReconcile(uid: String, hhId: String): VaultReconcileResult? =
         reconcileMutex.withLock {
-            if (isReleased || !isDeviceOnline) return@withLock null
+            if (isReleased || !isDeviceOnline || activeHouseholdIdFlow.value != hhId) return@withLock null
             try {
                 val hhRef = db.collection("households").document(hhId)
                 val members = latestHousehold.value?.takeIf { it.id == hhId && uid in it.memberUids }?.memberUids
@@ -441,38 +770,52 @@ class RoutineRepository(
                     }.getOrNull()?.takeIf { uid in it }
                     ?: listOf(uid)
 
-                // Always fetch authoritative Cloud Delete Register FIRST before healing local items
-                val serverDeletes = withTimeout(10_000L) {
-                    hhRef.collection("deleteRegister")
-                        .whereArrayContains("memberUids", uid)
-                        .get(Source.SERVER)
-                        .await()
-                        .toObjects(CloudDeleteEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                val serverChildren = withTimeout(10_000L) {
-                    hhRef.collection("children")
-                        .whereArrayContains("memberUids", uid)
-                        .get(Source.SERVER)
-                        .await()
-                        .toObjects(ChildProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                val serverRoutines = withTimeout(10_000L) {
-                    hhRef.collection("routines")
-                        .whereArrayContains("memberUids", uid)
-                        .get(Source.SERVER)
-                        .await()
-                        .toObjects(Routine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                val serverIcons = withTimeout(10_000L) {
-                    hhRef.collection("customIcons")
-                        .whereArrayContains("memberUids", uid)
-                        .get(Source.SERVER)
-                        .await()
-                        .toObjects(CustomSketchIcon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                // Fetch authoritative Cloud Delete Register and collections in parallel
+                val (serverDeletes, serverChildren, serverRoutines, serverIcons) = withTimeout(12_000L) {
+                    coroutineScope {
+                        val delDeferred = async {
+                            hhRef.collection("deleteRegister")
+                                .whereArrayContains("memberUids", uid)
+                                .get(Source.SERVER)
+                                .await()
+                                .toObjects(CloudDeleteEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }
+                        val childrenDeferred = async {
+                            hhRef.collection("children")
+                                .whereArrayContains("memberUids", uid)
+                                .get(Source.SERVER)
+                                .await()
+                                .toObjects(ChildProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }
+                        val routinesDeferred = async {
+                            hhRef.collection("routines")
+                                .whereArrayContains("memberUids", uid)
+                                .get(Source.SERVER)
+                                .await()
+                                .toObjects(Routine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }
+                        val iconsDeferred = async {
+                            hhRef.collection("customIcons")
+                                .whereArrayContains("memberUids", uid)
+                                .get(Source.SERVER)
+                                .await()
+                                .toObjects(CustomSketchIcon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }
+                        listOf(delDeferred, childrenDeferred, routinesDeferred, iconsDeferred).awaitAll()
+                        @Suppress("UNCHECKED_CAST")
+                        Quad(
+                            delDeferred.await(),
+                            childrenDeferred.await(),
+                            routinesDeferred.await(),
+                            iconsDeferred.await()
+                        )
+                    }
                 }
 
+                if (activeHouseholdIdFlow.value != hhId) return@withLock null
                 hasServerDeleteRegisterSnapshot = true
-                val currentVault = ensureVaultLoaded(uid)
+                hasReceivedAuthoritativeSnapshot = true
+                val currentVault = ensureVaultLoaded(uid, hhId)
                 val reconcileResult = reconciler.reconcileWithServer(
                     uid = uid,
                     householdId = hhId,
@@ -486,8 +829,10 @@ class RoutineRepository(
                     knownDeleteRegisterIds = knownDeleteRegisterIds
                 )
                 vaultMutex.withLock {
-                    vaultStateFlow.value = reconcileResult.updatedVault
-                    vaultStorage?.save(reconcileResult.updatedVault)
+                    if (activeHouseholdIdFlow.value == hhId) {
+                        vaultStateFlow.value = reconcileResult.updatedVault
+                        vaultStorage?.save(reconcileResult.updatedVault)
+                    }
                 }
                 protectedLocalItemCount = reconcileResult.protectedMissingCount
                 if (reconcileResult.protectedMissingCount == 0) {
@@ -495,7 +840,9 @@ class RoutineRepository(
                     protectedRoutineIds.clear()
                     protectedIconIds.clear()
                 }
-                hasPendingProgressPush = false
+                if (!reconcileResult.hadProgressPushFailures) {
+                    hasPendingProgressPush = false
+                }
                 publishSyncStatus()
                 reconcileResult
             } catch (e: CancellationException) {
@@ -510,6 +857,8 @@ class RoutineRepository(
                 null
             }
         }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private fun attachUserProfileListener(uid: String) {
         synchronized(listenerLock) {
@@ -541,12 +890,9 @@ class RoutineRepository(
                                 message = "Profile switched activeHouseholdId from ${activeHouseholdIdFlow.value ?: "none"} to $hhId",
                                 path = "users/$uid"
                             )
-                            knownIconIds.clear()
-                            knownSessionIds.clear()
-                            knownDeleteRegisterIds.clear()
-                            detachDeleteRegisterListener()
-                            activeHouseholdIdFlow.value = hhId
-                            coordinator.saveCachedHouseholdId(uid, hhId)
+                            repoScope.launch {
+                                switchActiveHousehold(uid, hhId, newHouseholdObj = null)
+                            }
                         }
                         snap.getBoolean("liveSyncEnabled")?.let { enabled ->
                             if (liveSyncEnabledFlow.value != enabled) {
@@ -602,7 +948,10 @@ class RoutineRepository(
                 resolved
             }
             if (activeHouseholdIdFlow.value != hhId) {
-                activeHouseholdIdFlow.value = hhId
+                switchActiveHousehold(uid, hhId, newHouseholdObj = null)
+            } else {
+                ensureVaultLoaded(uid, hhId)
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
             }
             persistentSyncError = null
             publishSyncStatus()
@@ -649,6 +998,8 @@ class RoutineRepository(
         return hhId to members.distinct().take(10)
     }
 
+    override fun observeActiveHouseholdId(): Flow<String?> = activeHouseholdIdFlow.asStateFlow()
+
     override fun observeSyncStatus(): Flow<CloudSyncStatus> = _syncStatus.asStateFlow()
 
     override fun observeLiveSyncEnabled(userId: String): Flow<Boolean> =
@@ -664,42 +1015,19 @@ class RoutineRepository(
         _syncStatus.update { it.copy(snackbarError = null) }
     }
 
-    override fun observeHousehold(userId: String): Flow<Household?> =
-        householdIdFlowFor(userId).flatMapLatest { hhId ->
-            val uid = requireUserId(userId)
-            val path = "households/$hhId"
-            listenerStatusMap["household"] = "ATTACHING"
-            db.collection("households").document(hhId)
-                .snapshots(MetadataChanges.INCLUDE)
-                .map { snap ->
-                    val household = if (snap.exists()) {
-                        snap.toObject(
-                            Household::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    } else null
-                    val src = if (snap.metadata.isFromCache) "cache" else "srv"
-                    listenerStatusMap["household"] = "OK($src,${household?.memberUids?.size ?: 0}m)"
-                    latestHousehold.value = household
-                    if (household != null) {
-                        hasReceivedAnySnapshot = true
-                        if (!snap.metadata.isFromCache && !snap.metadata.hasPendingWrites()) {
-                            markSyncedNow(uid)
-                        }
-                        publishSyncStatus()
-                    }
-                    household
-                }
-                .catch { error ->
-                    val firestoreError = extractFirestoreException(error)
-                    if (firestoreError == null && error is CancellationException) throw error
-                    listenerStatusMap["household"] = "ERR(${firestoreError?.code?.name ?: "UNKNOWN"})"
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(firestoreError ?: error, OperationType.GET, path)
-                    }
-                    emit(latestHousehold.value)
-                }
+    override fun observeHousehold(userId: String): Flow<Household?> = channelFlow {
+        val uid = requireUserId(userId)
+        val attachJob = launch {
+            householdIdFlowFor(uid).collectLatest { hhId ->
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+            }
         }
+        try {
+            latestHousehold.collect { send(it) }
+        } finally {
+            attachJob.cancel()
+        }
+    }
 
     override fun observeChildren(userId: String): Flow<List<ChildProfile>> = channelFlow {
         val uid = requireUserId(userId)
@@ -707,58 +1035,18 @@ class RoutineRepository(
         if (initialVault.children.isNotEmpty()) {
             send(initialVault.children)
         }
-        val emitterJob = launch {
+        val attachJob = launch {
+            householdIdFlowFor(uid).collectLatest { hhId ->
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+            }
+        }
+        try {
             vaultStateFlow.filterNotNull()
                 .map { it.children }
                 .distinctUntilChanged()
                 .collect { send(it) }
-        }
-        try {
-            householdIdFlowFor(uid).collectLatest { hhId ->
-                attachDeleteRegisterListenerIfNeeded(uid, hhId)
-                val path = "households/$hhId/children"
-                listenerStatusMap["children"] = "ATTACHING"
-                db.collection("households").document(hhId).collection("children")
-                    .whereArrayContains("memberUids", uid)
-                    .snapshots(MetadataChanges.INCLUDE)
-                    .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (firestoreError == null && error is CancellationException) throw error
-                        listenerStatusMap["children"] = "ERR(${firestoreError?.code?.name ?: "UNKNOWN"})"
-                        childrenHasPendingWrites = false
-                        childrenFromCache = false
-                        if (auth.currentUser?.uid == uid) {
-                            handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
-                        }
-                        publishSyncStatus()
-                        // Non-destructive: never emit emptyList() on error; keep local vault children safe.
-                    }
-                    .collect { snap ->
-                        hasReceivedAnySnapshot = true
-                        childrenHasPendingWrites = snap.metadata.hasPendingWrites()
-                        childrenFromCache = snap.metadata.isFromCache
-                        val src = if (childrenFromCache) "cache" else "srv"
-                        val pendingTag = if (childrenHasPendingWrites) ",pending" else ""
-                        listenerStatusMap["children"] = "OK($src,${snap.size()}$pendingTag)"
-                        val cloudChildren = snap.toObjects(
-                            ChildProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedWith(compareBy<ChildProfile> { it.sortOrder }.thenBy { it.name.lowercase() })
-                        applyCloudSnapshotToVault(
-                            uid = uid,
-                            hhId = hhId,
-                            bundle = CloudSnapshotBundle(children = cloudChildren),
-                            isFromServer = !childrenFromCache && !childrenHasPendingWrites
-                        )
-                        if (!childrenHasPendingWrites && !childrenFromCache) {
-                            isDeviceOnline = true
-                            markSyncedNow(uid)
-                        }
-                        publishSyncStatus()
-                    }
-            }
         } finally {
-            emitterJob.cancel()
+            attachJob.cancel()
         }
     }
 
@@ -768,70 +1056,28 @@ class RoutineRepository(
         if (initialVault.routines.isNotEmpty()) {
             send(initialVault.routines)
         }
-        val emitterJob = launch {
-            combine(vaultStateFlow.filterNotNull(), routinesSnapshotReadyFlow) { vault, snapshotReady ->
-                if (vault.routines.isNotEmpty() || snapshotReady) vault.routines else null
-            }.filterNotNull().distinctUntilChanged().collect { send(it) }
+        val attachJob = launch {
+            householdIdFlowFor(uid).collectLatest { hhId ->
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+            }
         }
         try {
-            householdIdFlowFor(uid).collectLatest { hhId ->
-                attachDeleteRegisterListenerIfNeeded(uid, hhId)
-                val path = "households/$hhId/routines"
-                listenerStatusMap["routines"] = "ATTACHING"
-                db.collection("households").document(hhId).collection("routines")
-                    .whereArrayContains("memberUids", uid)
-                    .snapshots(MetadataChanges.INCLUDE)
-                    .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (firestoreError == null && error is CancellationException) throw error
-                        listenerStatusMap["routines"] = "ERR(${firestoreError?.code?.name ?: "UNKNOWN"})"
-                        if (auth.currentUser?.uid == uid) {
-                            handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
-                            persistentSyncError = buildFriendlySyncError(firestoreError?.code)
-                            publishSyncStatus()
-                        }
-                        // Non-destructive: only fail stream when local vault has no routines at all.
-                        if (vaultStateFlow.value?.routines.isNullOrEmpty()) {
-                            throw error
-                        }
-                    }
-                    .collect { snap ->
-                        val prevStatus = listenerStatusMap["routines"]
-                        hasReceivedAnySnapshot = true
-                        routinesHasPendingWrites = snap.metadata.hasPendingWrites()
-                        routinesFromCache = snap.metadata.isFromCache
-                        val src = if (routinesFromCache) "cache" else "srv"
-                        val pendingTag = if (routinesHasPendingWrites) ",pending" else ""
-                        val nextStatus = "OK($src,${snap.size()}$pendingTag)"
-                        listenerStatusMap["routines"] = nextStatus
-                        if (prevStatus != nextStatus) {
-                            SyncDiagnosticsLogger.info(
-                                category = SyncLogCategory.LISTENER,
-                                action = "routines_snapshot",
-                                message = "Routines listener -> $nextStatus",
-                                path = path
-                            )
-                        }
-                        val cloudRoutines = snap.toObjects(
-                            Routine::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedWith(compareBy<Routine> { it.sortOrder }.thenBy { it.title.lowercase() })
-                        applyCloudSnapshotToVault(
-                            uid = uid,
-                            hhId = hhId,
-                            bundle = CloudSnapshotBundle(routines = cloudRoutines),
-                            isFromServer = !routinesFromCache && !routinesHasPendingWrites
-                        )
-                        routinesSnapshotReadyFlow.value = true
-                        if (!routinesHasPendingWrites && !routinesFromCache) {
-                            isDeviceOnline = true
-                            markSyncedNow(uid)
-                        }
-                        publishSyncStatus()
-                    }
+            combine(
+                vaultStateFlow.filterNotNull(),
+                routinesSnapshotReadyFlow,
+                routinesListenerErrorFlow
+            ) { vault, snapshotReady, listenerErr ->
+                Triple(vault, snapshotReady, listenerErr)
+            }.collect { (vault, snapshotReady, listenerErr) ->
+                if (listenerErr != null && vault.routines.isEmpty()) {
+                    throw listenerErr
+                }
+                if (vault.routines.isNotEmpty() || snapshotReady) {
+                    send(vault.routines)
+                }
             }
         } finally {
-            emitterJob.cancel()
+            attachJob.cancel()
         }
     }
 
@@ -841,57 +1087,18 @@ class RoutineRepository(
         if (initialVault.customIcons.isNotEmpty()) {
             send(initialVault.customIcons)
         }
-        val emitterJob = launch {
+        val attachJob = launch {
+            householdIdFlowFor(uid).collectLatest { hhId ->
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
+            }
+        }
+        try {
             vaultStateFlow.filterNotNull()
                 .map { it.customIcons }
                 .distinctUntilChanged()
                 .collect { send(it) }
-        }
-        try {
-            householdIdFlowFor(uid).collectLatest { hhId ->
-                attachDeleteRegisterListenerIfNeeded(uid, hhId)
-                val path = "households/$hhId/customIcons"
-                listenerStatusMap["customIcons"] = "ATTACHING"
-                db.collection("households").document(hhId).collection("customIcons")
-                    .whereArrayContains("memberUids", uid)
-                    .snapshots(MetadataChanges.INCLUDE)
-                    .catch { error ->
-                        val firestoreError = extractFirestoreException(error)
-                        if (firestoreError == null && error is CancellationException) throw error
-                        listenerStatusMap["customIcons"] = "ERR(${firestoreError?.code?.name ?: "UNKNOWN"})"
-                        iconsFromCache = false
-                        iconsHasPendingWrites = false
-                        if (auth.currentUser?.uid == uid) {
-                            handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
-                        }
-                        publishSyncStatus()
-                        // Non-destructive: never wipe local drawings on listener error.
-                    }
-                    .collect { snap ->
-                        iconsHasPendingWrites = snap.metadata.hasPendingWrites()
-                        iconsFromCache = snap.metadata.isFromCache
-                        val src = if (iconsFromCache) "cache" else "srv"
-                        listenerStatusMap["customIcons"] = "OK($src,${snap.size()})"
-                        val icons = snap.toObjects(
-                            CustomSketchIcon::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedByDescending { it.createdAt?.seconds ?: 0L }
-                        knownIconIds.clear()
-                        icons.forEach { if (it.id.isNotBlank()) knownIconIds.add(it.id) }
-                        applyCloudSnapshotToVault(
-                            uid = uid,
-                            hhId = hhId,
-                            bundle = CloudSnapshotBundle(customIcons = icons),
-                            isFromServer = !iconsFromCache && !iconsHasPendingWrites
-                        )
-                        if (!iconsHasPendingWrites && !iconsFromCache) {
-                            markSyncedNow(uid)
-                        }
-                        publishSyncStatus()
-                    }
-            }
         } finally {
-            emitterJob.cancel()
+            attachJob.cancel()
         }
     }
 
@@ -930,7 +1137,8 @@ class RoutineRepository(
                     if (auth.currentUser?.uid == uid) {
                         handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
                     }
-                    emit(emptyList())
+                    // NEVER emit(emptyList()) on transient errors — doing so would terminate
+                    // every running live-synced timer on this device.
                 }
         }
 
@@ -947,17 +1155,18 @@ class RoutineRepository(
     override fun restartSyncListeners() {
         val uid = runCatching { auth.currentUser?.uid }.getOrNull()
         persistentSyncError = null
+        routinesListenerErrorFlow.value = null
         bootstrapVerifiedThisSession = false
         detachDeleteRegisterListener()
         runCatching { db.enableNetwork() }
+        val nextGen = listenerGeneration.value + 1
+        listenerGeneration.value = nextGen
         if (uid != null) {
             attachUserProfileListener(uid)
             activeHouseholdIdFlow.value?.let { hhId ->
-                attachDeleteRegisterListenerIfNeeded(uid, hhId)
+                attachHouseholdSubcollectionListenersIfNeeded(uid, hhId)
             }
         }
-        val nextGen = listenerGeneration.value + 1
-        listenerGeneration.value = nextGen
         SyncDiagnosticsLogger.info(
             category = SyncLogCategory.LISTENER,
             action = "restart_listeners",
@@ -1059,26 +1268,46 @@ class RoutineRepository(
                 }
                 val members = householdObj?.memberUids?.takeIf { uid in it } ?: listOf(uid)
 
-                val serverDeleteSnap = hhRef.collection("deleteRegister")
-                    .whereArrayContains("memberUids", uid)
-                    .get(Source.SERVER)
-                    .await()
-                val serverChildren = hhRef.collection("children")
-                    .whereArrayContains("memberUids", uid)
-                    .get(Source.SERVER)
-                    .await()
-                val serverRoutines = hhRef.collection("routines")
-                    .whereArrayContains("memberUids", uid)
-                    .get(Source.SERVER)
-                    .await()
-                val serverIcons = hhRef.collection("customIcons")
-                    .whereArrayContains("memberUids", uid)
-                    .get(Source.SERVER)
-                    .await()
-                val serverSessions = hhRef.collection("activeSessions")
-                    .whereArrayContains("memberUids", uid)
-                    .get(Source.SERVER)
-                    .await()
+                val (serverDeleteSnap, serverChildren, serverRoutines, serverIcons, serverSessions) = coroutineScope {
+                    val delDeferred = async {
+                        hhRef.collection("deleteRegister")
+                            .whereArrayContains("memberUids", uid)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    val childrenDeferred = async {
+                        hhRef.collection("children")
+                            .whereArrayContains("memberUids", uid)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    val routinesDeferred = async {
+                        hhRef.collection("routines")
+                            .whereArrayContains("memberUids", uid)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    val iconsDeferred = async {
+                        hhRef.collection("customIcons")
+                            .whereArrayContains("memberUids", uid)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    val sessionsDeferred = async {
+                        hhRef.collection("activeSessions")
+                            .whereArrayContains("memberUids", uid)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    listOf(delDeferred, childrenDeferred, routinesDeferred, iconsDeferred, sessionsDeferred).awaitAll()
+                    Quint(
+                        delDeferred.await(),
+                        childrenDeferred.await(),
+                        routinesDeferred.await(),
+                        iconsDeferred.await(),
+                        sessionsDeferred.await()
+                    )
+                }
 
                 val serverDeleteList = serverDeleteSnap.toObjects(
                     CloudDeleteEntry::class.java,
@@ -1100,8 +1329,13 @@ class RoutineRepository(
                 knownIconIds.clear()
                 serverIconsList.forEach { if (it.id.isNotBlank()) knownIconIds.add(it.id) }
 
+                // Also repair any drifted subcollection memberUids during manual Sync Now
+                runCatching {
+                    coordinator.propagateHouseholdMembersToSubcollections(hhId, uid, members)
+                }
+
                 val reconcileResult = reconcileMutex.withLock {
-                    val currentVault = ensureVaultLoaded(uid)
+                    val currentVault = ensureVaultLoaded(uid, hhId)
                     val res = reconciler.reconcileWithServer(
                         uid = uid,
                         householdId = hhId,
@@ -1115,13 +1349,16 @@ class RoutineRepository(
                         knownDeleteRegisterIds = knownDeleteRegisterIds
                     )
                     vaultMutex.withLock {
-                        vaultStateFlow.value = res.updatedVault
-                        vaultStorage?.save(res.updatedVault)
+                        if (activeHouseholdIdFlow.value == hhId) {
+                            vaultStateFlow.value = res.updatedVault
+                            vaultStorage?.save(res.updatedVault)
+                        }
                     }
                     res
                 }
 
                 hasServerDeleteRegisterSnapshot = true
+                hasReceivedAuthoritativeSnapshot = true
                 routinesSnapshotReadyFlow.value = true
                 protectedLocalItemCount = reconcileResult.protectedMissingCount
                 if (reconcileResult.protectedMissingCount == 0) {
@@ -1129,7 +1366,9 @@ class RoutineRepository(
                     protectedRoutineIds.clear()
                     protectedIconIds.clear()
                 }
-                hasPendingProgressPush = false
+                if (!reconcileResult.hadProgressPushFailures) {
+                    hasPendingProgressPush = false
+                }
 
                 childCount = reconcileResult.updatedVault.children.size
                 routineCount = reconcileResult.updatedVault.routines.size
@@ -1149,9 +1388,9 @@ class RoutineRepository(
             // Self-heal any listener that previously terminated on error
             if (listenerStatusMap.values.any { it.startsWith("ERR") }) {
                 detachDeleteRegisterListener()
-                activeHouseholdIdFlow.value?.let { attachDeleteRegisterListenerIfNeeded(uid, it) }
                 val nextGen = listenerGeneration.value + 1
                 listenerGeneration.value = nextGen
+                activeHouseholdIdFlow.value?.let { attachHouseholdSubcollectionListenersIfNeeded(uid, it) }
                 SyncDiagnosticsLogger.info(
                     category = SyncLogCategory.LISTENER,
                     action = "sync_now_healed_listeners",
@@ -1159,7 +1398,6 @@ class RoutineRepository(
                 )
             }
 
-            pendingWriteTasks.set(0)
             hasReceivedAnySnapshot = true
             persistentSyncError = null
             markSyncedNow(uid)
@@ -1249,6 +1487,14 @@ class RoutineRepository(
         }
     }
 
+    private data class Quint<A, B, C, D, E>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+        val fifth: E
+    )
+
     override suspend fun updateHouseholdName(userId: String, name: String): Result<Unit> {
         var path = "households"
         return try {
@@ -1258,25 +1504,36 @@ class RoutineRepository(
             val hhRef = db.collection("households").document(hhId)
             path = hhRef.path
 
-            val batch = db.batch()
-            batch.update(
-                hhRef,
-                mapOf(
-                    "name" to cleanName,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val joinCode = latestHousehold.value?.joinCode.orEmpty()
-            if (FirestorePayloadCodec.isValidJoinCode(joinCode)) {
-                batch.update(
-                    db.collection("householdInvites").document(joinCode),
+            // Update household doc directly so a regenerated invite code on another device never aborts rename
+            trackBackgroundSync(
+                uid = uid,
+                task = hhRef.update(
                     mapOf(
-                        "householdName" to cleanName,
+                        "name" to cleanName,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
-            }
-            trackBackgroundSync(uid, batch.commit(), OperationType.UPDATE, path)
+                ),
+                operationType = OperationType.UPDATE,
+                path = path,
+                onSuccess = {
+                    val liveJoinCode = runCatching {
+                        hhRef.get().await().getString("joinCode")
+                    }.getOrNull()?.takeIf { FirestorePayloadCodec.isValidJoinCode(it) }
+                        ?: latestHousehold.value?.joinCode.orEmpty()
+                    if (FirestorePayloadCodec.isValidJoinCode(liveJoinCode)) {
+                        runCatching {
+                            db.collection("householdInvites").document(liveJoinCode)
+                                .update(
+                                    mapOf(
+                                        "householdName" to cleanName,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                                .await()
+                        }
+                    }
+                }
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1318,12 +1575,7 @@ class RoutineRepository(
                 rawCode = joinCode,
                 displayName = displayName ?: auth.currentUser?.displayName
             )
-            knownIconIds.clear()
-            knownSessionIds.clear()
-            knownDeleteRegisterIds.clear()
-            detachDeleteRegisterListener()
-            latestHousehold.value = joined
-            activeHouseholdIdFlow.value = joined.id
+            switchActiveHousehold(uid, joined.id, newHouseholdObj = joined)
             bootstrapVerifiedThisSession = true
             markSyncedNow(uid)
             publishSyncStatus()
@@ -1355,11 +1607,7 @@ class RoutineRepository(
                 currentHousehold = current,
                 displayName = displayName ?: auth.currentUser?.displayName
             )
-            knownIconIds.clear()
-            knownSessionIds.clear()
-            knownDeleteRegisterIds.clear()
-            detachDeleteRegisterListener()
-            activeHouseholdIdFlow.value = newHhId
+            switchActiveHousehold(uid, newHhId, newHouseholdObj = null)
             bootstrapVerifiedThisSession = true
             markSyncedNow(uid)
             publishSyncStatus()
@@ -1378,7 +1626,7 @@ class RoutineRepository(
         }
     }
 
-    private fun writeExplicitDeleteRegisterToBatch(
+    private suspend fun writeExplicitDeleteRegisterToBatch(
         batch: com.google.firebase.firestore.WriteBatch,
         hhRef: com.google.firebase.firestore.DocumentReference,
         hhId: String,
@@ -1390,12 +1638,30 @@ class RoutineRepository(
     ): String {
         val entryId = CloudDeleteEntry.entryId(entityType, entityId)
         val regRef = hhRef.collection("deleteRegister").document(entryId)
-        if (entryId in knownDeleteRegisterIds) {
+        var existingSnap: DocumentSnapshot? = null
+        val existsOnServerOrCache = if (entryId in knownDeleteRegisterIds) {
+            true
+        } else if (!hasServerDeleteRegisterSnapshot || members.size > 1) {
+            existingSnap = runCatching {
+                withTimeout(3_000L) { regRef.get().await() }
+            }.getOrNull()
+            existingSnap?.exists() == true
+        } else {
+            false
+        }
+        if (existsOnServerOrCache) {
+            knownDeleteRegisterIds.add(entryId)
+            val existingMembers = (existingSnap?.get("memberUids") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.toSet()
+            val needsMemberRepair = existingMembers == null || existingMembers != members.toSet()
+            val prevDeletedAt = existingSnap?.getLong("deletedAtEpochMillis") ?: 0L
             batch.update(
                 regRef,
                 FirestorePayloadCodec.buildDeleteRegisterUpdatePayload(
                     deletedByUid = uid,
-                    deletedAtEpochMillis = deletedAtEpochMillis
+                    deletedAtEpochMillis = maxOf(deletedAtEpochMillis, prevDeletedAt),
+                    memberUids = if (needsMemberRepair) members else null
                 )
             )
         } else {
@@ -1433,6 +1699,8 @@ class RoutineRepository(
                 memberUids = members,
                 name = cleanName
             )
+            val writeGen = writeGenCounter.incrementAndGet()
+            childWriteGenerations[childId] = writeGen
             mutateVault(uid) { vault ->
                 val nextChildren = (vault.children.filterNot { it.id == childId } + createdChild)
                     .sortedWith(compareBy<ChildProfile> { it.sortOrder }.thenBy { it.name.lowercase() })
@@ -1466,7 +1734,9 @@ class RoutineRepository(
                 operationType = OperationType.CREATE,
                 path = path,
                 onSuccess = {
-                    mutateVault(uid) { v -> v.copy(pendingChildUpserts = v.pendingChildUpserts - childId) }
+                    if (childWriteGenerations[childId] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingChildUpserts = v.pendingChildUpserts - childId) }
+                    }
                 }
             )
             Result.success(childId)
@@ -1487,7 +1757,10 @@ class RoutineRepository(
             val childRef = db.collection("households").document(hhId)
                 .collection("children").document(child.id)
             path = childRef.path
+            val payload = FirestorePayloadCodec.buildChildUpdatePayload(child)
 
+            val writeGen = writeGenCounter.incrementAndGet()
+            childWriteGenerations[child.id] = writeGen
             mutateVault(uid) { vault ->
                 val existing = vault.children.firstOrNull { it.id == child.id }
                 val updated = if (existing != null) {
@@ -1511,11 +1784,13 @@ class RoutineRepository(
 
             trackBackgroundSync(
                 uid = uid,
-                task = childRef.update(FirestorePayloadCodec.buildChildUpdatePayload(child)),
+                task = childRef.update(payload),
                 operationType = OperationType.UPDATE,
                 path = path,
                 onSuccess = {
-                    mutateVault(uid) { v -> v.copy(pendingChildUpserts = v.pendingChildUpserts - child.id) }
+                    if (childWriteGenerations[child.id] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingChildUpserts = v.pendingChildUpserts - child.id) }
+                    }
                 }
             )
             Result.success(Unit)
@@ -1546,10 +1821,23 @@ class RoutineRepository(
                 deletedByUid = uid,
                 pendingCloudSync = true
             )
+            val affectedRoutines = mutableListOf<Routine>()
             mutateVault(uid) { vault ->
+                val updatedRoutines = vault.routines.map { routine ->
+                    if (childId in routine.assignedChildIds) {
+                        val cleaned = routine.copy(
+                            assignedChildIds = routine.assignedChildIds.filterNot { it == childId }
+                        )
+                        affectedRoutines.add(cleaned)
+                        cleaned
+                    } else {
+                        routine
+                    }
+                }
                 vault.copy(
                     householdId = hhId,
                     children = vault.children.filterNot { it.id == childId },
+                    routines = updatedRoutines,
                     tombstones = vault.tombstones + (entryId to tombstone),
                     pendingChildUpserts = vault.pendingChildUpserts - childId
                 )
@@ -1576,6 +1864,15 @@ class RoutineRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
+            affectedRoutines.forEach { routine ->
+                batch.update(
+                    hhRef.collection("routines").document(routine.id),
+                    mapOf(
+                        "assignedChildIds" to routine.assignedChildIds.distinct().take(20),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
             trackBackgroundSync(
                 uid = uid,
                 task = batch.commit(),
@@ -1607,25 +1904,47 @@ class RoutineRepository(
         var path = "households/routines"
         return try {
             val uid = requireUserId(userId)
-            val currentVault = ensureVaultLoaded(uid)
+            val (hhId, _) = requireHouseholdContext(uid)
+            val currentVault = ensureVaultLoaded(uid, hhId)
             if (currentVault.routines.isNotEmpty() ||
                 currentVault.tombstones.values.any { it.entityType == CloudDeleteEntry.TYPE_ROUTINE }
             ) {
                 return Result.success(Unit)
             }
-            val (hhId, _) = requireHouseholdContext(uid)
-            val routinesRef = db.collection("households").document(hhId).collection("routines")
+            val hhRef = db.collection("households").document(hhId)
+            val routinesRef = hhRef.collection("routines")
             path = routinesRef.path
 
-            // Check server first when online so a second device doesn't seed duplicate samples
-            val existing = runCatching {
-                withTimeout(4_000L) {
-                    routinesRef.whereArrayContains("memberUids", uid).get(Source.SERVER).await()
+            // Require an authoritative SERVER confirmation that both routines and routine tombstones
+            // are empty before seeding samples — never fall back to empty local cache on a fresh device.
+            val (existing, existingDeletes) = try {
+                withTimeout(8_000L) {
+                    coroutineScope {
+                        val rDef = async {
+                            routinesRef.whereArrayContains("memberUids", uid).get(Source.SERVER).await()
+                        }
+                        val dDef = async {
+                            hhRef.collection("deleteRegister")
+                                .whereArrayContains("memberUids", uid)
+                                .get(Source.SERVER)
+                                .await()
+                        }
+                        rDef.await() to dDef.await()
+                    }
                 }
-            }.getOrElse {
-                routinesRef.whereArrayContains("memberUids", uid).get().await()
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                return Result.success(Unit)
+            } catch (_: Exception) {
+                return Result.success(Unit)
             }
             if (!existing.isEmpty) {
+                return Result.success(Unit)
+            }
+            val hadRoutineDeletes = existingDeletes.documents.any {
+                it.getString("entityType") == CloudDeleteEntry.TYPE_ROUTINE
+            }
+            if (hadRoutineDeletes) {
                 return Result.success(Unit)
             }
             val samples = listOf(
@@ -1670,6 +1989,15 @@ class RoutineRepository(
                 childOnTimeCounts = emptyMap(),
                 childTotalCounts = emptyMap()
             )
+            val payload = FirestorePayloadCodec.buildRoutineCreatePayload(
+                householdId = hhId,
+                memberUids = members,
+                uid = uid,
+                routine = createdRoutine,
+                preserveCompletions = false
+            )
+            val writeGen = writeGenCounter.incrementAndGet()
+            routineWriteGenerations[docId] = writeGen
             mutateVault(uid) { vault ->
                 val nextRoutines = (vault.routines.filterNot { it.id == docId } + createdRoutine)
                     .sortedWith(compareBy<Routine> { it.sortOrder }.thenBy { it.title.lowercase() })
@@ -1681,13 +2009,6 @@ class RoutineRepository(
                 )
             }
 
-            val payload = FirestorePayloadCodec.buildRoutineCreatePayload(
-                householdId = hhId,
-                memberUids = members,
-                uid = uid,
-                routine = createdRoutine,
-                preserveCompletions = false
-            )
             val batch = db.batch()
             batch.set(docRef, payload)
             batch.update(
@@ -1703,7 +2024,9 @@ class RoutineRepository(
                 operationType = OperationType.CREATE,
                 path = docPath,
                 onSuccess = {
-                    mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - docId) }
+                    if (routineWriteGenerations[docId] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - docId) }
+                    }
                 }
             )
             Result.success(docId)
@@ -1720,12 +2043,17 @@ class RoutineRepository(
         return try {
             val uid = requireUserId(userId)
             require(routine.id.isNotBlank()) { "Routine ID is required for update" }
-            val (hhId, _) = requireHouseholdContext(uid)
-            val docRef = db.collection("households").document(hhId)
-                .collection("routines").document(routine.id)
+            val (hhId, members) = requireHouseholdContext(uid)
+            val hhRef = db.collection("households").document(hhId)
+            val docRef = hhRef.collection("routines").document(routine.id)
             docPath = docRef.path
 
-            mutateVault(uid) { vault ->
+            // Validate payload BEFORE mutating the local vault so invalid inputs never pollute vault state.
+            val updates = FirestorePayloadCodec.buildRoutineUpdatePayload(routine)
+
+            val writeGen = writeGenCounter.incrementAndGet()
+            routineWriteGenerations[routine.id] = writeGen
+            val vaultAfter = mutateVault(uid) { vault ->
                 val existing = vault.routines.firstOrNull { it.id == routine.id }
                 val updated = if (existing != null) {
                     val (mono, _) = NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(
@@ -1745,15 +2073,43 @@ class RoutineRepository(
                     pendingRoutineUpserts = vault.pendingRoutineUpserts + routine.id
                 )
             }
+            val mergedRoutine = vaultAfter.routines.firstOrNull { it.id == routine.id } ?: routine
 
-            val updates = FirestorePayloadCodec.buildRoutineUpdatePayload(routine)
             trackBackgroundSync(
                 uid = uid,
                 task = docRef.update(updates),
                 operationType = OperationType.UPDATE,
                 path = docPath,
                 onSuccess = {
-                    mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - routine.id) }
+                    if (routineWriteGenerations[routine.id] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - routine.id) }
+                    }
+                },
+                onNotFoundFallback = {
+                    // Routine was edited offline before its create committed (or deleted externally);
+                    // recreate cleanly instead of failing with a misleading NOT_FOUND error.
+                    val createBatch = db.batch()
+                    createBatch.set(
+                        docRef,
+                        FirestorePayloadCodec.buildRoutineCreatePayload(
+                            householdId = hhId,
+                            memberUids = members,
+                            uid = uid,
+                            routine = mergedRoutine,
+                            preserveCompletions = true
+                        )
+                    )
+                    createBatch.update(
+                        hhRef,
+                        mapOf(
+                            "routineIds" to FieldValue.arrayUnion(routine.id),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    createBatch.commit().await()
+                    if (routineWriteGenerations[routine.id] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - routine.id) }
+                    }
                 }
             )
             Result.success(Unit)
@@ -1792,6 +2148,8 @@ class RoutineRepository(
                 }
             }
             if (changedOrders.isNotEmpty()) {
+                val writeGen = writeGenCounter.incrementAndGet()
+                changedOrders.keys.forEach { routineWriteGenerations[it] = writeGen }
                 mutateVault(uid) { vault ->
                     val updatedList = vault.routines.map { r ->
                         val nextOrder = changedOrders[r.id]
@@ -1809,7 +2167,10 @@ class RoutineRepository(
                     operationType = OperationType.UPDATE,
                     path = path,
                     onSuccess = {
-                        mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - changedOrders.keys) }
+                        val idsStillMatching = changedOrders.keys.filter { routineWriteGenerations[it] == writeGen }.toSet()
+                        if (idsStillMatching.isNotEmpty()) {
+                            mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - idsStillMatching) }
+                        }
                     }
                 )
             }
@@ -2112,19 +2473,26 @@ class RoutineRepository(
                     ?.filterIsInstance<String>()
                     ?.takeIf { uid in it }
                     ?: fallbackMembers
-                docRef.update(
-                    mapOf(
-                        "memberUids" to authoritativeMembers,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                val repairResult = runCatching {
+                    docRef.update(
+                        mapOf(
+                            "memberUids" to authoritativeMembers,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                if (repairResult.isFailure && extractFirestoreCode(repairResult.exceptionOrNull()!!) == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    null
+                } else {
+                    repairResult.getOrThrow()
+                    SyncDiagnosticsLogger.info(
+                        category = SyncLogCategory.LIVE_TIMER,
+                        action = "live_session_members_repaired",
+                        message = "Repaired activeSessions memberUids (${authoritativeMembers.size} members) before retry",
+                        path = docRef.path
                     )
-                ).await()
-                SyncDiagnosticsLogger.info(
-                    category = SyncLogCategory.LIVE_TIMER,
-                    action = "live_session_members_repaired",
-                    message = "Repaired activeSessions memberUids (${authoritativeMembers.size} members) before retry",
-                    path = docRef.path
-                )
-                docRef.get(Source.SERVER).await()
+                    docRef.get(Source.SERVER).await()
+                }
             } else {
                 throw readErr
             }
@@ -2136,7 +2504,7 @@ class RoutineRepository(
             return
         }
 
-        val serverMembers = (serverSnap.get("memberUids") as? List<*>)
+        var serverMembers = (serverSnap.get("memberUids") as? List<*>)
             ?.filterIsInstance<String>()
             .orEmpty()
         if (uid !in serverMembers) {
@@ -2151,6 +2519,7 @@ class RoutineRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            serverMembers = authoritativeMembers
             serverSnap = docRef.get(Source.SERVER).await()
         }
 
@@ -2255,6 +2624,8 @@ class RoutineRepository(
                 strokesData = validatedStrokes
             )
             val deleteEntryId = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, docId)
+            val writeGen = writeGenCounter.incrementAndGet()
+            iconWriteGenerations[docId] = writeGen
             mutateVault(uid) { vault ->
                 vault.copy(
                     householdId = hhId,
@@ -2286,7 +2657,9 @@ class RoutineRepository(
                     operationType = OperationType.UPDATE,
                     path = docPath,
                     onSuccess = {
-                        mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
+                        if (iconWriteGenerations[docId] == writeGen) {
+                            mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
+                        }
                     }
                 )
             } else {
@@ -2310,7 +2683,9 @@ class RoutineRepository(
                     operationType = OperationType.CREATE,
                     path = docPath,
                     onSuccess = {
-                        mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
+                        if (iconWriteGenerations[docId] == writeGen) {
+                            mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
+                        }
                     }
                 )
             }
@@ -2568,57 +2943,141 @@ class RoutineRepository(
             }
 
             path = "${hhRef.path}/routines"
+            val cloudRoutines = runCatching {
+                hhRef.collection("routines")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+                    .toObjects(Routine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+            val existingRoutinesById = NonDestructiveSyncMerger.merge(
+                localVault = ensureVaultLoaded(uid, hhId),
+                cloudBundle = CloudSnapshotBundle(routines = cloudRoutines),
+                householdId = hhId
+            ).mergedVault.routines.associateBy { it.id }
+            val cloudRoutineIds = cloudRoutines.map { it.id }.toSet()
+
             val importedRoutinesForVault = mutableListOf<Routine>()
-            bundle.routines.chunked(350).forEach { chunk ->
+            val importedRoutineIds = linkedSetOf<String>()
+            val validDocIdRegex = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+
+            bundle.routines.chunked(300).forEach { chunk ->
                 val batch = db.batch()
-                val chunkRoutineIds = mutableListOf<String>()
+                val chunkCreatedIds = mutableListOf<String>()
+                val chunkAllIds = mutableListOf<String>()
+                var batchOps = 0
                 for (routine in chunk) {
                     val validatedTitle = routine.title.trim().take(60)
                     if (validatedTitle.isEmpty() || routine.segments.isEmpty()) continue
-                    val docId = "routine_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-                    chunkRoutineIds.add(docId)
-                    val importedRoutine = routine.copy(
-                        id = docId,
-                        householdId = hhId,
-                        memberUids = members,
-                        userId = uid,
-                        title = validatedTitle
-                    )
-                    importedRoutinesForVault.add(importedRoutine)
-                    batch.set(
-                        hhRef.collection("routines").document(docId),
-                        FirestorePayloadCodec.buildRoutineCreatePayload(
+                    val candidateId = routine.id.trim().takeIf { it.matches(validDocIdRegex) }
+                    val existing = candidateId?.let { existingRoutinesById[it] }
+                    val docId = candidateId ?: "routine_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+                    val mergedRoutine = if (existing != null) {
+                        NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(
+                            local = existing,
+                            cloud = routine.copy(
+                                id = docId,
+                                householdId = hhId,
+                                memberUids = members,
+                                userId = uid,
+                                title = validatedTitle
+                            ),
+                            useLocalMetadata = false
+                        ).first
+                    } else {
+                        routine.copy(
+                            id = docId,
                             householdId = hhId,
                             memberUids = members,
-                            uid = uid,
-                            routine = importedRoutine,
-                            preserveCompletions = true
+                            userId = uid,
+                            title = validatedTitle
                         )
-                    )
+                    }
+
+                    importedRoutinesForVault.add(mergedRoutine)
+                    importedRoutineIds.add(docId)
+                    chunkAllIds.add(docId)
+                    val routineRef = hhRef.collection("routines").document(docId)
+                    if (docId in cloudRoutineIds) {
+                        batch.update(routineRef, FirestorePayloadCodec.buildRoutineUpdatePayload(mergedRoutine))
+                        batchOps++
+                        val cloudExisting = cloudRoutines.firstOrNull { it.id == docId }
+                        if (
+                            cloudExisting != null &&
+                            (mergedRoutine.totalCompletions > cloudExisting.totalCompletions ||
+                                mergedRoutine.onTimeCompletions > cloudExisting.onTimeCompletions)
+                        ) {
+                            batch.update(routineRef, FirestorePayloadCodec.buildRoutineProgressRestorePayload(mergedRoutine))
+                            batchOps++
+                        }
+                    } else {
+                        chunkCreatedIds.add(docId)
+                        batch.set(
+                            routineRef,
+                            FirestorePayloadCodec.buildRoutineCreatePayload(
+                                householdId = hhId,
+                                memberUids = members,
+                                uid = uid,
+                                routine = mergedRoutine,
+                                preserveCompletions = true
+                            )
+                        )
+                        batchOps++
+                        val staleEntryId = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, docId)
+                        if (staleEntryId in knownDeleteRegisterIds) {
+                            batch.delete(hhRef.collection("deleteRegister").document(staleEntryId))
+                            knownDeleteRegisterIds.remove(staleEntryId)
+                            batchOps++
+                        }
+                    }
                 }
-                if (chunkRoutineIds.isNotEmpty()) {
-                    batch.update(
-                        hhRef,
-                        mapOf(
-                            "routineIds" to FieldValue.arrayUnion(*chunkRoutineIds.toTypedArray()),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                if (batchOps > 0) {
+                    if (chunkCreatedIds.isNotEmpty()) {
+                        batch.update(
+                            hhRef,
+                            mapOf(
+                                "routineIds" to FieldValue.arrayUnion(*chunkCreatedIds.toTypedArray()),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
+                    }
+                    val writeGen = writeGenCounter.incrementAndGet()
+                    chunkAllIds.forEach { routineWriteGenerations[it] = writeGen }
+                    trackBackgroundSync(
+                        uid = uid,
+                        task = batch.commit(),
+                        operationType = OperationType.CREATE,
+                        path = path,
+                        onSuccess = {
+                            val clearIds = chunkAllIds.filter { routineWriteGenerations[it] == writeGen }.toSet()
+                            if (clearIds.isNotEmpty()) {
+                                mutateVault(uid) { v -> v.copy(pendingRoutineUpserts = v.pendingRoutineUpserts - clearIds) }
+                            }
+                        }
                     )
-                    trackBackgroundSync(uid, batch.commit(), OperationType.CREATE, path)
                 }
             }
             if (importedRoutinesForVault.isNotEmpty()) {
                 mutateVault(uid) { vault ->
-                    val mergedRoutines = (vault.routines + importedRoutinesForVault)
-                        .distinctBy { it.id }
-                        .sortedWith(compareBy<Routine> { it.sortOrder }.thenBy { it.title.lowercase() })
-                    vault.copy(householdId = hhId, routines = mergedRoutines)
+                    val mergedMap = linkedMapOf<String, Routine>()
+                    vault.routines.forEach { mergedMap[it.id] = it }
+                    importedRoutinesForVault.forEach { mergedMap[it.id] = it }
+                    val revivedEntryIds = importedRoutineIds.map {
+                        CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, it)
+                    }.toSet()
+                    vault.copy(
+                        householdId = hhId,
+                        routines = mergedMap.values.sortedWith(compareBy<Routine> { it.sortOrder }.thenBy { it.title.lowercase() }),
+                        tombstones = vault.tombstones - revivedEntryIds,
+                        pendingRoutineUpserts = vault.pendingRoutineUpserts + importedRoutineIds
+                    )
                 }
             }
             bundle.customIcons.forEach { icon ->
                 saveCustomIcon(uid, icon)
             }
-            Result.success(bundle.routines.size)
+            Result.success(importedRoutinesForVault.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2690,7 +3149,8 @@ class RoutineRepository(
         return runCatching {
             val active = cm.activeNetwork ?: return@runCatching false
             val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         }.getOrDefault(true)
     }
 
@@ -2699,35 +3159,50 @@ class RoutineRepository(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val wasOffline = !isDeviceOnline
-                isDeviceOnline = true
-                runCatching { db.enableNetwork() }
-                if (wasOffline) {
-                    SyncDiagnosticsLogger.info(
-                        category = SyncLogCategory.NETWORK,
-                        action = "network_available",
-                        message = "Network reconnected; enabled Firestore network"
-                    )
-                    if (listenerStatusMap.values.any { it.startsWith("ERR") }) {
-                        listenerGeneration.value = listenerGeneration.value + 1
-                    }
-                    val activeUid = runCatching { auth.currentUser?.uid }.getOrNull()
-                    val activeHh = activeHouseholdIdFlow.value
-                    if (activeUid != null && activeHh != null) {
-                        scheduleAutoReconcileIfReady(activeUid, activeHh)
+                val nowOnline = queryDeviceOnline()
+                isDeviceOnline = nowOnline
+                if (nowOnline) {
+                    runCatching { db.enableNetwork() }
+                    if (wasOffline) {
+                        SyncDiagnosticsLogger.info(
+                            category = SyncLogCategory.NETWORK,
+                            action = "network_available",
+                            message = "Network reconnected; enabled Firestore network"
+                        )
+                        if (listenerStatusMap.values.any { it.startsWith("ERR") }) {
+                            val activeUid = runCatching { auth.currentUser?.uid }.getOrNull()
+                            val activeHh = activeHouseholdIdFlow.value
+                            listenerGeneration.value = listenerGeneration.value + 1
+                            if (activeUid != null && activeHh != null) {
+                                attachHouseholdSubcollectionListenersIfNeeded(activeUid, activeHh)
+                            }
+                        }
+                        val activeUid = runCatching { auth.currentUser?.uid }.getOrNull()
+                        val activeHh = activeHouseholdIdFlow.value
+                        if (activeUid != null && activeHh != null) {
+                            scheduleAutoReconcileIfReady(activeUid, activeHh)
+                        }
                     }
                 }
                 publishSyncStatus()
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                if (isDeviceOnline != hasInternet) {
-                    isDeviceOnline = hasInternet
-                    if (hasInternet) runCatching { db.enableNetwork() }
+                val nowOnline = queryDeviceOnline()
+                if (isDeviceOnline != nowOnline) {
+                    isDeviceOnline = nowOnline
+                    if (nowOnline) {
+                        runCatching { db.enableNetwork() }
+                        val activeUid = runCatching { auth.currentUser?.uid }.getOrNull()
+                        val activeHh = activeHouseholdIdFlow.value
+                        if (activeUid != null && activeHh != null) {
+                            scheduleAutoReconcileIfReady(activeUid, activeHh)
+                        }
+                    }
                     SyncDiagnosticsLogger.info(
                         category = SyncLogCategory.NETWORK,
                         action = "network_capability_changed",
-                        message = "Network internet capability -> $hasInternet"
+                        message = "Active network validated internet -> $nowOnline"
                     )
                     publishSyncStatus()
                 }
@@ -2799,6 +3274,7 @@ class RoutineRepository(
             hasPendingWrites = hasPending,
             isFromCache = fromCache,
             isOnline = isDeviceOnline,
+            hasReceivedAuthoritativeSnapshot = hasReceivedAuthoritativeSnapshot,
             pendingWriteCount = inFlightCount,
             protectedLocalItemCount = protectedLocalItemCount.coerceAtLeast(0),
             lastSyncedAtMillis = lastSyncedAtMillis,
@@ -2812,16 +3288,17 @@ class RoutineRepository(
         task: Task<Void>,
         operationType: OperationType,
         path: String,
-        onSuccess: (suspend () -> Unit)? = null
+        onSuccess: (suspend () -> Unit)? = null,
+        onNotFoundFallback: (suspend () -> Unit)? = null
     ) {
         val startedAt = System.currentTimeMillis()
         pendingWriteTasks.incrementAndGet()
         publishSyncStatus()
         task.addOnCompleteListener { completed ->
-            pendingWriteTasks.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
             val elapsed = System.currentTimeMillis() - startedAt
             when {
                 completed.isSuccessful -> {
+                    pendingWriteTasks.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
                     if (onSuccess != null && !isReleased) {
                         repoScope.launch {
                             runCatching { onSuccess() }
@@ -2839,6 +3316,7 @@ class RoutineRepository(
                 }
 
                 completed.isCanceled -> {
+                    pendingWriteTasks.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
                     SyncDiagnosticsLogger.warn(
                         category = SyncLogCategory.WRITE,
                         action = "write_${operationType.name.lowercase()}_canceled",
@@ -2851,8 +3329,41 @@ class RoutineRepository(
 
                 else -> {
                     val error = completed.exception ?: RuntimeException("Unknown Firestore sync error")
-                    handleFirestoreError(error, operationType, path)
                     val code = extractFirestoreCode(error)
+                    if (code == FirebaseFirestoreException.Code.NOT_FOUND && onNotFoundFallback != null && !isReleased) {
+                        repoScope.launch {
+                            try {
+                                onNotFoundFallback()
+                                markSyncedNow(uid)
+                                publishSyncStatus(snackbarError = null)
+                                SyncDiagnosticsLogger.info(
+                                    category = SyncLogCategory.WRITE,
+                                    action = "write_${operationType.name.lowercase()}_not_found_recovered",
+                                    message = "Recovered NOT_FOUND write via upsert fallback",
+                                    path = path,
+                                    durationMs = System.currentTimeMillis() - startedAt
+                                )
+                            } catch (fallbackErr: Exception) {
+                                handleFirestoreError(fallbackErr, operationType, path)
+                                val fbCode = extractFirestoreCode(fallbackErr)
+                                if (isTransientCode(fbCode)) {
+                                    isDeviceOnline = queryDeviceOnline()
+                                    publishSyncStatus()
+                                } else {
+                                    val friendlyMessage = buildFriendlySyncError(fbCode)
+                                    persistentSyncError = friendlyMessage
+                                    publishSyncStatus(snackbarError = friendlyMessage)
+                                }
+                            } finally {
+                                pendingWriteTasks.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+                                publishSyncStatus()
+                            }
+                        }
+                        return@addOnCompleteListener
+                    }
+
+                    pendingWriteTasks.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+                    handleFirestoreError(error, operationType, path)
                     if (isTransientCode(code)) {
                         isDeviceOnline = queryDeviceOnline()
                         publishSyncStatus()
@@ -2884,7 +3395,7 @@ class RoutineRepository(
         FirebaseFirestoreException.Code.UNAUTHENTICATED ->
             "Your Google sign-in session expired. Please sign in again to resume cloud sync."
         FirebaseFirestoreException.Code.NOT_FOUND ->
-            "Cloud database was not found. Your routines remain safely stored on this device."
+            "A synced item was not found in the cloud. Tap Sync Now to reconcile safely."
         FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
             "Cloud sync needs a quick refresh. Tap Sync Now to retry."
         else ->

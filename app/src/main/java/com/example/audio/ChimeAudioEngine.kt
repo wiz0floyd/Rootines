@@ -4,10 +4,13 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.exp
@@ -41,6 +44,8 @@ private data class Note(
  */
 class ChimeAudioEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val playLock = Any()
+    private var activePlayJob: Job? = null
 
     @Volatile
     var isMuted: Boolean = false
@@ -239,85 +244,96 @@ class ChimeAudioEngine {
     }
 
     private fun playNotesAsync(notes: List<Note>) {
-        scope.launch {
-            try {
-                val sampleRate = 22050
-                val totalMs = notes.maxOfOrNull { it.startMs + it.durationMs } ?: 400
-                val totalSamples = ((totalMs + 40) * sampleRate) / 1000
-                val mixBuffer = DoubleArray(totalSamples)
-
-                for (note in notes) {
-                    val startSample = (note.startMs * sampleRate) / 1000
-                    val durSamples = (note.durationMs * sampleRate) / 1000
-                    for (i in 0 until durSamples) {
-                        val idx = startSample + i
-                        if (idx >= totalSamples) break
-                        val t = i.toDouble() / sampleRate.toDouble()
-                        val wave = if (note.isSleighBell) {
-                            // Metallic sleigh-bell inharmonic chime cluster with crisp shimmer decay
-                            val attack = (i.toDouble() / (sampleRate * 0.004)).coerceAtMost(1.0)
-                            val decay = exp(-t * 14.5)
-                            val shimmer = 0.72 + 0.28 * sin(2.0 * PI * 32.0 * t)
-                            val partials = sin(2.0 * PI * note.frequencyHz * t) +
-                                0.65 * sin(2.0 * PI * (note.frequencyHz * 1.498) * t) +
-                                0.45 * sin(2.0 * PI * (note.frequencyHz * 2.13) * t) +
-                                0.28 * sin(2.0 * PI * (note.frequencyHz * 2.76) * t)
-                            partials * shimmer * attack * decay * note.gain * 0.48
-                        } else {
-                            val attack = (i.toDouble() / (sampleRate * 0.012)).coerceAtMost(1.0)
-                            val decay = exp(-t * 6.5)
-                            // Warm marimba-like timbre: fundamental + soft 2nd & 3rd harmonics
-                            val tone = sin(2.0 * PI * note.frequencyHz * t) +
-                                0.28 * sin(2.0 * PI * note.frequencyHz * 2.0 * t) * exp(-t * 10.0) +
-                                0.10 * sin(2.0 * PI * note.frequencyHz * 3.0 * t) * exp(-t * 15.0)
-                            tone * attack * decay * note.gain
-                        }
-                        mixBuffer[idx] += wave
-                    }
-                }
-
-                val pcm = ShortArray(totalSamples) { idx ->
-                    val clamped = mixBuffer[idx].coerceIn(-0.95, 0.95)
-                    (clamped * Short.MAX_VALUE).toInt().toShort()
-                }
-
-                val byteSize = pcm.size * 2
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(byteSize)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-
+        synchronized(playLock) {
+            activePlayJob?.cancel()
+            activePlayJob = scope.launch {
                 try {
-                    track.write(pcm, 0, pcm.size)
-                    track.play()
-                    kotlinx.coroutines.delay(totalMs.toLong() + 120L)
-                } finally {
-                    try {
-                        track.stop()
-                    } catch (_: Exception) {
+                    val sampleRate = 22050
+                    val totalMs = notes.maxOfOrNull { it.startMs + it.durationMs } ?: 400
+                    val totalSamples = ((totalMs + 40) * sampleRate) / 1000
+                    val mixBuffer = DoubleArray(totalSamples)
+
+                    for (note in notes) {
+                        ensureActive()
+                        val startSample = (note.startMs * sampleRate) / 1000
+                        val durSamples = (note.durationMs * sampleRate) / 1000
+                        for (i in 0 until durSamples) {
+                            val idx = startSample + i
+                            if (idx >= totalSamples) break
+                            val t = i.toDouble() / sampleRate.toDouble()
+                            val wave = if (note.isSleighBell) {
+                                // Metallic sleigh-bell inharmonic chime cluster with crisp shimmer decay
+                                val attack = (i.toDouble() / (sampleRate * 0.004)).coerceAtMost(1.0)
+                                val decay = exp(-t * 14.5)
+                                val shimmer = 0.72 + 0.28 * sin(2.0 * PI * 32.0 * t)
+                                val partials = sin(2.0 * PI * note.frequencyHz * t) +
+                                    0.65 * sin(2.0 * PI * (note.frequencyHz * 1.498) * t) +
+                                    0.45 * sin(2.0 * PI * (note.frequencyHz * 2.13) * t) +
+                                    0.28 * sin(2.0 * PI * (note.frequencyHz * 2.76) * t)
+                                partials * shimmer * attack * decay * note.gain * 0.48
+                            } else {
+                                val attack = (i.toDouble() / (sampleRate * 0.012)).coerceAtMost(1.0)
+                                val decay = exp(-t * 6.5)
+                                // Warm marimba-like timbre: fundamental + soft 2nd & 3rd harmonics
+                                val tone = sin(2.0 * PI * note.frequencyHz * t) +
+                                    0.28 * sin(2.0 * PI * note.frequencyHz * 2.0 * t) * exp(-t * 10.0) +
+                                    0.10 * sin(2.0 * PI * note.frequencyHz * 3.0 * t) * exp(-t * 15.0)
+                                tone * attack * decay * note.gain
+                            }
+                            mixBuffer[idx] += wave
+                        }
                     }
-                    track.release()
+
+                    ensureActive()
+                    val pcm = ShortArray(totalSamples) { idx ->
+                        val clamped = mixBuffer[idx].coerceIn(-0.95, 0.95)
+                        (clamped * Short.MAX_VALUE).toInt().toShort()
+                    }
+
+                    val byteSize = pcm.size * 2
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(byteSize)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+
+                    try {
+                        track.write(pcm, 0, pcm.size)
+                        track.play()
+                        kotlinx.coroutines.delay(totalMs.toLong() + 120L)
+                    } finally {
+                        try {
+                            track.stop()
+                        } catch (_: Exception) {
+                        }
+                        track.release()
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w("ChimeAudioEngine", "Audio playback skipped: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w("ChimeAudioEngine", "Audio playback skipped: ${e.message}")
             }
         }
     }
 
     fun release() {
+        synchronized(playLock) {
+            activePlayJob?.cancel()
+            activePlayJob = null
+        }
         scope.cancel()
     }
 

@@ -80,12 +80,19 @@ class ActiveTimerController private constructor(
     private val childSlots = LinkedHashMap<String, ChildTimerSlot>()
     private val lastKnownRevisionByChild = mutableMapOf<String, Long>()
     private val childColorById = mutableMapOf<String, String>()
+    private val childProfileById = mutableMapOf<String, ChildProfile>()
+    private val syncedRoutineById = mutableMapOf<String, Routine>()
+    private val lastBgFlexTickSecByChild = mutableMapOf<String, Int>()
 
     private var tickerJob: Job? = null
     private var bannerClearJob: Job? = null
     private var liveSyncSessionsJob: Job? = null
     private var liveSyncPrefJob: Job? = null
     private var liveSyncChildrenJob: Job? = null
+    private var liveSyncRoutinesJob: Job? = null
+    private var liveSyncHouseholdJob: Job? = null
+    private var lastLivePublishJob: Job? = null
+    private var lastObservedHouseholdId: String? = null
 
     @Volatile
     var segmentEndEpochMillis: Long = 0L
@@ -98,6 +105,8 @@ class ActiveTimerController private constructor(
     private var totalPausedMillis: Long = 0L
     private var plannedRoutineMillis: Long = 0L
     private var currentRevision: Long = 1L
+    private var currentLastUpdatedByDeviceId: String = ""
+    private var currentLastRemoteUpdatedAtMillis: Long = 0L
     private var bannerSeq: Long = 0L
 
     private var activeOwnerId: String = ""
@@ -125,11 +134,13 @@ class ActiveTimerController private constructor(
             liveSyncSessionsJob?.cancel()
             liveSyncPrefJob?.cancel()
             liveSyncChildrenJob?.cancel()
-            childSlots.clear()
-            lastKnownRevisionByChild.clear()
-            _focusedChildId.value = null
-            _allSessions.value = emptyMap()
-            _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
+            liveSyncRoutinesJob?.cancel()
+            liveSyncHouseholdJob?.cancel()
+            childProfileById.clear()
+            syncedRoutineById.clear()
+            childColorById.clear()
+            lastObservedHouseholdId = null
+            stopAllRoutines(clearRemoteLiveSession = false)
         }
         val storeChanged = activeStore !== store || ownerChanged || activeOwnerId.isEmpty()
         activeStore = store
@@ -151,6 +162,8 @@ class ActiveTimerController private constructor(
         liveSyncSessionsJob?.cancel()
         liveSyncPrefJob?.cancel()
         liveSyncChildrenJob?.cancel()
+        liveSyncRoutinesJob?.cancel()
+        liveSyncHouseholdJob?.cancel()
 
         if (!isCloudMode || !store.isCloudBacked) {
             _isLiveSyncEnabled.value = false
@@ -163,10 +176,42 @@ class ActiveTimerController private constructor(
             message = "Attached live timer observers (uid=${SyncDiagnosticsLogger.shortUid(ownerId)}, deviceId=$localDeviceId)"
         )
 
+        liveSyncHouseholdJob = scope.launch(Dispatchers.Main) {
+            store.observeActiveHouseholdId().collectLatest { hhId ->
+                if (!hhId.isNullOrBlank()) {
+                    val prev = lastObservedHouseholdId
+                    lastObservedHouseholdId = hhId
+                    if (prev != null && prev != hhId) {
+                        SyncDiagnosticsLogger.info(
+                            category = SyncLogCategory.LIVE_TIMER,
+                            action = "household_switched_clear_timers",
+                            message = "Household switched ($prev -> $hhId); clearing local timer slots to prevent cross-household bleed"
+                        )
+                        childProfileById.clear()
+                        syncedRoutineById.clear()
+                        stopAllRoutines(clearRemoteLiveSession = false)
+                    }
+                }
+            }
+        }
+
         liveSyncChildrenJob = scope.launch(Dispatchers.Main) {
             store.observeChildren(ownerId).collectLatest { kids ->
+                childProfileById.clear()
                 kids.forEach { kid ->
                     childColorById[kid.id] = kid.colorKey
+                    childProfileById[kid.id] = kid
+                }
+            }
+        }
+
+        liveSyncRoutinesJob = scope.launch(Dispatchers.Main) {
+            store.observeRoutines(ownerId).collectLatest { routines ->
+                syncedRoutineById.clear()
+                routines.forEach { r ->
+                    if (r.id.isNotBlank()) {
+                        syncedRoutineById[r.id] = r
+                    }
                 }
             }
         }
@@ -233,15 +278,28 @@ class ActiveTimerController private constructor(
             if (existing == null && (remote.status == LiveRoutineSession.STATUS_FINISHED || ageMs > ActiveTimerSessionStore.MAX_SESSION_AGE_MILLIS)) {
                 continue
             }
-            if (existing != null && remote.revision <= existing.revision &&
-                remote.routineStartEpochMillis <= existing.routineStartEpochMillis
-            ) {
-                SyncDiagnosticsLogger.warn(
-                    category = SyncLogCategory.LIVE_TIMER,
-                    action = "remote_session_ignored_stale",
-                    message = "Ignored remote live update for child=$childId (remoteRev=${remote.revision} <= localRev=${existing.revision}, from=${remote.updatedByDeviceId})"
-                )
-                continue
+            val remoteUpdatedAtMs = remote.updatedAt?.toDate()?.time ?: now
+            if (existing != null && remote.routineStartEpochMillis <= existing.routineStartEpochMillis) {
+                val shouldIgnore = when {
+                    remote.revision < existing.revision -> true
+                    remote.revision == existing.revision -> {
+                        // Deterministic tie-break when two devices concurrently publish the same revision:
+                        // higher server updatedAt wins; if equal, lexicographically higher deviceId wins.
+                        val remoteWins = (remoteUpdatedAtMs > existing.lastRemoteUpdatedAtMillis) ||
+                            (remoteUpdatedAtMs == existing.lastRemoteUpdatedAtMillis &&
+                                remote.updatedByDeviceId > existing.lastUpdatedByDeviceId)
+                        !remoteWins
+                    }
+                    else -> false
+                }
+                if (shouldIgnore) {
+                    SyncDiagnosticsLogger.warn(
+                        category = SyncLogCategory.LIVE_TIMER,
+                        action = "remote_session_ignored_stale",
+                        message = "Ignored remote live update for child=$childId (remoteRev=${remote.revision}, localRev=${existing.revision}, from=${remote.updatedByDeviceId})"
+                    )
+                    continue
+                }
             }
 
             val colorKey = childColorById[childId] ?: existing?.childColorKey ?: "mint"
@@ -250,7 +308,9 @@ class ActiveTimerController private constructor(
                 existingSlot = existing,
                 childColorKey = colorKey,
                 isMuted = audioEngine.isMuted,
-                nowEpoch = now
+                nowEpoch = now,
+                hydratedChild = childProfileById[childId],
+                hydratedRoutine = syncedRoutineById[remote.routine.id]
             )
 
             // Keep existing local celebration tree states if finishing remotely
@@ -324,7 +384,13 @@ class ActiveTimerController private constructor(
             pauseStartedEpochMillis = pauseStartedEpochMillis,
             totalPausedMillis = totalPausedMillis,
             plannedRoutineMillis = plannedRoutineMillis,
-            revision = currentRevision
+            revision = currentRevision,
+            lastUpdatedByDeviceId = currentLastUpdatedByDeviceId.ifBlank { existing?.lastUpdatedByDeviceId ?: "" },
+            lastRemoteUpdatedAtMillis = if (currentLastRemoteUpdatedAtMillis > 0L) {
+                currentLastRemoteUpdatedAtMillis
+            } else {
+                existing?.lastRemoteUpdatedAtMillis ?: 0L
+            }
         )
         childSlots[focusedId] = slot
     }
@@ -339,7 +405,28 @@ class ActiveTimerController private constructor(
         totalPausedMillis = slot.totalPausedMillis
         plannedRoutineMillis = slot.plannedRoutineMillis
         currentRevision = slot.revision
+        currentLastUpdatedByDeviceId = slot.lastUpdatedByDeviceId
+        currentLastRemoteUpdatedAtMillis = slot.lastRemoteUpdatedAtMillis
         _uiState.value = slot.uiState
+    }
+
+    private fun postFocusedNotification() {
+        val state = _uiState.value
+        if (state.routine != null && !state.isFinished) {
+            RoutineNotificationHelper.postOrUpdateDirect(
+                context = appContext,
+                state = state,
+                segmentEndEpochMillis = segmentEndEpochMillis,
+                otherActiveCount = otherActiveSessionsCount
+            )
+        }
+    }
+
+    suspend fun awaitPendingPersistence() {
+        withContext(Dispatchers.IO) {
+            diskWriteMutex.withLock { }
+        }
+        runCatching { lastLivePublishJob?.join() }
     }
 
     private fun refreshAllSessionsSnapshot() {
@@ -710,7 +797,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
 
         if (persistToRoutine && updatedRoutine.id.isNotBlank()) {
             val repo = resolveStore()
@@ -797,7 +884,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun addLiveSegment(segment: RoutineSegment) {
@@ -865,7 +952,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun reorderLiveSegment(fromIndex: Int, toIndex: Int) {
@@ -927,7 +1014,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun adjustSegmentDuration(segmentId: String, deltaSeconds: Int) {
@@ -953,11 +1040,24 @@ class ActiveTimerController private constructor(
         if (actualDeltaSec == 0) return
 
         val updatedSeg = if (targetSeg.isCountedFlex) {
-            val unitSec = (clampedDuration / targetSeg.flexUnitCount.coerceAtLeast(1)).coerceIn(30, 3600)
-            targetSeg.copy(
-                flexUnitSeconds = unitSec,
-                durationSeconds = (unitSec * targetSeg.flexUnitCount).coerceIn(60, 7200)
-            )
+            val unitSecOriginal = targetSeg.flexUnitSeconds.coerceAtLeast(30)
+            if (clampedDuration % unitSecOriginal == 0 && (clampedDuration / unitSecOriginal) in 1..20) {
+                val newCount = (clampedDuration / unitSecOriginal).coerceIn(1, 20)
+                targetSeg.copy(
+                    flexUnitCount = newCount,
+                    durationSeconds = (newCount * unitSecOriginal).coerceIn(60, 7200)
+                )
+            } else {
+                val effectiveCount = targetSeg.flexUnitCount
+                    .coerceAtLeast(1)
+                    .coerceAtMost((clampedDuration / 30).coerceAtLeast(1))
+                val unitSec = (clampedDuration / effectiveCount).coerceIn(30, 3600)
+                targetSeg.copy(
+                    flexUnitCount = effectiveCount,
+                    flexUnitSeconds = unitSec,
+                    durationSeconds = (unitSec * effectiveCount).coerceIn(60, 7200)
+                )
+            }
         } else {
             targetSeg.copy(durationSeconds = clampedDuration)
         }
@@ -1045,6 +1145,11 @@ class ActiveTimerController private constructor(
         _uiState.update {
             it.copy(
                 routine = updatedRoutine,
+                currentSegmentActiveItemCount = if (targetIndex == state.currentSegmentIndex && updatedSeg.isCountedFlex) {
+                    updatedSeg.flexUnitCount
+                } else {
+                    it.currentSegmentActiveItemCount
+                },
                 remainingMillisInSegment = nextRemainingMs,
                 overtimeMillisInSegment = nextOvertimeMs,
                 totalMillisInSegment = nextTotalMs,
@@ -1056,7 +1161,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun setSaveChangesChecked(checked: Boolean) {
@@ -1285,7 +1390,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun undoCompletedSegment(targetSegmentId: String) {
@@ -1343,7 +1448,7 @@ class ActiveTimerController private constructor(
             )
         }
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun markStepDone(fromNotification: Boolean = false) {
@@ -1377,7 +1482,7 @@ class ActiveTimerController private constructor(
         }
         persistCurrentSession()
         if (fromNotification) {
-            RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+            postFocusedNotification()
         } else {
             RoutineTimerService.startOrUpdate(appContext)
         }
@@ -1410,7 +1515,7 @@ class ActiveTimerController private constructor(
         _uiState.update { it.copy(totalMillisInSegment = newTotal) }
         updateTimingAndFlex(remainingMs = newRemaining, overtimeMs = newOvertime)
         persistCurrentSession()
-        RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+        postFocusedNotification()
     }
 
     fun goToPreviousStep() {
@@ -1515,10 +1620,20 @@ class ActiveTimerController private constructor(
         if (!routine.oneTime || state.oneTimeKeptAsDaily) return
 
         val promoted = routine.copy(oneTime = false)
+        val priorTree = state.previousTreeState
+        val afterTree = TreeGrowthEngine.evaluate(
+            priorTree.totalOnTimeCompletions + if (state.finishedOnTime) 1 else 0,
+            priorTree.totalCompletions + 1
+        )
+        val leveledUp = state.finishedOnTime && afterTree.stage != priorTree.stage
         _uiState.update {
             it.copy(
                 routine = promoted,
-                oneTimeKeptAsDaily = true
+                oneTimeKeptAsDaily = true,
+                liveChangesSaved = true,
+                updatedTreeState = afterTree,
+                leveledUpTree = leveledUp,
+                updatedRoutineOnTimeCount = promoted.onTimeCountFor(state.childId) + if (state.finishedOnTime) 1 else 0
             )
         }
 
@@ -1565,21 +1680,70 @@ class ActiveTimerController private constructor(
         stopRoutine(state.childId)
     }
 
-    fun stopRoutine(targetChildId: String? = null) {
-        val childToStop = targetChildId ?: _focusedChildId.value
+    fun stopAllRoutines(clearRemoteLiveSession: Boolean = true) {
         bannerClearJob?.cancel()
-
-        if (childToStop != null) {
-            childSlots.remove(childToStop)
-            if (activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
-                val repo = resolveStore()
-                val ownerId = activeOwnerId
-                scope.launch {
-                    repo.clearLiveSession(ownerId, childToStop)
+        tickerJob?.cancel()
+        val childIdsToClear = childSlots.keys.toList()
+        if (clearRemoteLiveSession && activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
+            val repo = resolveStore()
+            val ownerId = activeOwnerId
+            scope.launch {
+                childIdsToClear.forEach { cid ->
+                    repo.clearLiveSession(ownerId, cid)
                 }
             }
-        } else {
-            childSlots.clear()
+        }
+        childSlots.clear()
+        lastKnownRevisionByChild.clear()
+        lastBgFlexTickSecByChild.clear()
+        pauseStartedEpochMillis = null
+        totalPausedMillis = 0L
+        currentLastUpdatedByDeviceId = ""
+        currentLastRemoteUpdatedAtMillis = 0L
+        _focusedChildId.value = null
+        _allSessions.value = emptyMap()
+        _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
+        ioScope.launch {
+            diskWriteMutex.withLock {
+                runCatching { sessionStore.clear() }
+                    .onFailure { Log.w(TAG, "Could not clear active timer sessions", it) }
+            }
+        }
+        RoutineTimerService.stop(appContext)
+        RoutineNotificationHelper.cancelActiveNotification(appContext)
+    }
+
+    fun stopRoutine(targetChildId: String? = null) {
+        // Save the currently focused child's live state BEFORE modifying childSlots
+        // so stopping a non-focused child never discards the focused child's progress.
+        saveFocusedIntoSlot()
+        val focusedBefore = _focusedChildId.value
+        val childToStop = targetChildId ?: focusedBefore
+        if (childToStop == null) {
+            stopAllRoutines(clearRemoteLiveSession = true)
+            return
+        }
+
+        val stoppingFocused = (childToStop == focusedBefore)
+        if (stoppingFocused) {
+            bannerClearJob?.cancel()
+        }
+
+        childSlots.remove(childToStop)
+        lastBgFlexTickSecByChild.remove(childToStop)
+        if (activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
+            val repo = resolveStore()
+            val ownerId = activeOwnerId
+            scope.launch {
+                repo.clearLiveSession(ownerId, childToStop)
+            }
+        }
+
+        if (!stoppingFocused && focusedBefore != null && childSlots.containsKey(focusedBefore)) {
+            refreshAllSessionsSnapshot()
+            persistAllSlotsToDisk()
+            postFocusedNotification()
+            return
         }
 
         val nextActive = childSlots.values.firstOrNull { it.uiState.routine != null && !it.uiState.isFinished }
@@ -1595,10 +1759,18 @@ class ActiveTimerController private constructor(
             tickerJob?.cancel()
             pauseStartedEpochMillis = null
             totalPausedMillis = 0L
+            currentLastUpdatedByDeviceId = ""
+            currentLastRemoteUpdatedAtMillis = 0L
             _focusedChildId.value = null
             childSlots.clear()
+            lastBgFlexTickSecByChild.clear()
             _allSessions.value = emptyMap()
-            sessionStore.clear()
+            ioScope.launch {
+                diskWriteMutex.withLock {
+                    runCatching { sessionStore.clear() }
+                        .onFailure { Log.w(TAG, "Could not clear active timer sessions", it) }
+                }
+            }
             _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
             RoutineTimerService.stop(appContext)
             RoutineNotificationHelper.cancelActiveNotification(appContext)
@@ -1612,21 +1784,78 @@ class ActiveTimerController private constructor(
                 delay(150L)
                 val now = System.currentTimeMillis()
 
-                // 1. Tick background running child slots so switcher pills & Home banners stay live
+                // 1. Tick background running child slots so switcher pills, chimes, & flex plans stay live
                 val focusedId = _focusedChildId.value
                 var backgroundChanged = false
+                var backgroundNeedsPersist = false
                 for (slot in childSlots.values) {
                     if (slot.childId == focusedId) continue
                     val slotState = slot.uiState
-                    if (slotState.routine == null || !slotState.isRunning || slotState.isFinished) continue
+                    val bgRoutine = slotState.routine
+                    if (bgRoutine == null || !slotState.isRunning || slotState.isFinished) continue
                     val signed = slot.segmentEndEpochMillis - now
                     val rem = signed.coerceAtLeast(0L)
                     val over = if (signed <= 0L) (-signed).coerceAtLeast(1L) else 0L
+                    val bgSeg = bgRoutine.segments.getOrNull(slotState.currentSegmentIndex)
+                    val remSec = if (rem > 0L) ((rem + 999L) / 1000L).toInt() else 0
+                    if (bgSeg != null) {
+                        if (signed > 0L) {
+                            if (slotState.totalMillisInSegment > 45_000L &&
+                                remSec in 1..30 &&
+                                slot.warningPlayedSegmentId != bgSeg.segmentId
+                            ) {
+                                slot.warningPlayedSegmentId = bgSeg.segmentId
+                                audioEngine.playWarningChime()
+                                backgroundNeedsPersist = true
+                            }
+                        } else if (slot.overtimeChimePlayedSegmentId != bgSeg.segmentId) {
+                            slot.overtimeChimePlayedSegmentId = bgSeg.segmentId
+                            audioEngine.playOvertimeStartChime()
+                            backgroundNeedsPersist = true
+                        }
+                    }
+
+                    // Refresh flex schedule & schedule delta once per second for background children with deadlines
+                    var nextFlex = slotState.flexSchedule
+                    var nextDelta = slotState.scheduleDeltaSeconds
+                    val secBucket = (now / 1000L).toInt()
+                    if (slotState.effectiveTargetEpochMillis != null &&
+                        lastBgFlexTickSecByChild[slot.childId] != secBucket
+                    ) {
+                        lastBgFlexTickSecByChild[slot.childId] = secBucket
+                        val secondsUntilDeadline = computeSecondsUntilDeadline(slotState.effectiveTargetEpochMillis)
+                        val savedRemSecMap = buildSavedRemainingSecondsMap(slotState.savedProgressBySegmentId)
+                        nextFlex = TreeGrowthEngine.computeFlexSchedule(
+                            segments = bgRoutine.segments,
+                            currentIndex = slotState.currentSegmentIndex,
+                            remainingCurrentSegmentSeconds = remSec,
+                            completedIds = slotState.completedSegmentIds,
+                            secondsUntilTargetDeadline = secondsUntilDeadline,
+                            savedRemainingSecondsById = savedRemSecMap,
+                            skippedIds = slotState.skippedSegmentIds
+                        )
+                        nextDelta = computeScheduleDelta(
+                            segments = bgRoutine.segments,
+                            currentIndex = slotState.currentSegmentIndex,
+                            remainingCurrentSec = remSec,
+                            completedIds = slotState.completedSegmentIds,
+                            flexPlan = nextFlex,
+                            secondsUntilDeadline = secondsUntilDeadline,
+                            savedRemainingSecondsById = savedRemSecMap,
+                            skippedIds = slotState.skippedSegmentIds
+                        )
+                    }
+
                     slot.uiState = slotState.copy(
                         remainingMillisInSegment = rem,
-                        overtimeMillisInSegment = over
+                        overtimeMillisInSegment = over,
+                        flexSchedule = nextFlex,
+                        scheduleDeltaSeconds = nextDelta
                     )
                     backgroundChanged = true
+                }
+                if (backgroundNeedsPersist) {
+                    persistAllSlotsToDisk()
                 }
 
                 // 2. Tick the focused child slot
@@ -1639,7 +1868,7 @@ class ActiveTimerController private constructor(
                         if (signedRemainingMs > 0L) {
                             val remainingSec = ((signedRemainingMs + 999L) / 1000L).toInt()
                             if (state.totalMillisInSegment > 45_000L &&
-                                remainingSec == 30 &&
+                                remainingSec in 1..30 &&
                                 warningPlayedSegmentId != currentSeg.segmentId
                             ) {
                                 warningPlayedSegmentId = currentSeg.segmentId
@@ -1950,7 +2179,7 @@ class ActiveTimerController private constructor(
         persistCurrentSession()
         startTicker()
         if (fromNotification) {
-            RoutineNotificationHelper.postOrUpdateDirect(appContext, _uiState.value, segmentEndEpochMillis)
+            postFocusedNotification()
         } else {
             RoutineTimerService.startOrUpdate(appContext)
         }
@@ -1964,7 +2193,6 @@ class ActiveTimerController private constructor(
         priorTree: TreeGrowthState,
         fromNotification: Boolean
     ) {
-        tickerJob?.cancel()
         val nowEpoch = System.currentTimeMillis()
         closePauseWindowIfOpen(nowEpoch)
         val activeElapsedMillis = (nowEpoch - routineStartEpochMillis - totalPausedMillis).coerceAtLeast(0L)
@@ -1977,10 +2205,16 @@ class ActiveTimerController private constructor(
             plannedRoutineMillis = plannedRoutineMillis
         )
 
-        val newTotalOnTime = priorTree.totalOnTimeCompletions + if (onTime) 1 else 0
-        val newTotalCompletions = priorTree.totalCompletions + 1
-        val afterTree = TreeGrowthEngine.evaluate(newTotalOnTime, newTotalCompletions)
-        val leveledUp = onTime && afterTree.stage != priorTree.stage
+        // One-time routines do not mutate tree growth unless the parent opts to keep them as daily
+        val countsForTree = !routine.oneTime
+        val afterTree = if (countsForTree) {
+            val newTotalOnTime = priorTree.totalOnTimeCompletions + if (onTime) 1 else 0
+            val newTotalCompletions = priorTree.totalCompletions + 1
+            TreeGrowthEngine.evaluate(newTotalOnTime, newTotalCompletions)
+        } else {
+            priorTree
+        }
+        val leveledUp = countsForTree && onTime && afterTree.stage != priorTree.stage
         val finishedChildId = _uiState.value.childId
         val finishedChildName = _uiState.value.childName
 
@@ -1998,7 +2232,7 @@ class ActiveTimerController private constructor(
                 starBurstCounter = it.starBurstCounter + 1,
                 updatedTreeState = afterTree,
                 leveledUpTree = leveledUp,
-                updatedRoutineOnTimeCount = routine.onTimeCountFor(finishedChildId) + if (onTime) 1 else 0,
+                updatedRoutineOnTimeCount = routine.onTimeCountFor(finishedChildId) + if (countsForTree && onTime) 1 else 0,
                 feedbackBanner = null
             )
         }
@@ -2009,6 +2243,15 @@ class ActiveTimerController private constructor(
         // Remove finished child from persisted disk sessions so reboot won't resurrect it
         persistAllSlotsToDisk()
         refreshAllSessionsSnapshot()
+
+        // Keep the ticker alive if any OTHER child slot is still running!
+        if (childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished }) {
+            if (tickerJob == null || tickerJob?.isActive != true) {
+                startTicker()
+            }
+        } else {
+            tickerJob?.cancel()
+        }
 
         if (childSlots.values.none { it.uiState.routine != null && !it.uiState.isFinished }) {
             RoutineTimerService.stop(appContext)
@@ -2082,8 +2325,13 @@ class ActiveTimerController private constructor(
         if (slot.uiState.routine == null) return
 
         val nextRev = maxOf(slot.revision, lastKnownRevisionByChild[focusedId] ?: 0L) + 1L
+        val nowMs = System.currentTimeMillis()
         slot.revision = nextRev
+        slot.lastUpdatedByDeviceId = localDeviceId
+        slot.lastRemoteUpdatedAtMillis = nowMs
         currentRevision = nextRev
+        currentLastUpdatedByDeviceId = localDeviceId
+        currentLastRemoteUpdatedAtMillis = nowMs
         lastKnownRevisionByChild[focusedId] = nextRev
 
         val liveDoc = LiveTimerSyncBridge.toLiveSession(
@@ -2093,7 +2341,7 @@ class ActiveTimerController private constructor(
         ) ?: return
         val repo = resolveStore()
         val ownerId = activeOwnerId
-        scope.launch {
+        lastLivePublishJob = scope.launch {
             val result = repo.publishLiveSession(ownerId, liveDoc)
             if (result.isFailure) {
                 val err = result.exceptionOrNull()

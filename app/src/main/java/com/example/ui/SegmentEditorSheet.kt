@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,13 +96,18 @@ fun SegmentEditorSheetContent(
     }
     var soundCue by remember(initialSegment) { mutableStateOf(initialSegment?.soundCue ?: "chime") }
 
-    if (pendingSelectedIconKey != null && pendingSelectedIconKey != iconKey) {
-        iconKey = pendingSelectedIconKey
-        val drawnLabel = customIconsByKey[pendingSelectedIconKey]?.label
-        if (title.isBlank() && !drawnLabel.isNullOrBlank()) {
-            title = drawnLabel
+    LaunchedEffect(pendingSelectedIconKey) {
+        val pendingKey = pendingSelectedIconKey
+        if (pendingKey != null) {
+            if (pendingKey != iconKey) {
+                iconKey = pendingKey
+                val drawnLabel = customIconsByKey[pendingKey]?.label
+                if (title.isBlank() && !drawnLabel.isNullOrBlank()) {
+                    title = drawnLabel
+                }
+            }
+            onConsumePendingIconKey()
         }
-        onConsumePendingIconKey()
     }
 
     val activeSwatch = PencilBox.fromKey(colorKey)

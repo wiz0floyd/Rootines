@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class SyncLogLevel(val code: String) {
     INFO("INFO"),
@@ -54,7 +55,8 @@ data class SyncLogEntry(
     val message: String,
     val path: String? = null,
     val errorCode: String? = null,
-    val durationMs: Long? = null
+    val durationMs: Long? = null,
+    val sequenceId: Long = 0L
 )
 
 enum class SyncProbeStatus(val label: String) {
@@ -97,6 +99,7 @@ object SyncDiagnosticsLogger {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val initialized = AtomicBoolean(false)
+    private val nextSequenceId = AtomicLong(1L)
 
     @Volatile
     private var logFile: File? = null
@@ -309,6 +312,7 @@ object SyncDiagnosticsLogger {
 
     private fun record(entry: SyncLogEntry) {
         val sanitized = entry.copy(
+            sequenceId = nextSequenceId.getAndIncrement(),
             action = entry.action.take(64),
             message = entry.message.replace('\n', ' ').take(400),
             path = entry.path?.take(160),
@@ -396,7 +400,8 @@ object SyncDiagnosticsLogger {
                         message = obj.optString("msg", ""),
                         path = obj.optString("path").takeIf { it.isNotBlank() },
                         errorCode = obj.optString("code").takeIf { it.isNotBlank() },
-                        durationMs = if (obj.has("ms")) obj.optLong("ms") else null
+                        durationMs = if (obj.has("ms")) obj.optLong("ms") else null,
+                        sequenceId = nextSequenceId.getAndIncrement()
                     )
                 }.getOrNull()
             }.takeLast(MAX_ENTRIES)

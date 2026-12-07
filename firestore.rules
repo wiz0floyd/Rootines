@@ -251,9 +251,79 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['activeHouseholdId', 'displayName', 'liveSyncEnabled', 'updatedAt']);
     }
 
+    function isSyncingHouseholdMembersPayload(householdId) {
+      return incoming().memberUids == getHousehold(householdId).memberUids ||
+             (
+               existsAfter(/databases/$(database)/documents/households/$(householdId)) &&
+               !(request.auth.uid in getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberUids) &&
+               incoming().memberUids == getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberUids
+             );
+    }
+
+    function isSyncingHouseholdMembers(householdId) {
+      return isHouseholdMember(householdId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+             isSyncingHouseholdMembersPayload(householdId);
+    }
+
+    function isValidRoutineUpdate(householdId) {
+      let affected = incoming().diff(existing()).affectedKeys();
+      return isHouseholdMember(householdId) &&
+             incoming().householdId == existing().householdId &&
+             incoming().createdAt == existing().createdAt &&
+             isValidHouseholdRoutine(incoming(), householdId) &&
+             (
+               // Action 1: Edit routine definition, icon, segments, order, child assignments, or promote oneTime
+               (
+                 request.auth.uid in existing().memberUids &&
+                 incoming().memberUids == existing().memberUids &&
+                 affected.hasOnly([
+                   'title', 'iconKey', 'themeKey', 'targetTimeEnabled', 'targetHour', 'targetMinute',
+                   'sortOrder', 'oneTime', 'assignedChildIds', 'segments', 'updatedAt'
+                 ])
+               ) ||
+               // Action 2: Record routine completion or monotonically reconcile higher local progress
+               (
+                 request.auth.uid in existing().memberUids &&
+                 incoming().memberUids == existing().memberUids &&
+                 affected.hasOnly([
+                   'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
+                   'lastCompletedAt', 'childOnTimeCounts', 'childTotalCounts', 'updatedAt'
+                 ]) &&
+                 incoming().totalCompletions >= existing().totalCompletions &&
+                 incoming().onTimeCompletions >= existing().onTimeCompletions &&
+                 (incoming().totalCompletions - existing().totalCompletions) >=
+                   (incoming().onTimeCompletions - existing().onTimeCompletions) &&
+                 (
+                   incoming().totalCompletions > existing().totalCompletions ||
+                   incoming().onTimeCompletions == existing().onTimeCompletions
+                 )
+               ) ||
+               // Action 3: Sync household memberUids after join/leave
+               (
+                 affected.hasOnly(['memberUids', 'updatedAt']) &&
+                 isSyncingHouseholdMembersPayload(householdId)
+               )
+             );
+    }
+
     // ---- 2. Shared Households ----
     match /households/{householdId} {
-      allow get: if isSignedIn() && isValidId(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(householdId) &&
+                    (
+                      (resource != null && request.auth.uid in existing().memberUids) ||
+                      (
+                        resource == null &&
+                        (
+                          householdId == ('hh_' + request.auth.uid) ||
+                          (
+                            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeHouseholdId == householdId
+                          )
+                        )
+                      )
+                    );
       allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
 
       allow create: if isSignedIn() &&
@@ -343,15 +413,17 @@ service cloud.firestore {
 
     // ---- 4. Household Children (Per-Child Trees) ----
     match /households/{householdId}/children/{childId} {
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow get: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && isHouseholdMember(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(householdId) &&
+                    isValidId(childId) &&
+                    isHouseholdMember(householdId) &&
+                    (resource == null || request.auth.uid in existing().memberUids);
       allow delete: if isSignedIn() &&
                        isValidId(householdId) &&
                        isValidId(childId) &&
-                       (
-                         (resource != null && request.auth.uid in existing().memberUids) ||
-                         (resource == null && isHouseholdMember(householdId))
-                       ) &&
+                       isHouseholdMember(householdId) &&
+                       (resource == null || request.auth.uid in existing().memberUids) &&
                        hasExplicitDeleteRegisterEntry(householdId, 'child', childId);
 
       allow create: if isSignedIn() &&
@@ -378,6 +450,7 @@ service cloud.firestore {
                        (
                          // Action 1: Edit child profile
                          (
+                           isHouseholdMember(householdId) &&
                            request.auth.uid in existing().memberUids &&
                            incoming().memberUids == existing().memberUids &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -386,6 +459,7 @@ service cloud.firestore {
                          ) ||
                          // Action 2: Increment or monotonically restore child's Growing Tree completions
                          (
+                           isHouseholdMember(householdId) &&
                            request.auth.uid in existing().memberUids &&
                            incoming().memberUids == existing().memberUids &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -398,25 +472,23 @@ service cloud.firestore {
                              (incoming().onTimeCompletions - existing().onTimeCompletions)
                          ) ||
                          // Action 3: Sync household memberUids after join/leave
-                         (
-                           isHouseholdMember(householdId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                           incoming().memberUids == getHousehold(householdId).memberUids
-                         )
+                         isSyncingHouseholdMembers(householdId)
                        );
     }
 
     // ---- 5. Household Routines ----
     match /households/{householdId}/routines/{routineId} {
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow get: if isSignedIn() && isValidId(householdId) && isValidId(routineId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && isHouseholdMember(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(householdId) &&
+                    isValidId(routineId) &&
+                    isHouseholdMember(householdId) &&
+                    (resource == null || request.auth.uid in existing().memberUids);
       allow delete: if isSignedIn() &&
                        isValidId(householdId) &&
                        isValidId(routineId) &&
-                       (
-                         (resource != null && request.auth.uid in existing().memberUids) ||
-                         (resource == null && isHouseholdMember(householdId))
-                       ) &&
+                       isHouseholdMember(householdId) &&
+                       (resource == null || request.auth.uid in existing().memberUids) &&
                        hasExplicitDeleteRegisterEntry(householdId, 'routine', routineId);
 
       allow create: if isSignedIn() &&
@@ -442,56 +514,22 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(householdId) &&
                        isValidId(routineId) &&
-                       isValidHouseholdRoutine(incoming(), householdId) &&
-                       incoming().householdId == existing().householdId &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         // Action 1: Edit routine definition, icon, segments, order, child assignments, or promote oneTime
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'title', 'iconKey', 'themeKey', 'targetTimeEnabled', 'targetHour', 'targetMinute',
-                             'sortOrder', 'oneTime', 'assignedChildIds', 'segments', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 2: Record routine completion or monotonically reconcile higher local progress
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
-                             'lastCompletedAt', 'childOnTimeCounts', 'childTotalCounts', 'updatedAt'
-                           ]) &&
-                           incoming().totalCompletions >= existing().totalCompletions &&
-                           incoming().onTimeCompletions >= existing().onTimeCompletions &&
-                           (incoming().totalCompletions - existing().totalCompletions) >=
-                             (incoming().onTimeCompletions - existing().onTimeCompletions) &&
-                           (
-                             incoming().totalCompletions > existing().totalCompletions ||
-                             incoming().onTimeCompletions == existing().onTimeCompletions
-                           )
-                         ) ||
-                         // Action 3: Sync household memberUids after join/leave
-                         (
-                           isHouseholdMember(householdId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                           incoming().memberUids == getHousehold(householdId).memberUids
-                         )
-                       );
+                       isValidRoutineUpdate(householdId);
     }
 
     // ---- 6. Household Custom Sketch Icons ----
     match /households/{householdId}/customIcons/{iconId} {
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow get: if isSignedIn() && isValidId(householdId) && isValidId(iconId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && isHouseholdMember(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(householdId) &&
+                    isValidId(iconId) &&
+                    isHouseholdMember(householdId) &&
+                    (resource == null || request.auth.uid in existing().memberUids);
       allow delete: if isSignedIn() &&
                        isValidId(householdId) &&
                        isValidId(iconId) &&
-                       (
-                         (resource != null && request.auth.uid in existing().memberUids) ||
-                         (resource == null && isHouseholdMember(householdId))
-                       ) &&
+                       isHouseholdMember(householdId) &&
+                       (resource == null || request.auth.uid in existing().memberUids) &&
                        hasExplicitDeleteRegisterEntry(householdId, 'icon', iconId);
 
       allow create: if isSignedIn() &&
@@ -516,23 +554,20 @@ service cloud.firestore {
                        (
                          // Action 1: Edit icon label or strokes
                          (
+                           isHouseholdMember(householdId) &&
                            request.auth.uid in existing().memberUids &&
                            incoming().memberUids == existing().memberUids &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'strokesData', 'updatedAt'])
                          ) ||
                          // Action 2: Sync household memberUids after join/leave
-                         (
-                           isHouseholdMember(householdId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                           incoming().memberUids == getHousehold(householdId).memberUids
-                         )
+                         isSyncingHouseholdMembers(householdId)
                        );
     }
 
     // ---- 6b. Explicit Cloud Delete Register (Tombstones for Non-Destructive Sync) ----
     match /households/{householdId}/deleteRegister/{entryId} {
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow get: if isSignedIn() && isValidId(householdId) && isValidId(entryId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && isHouseholdMember(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && isValidId(entryId) && isHouseholdMember(householdId);
       allow delete: if isSignedIn() && isValidId(householdId) && isValidId(entryId) && isHouseholdMember(householdId);
 
       allow create: if isSignedIn() &&
@@ -560,30 +595,45 @@ service cloud.firestore {
                        incoming().entityId == existing().entityId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action 1: Member re-records an explicit delete
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().deletedByUid == request.auth.uid &&
-                           incoming().deletedAtEpochMillis >= existing().deletedAtEpochMillis &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'deletedByUid', 'deletedAtEpochMillis', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 2: Sync household memberUids after join/leave
+                         // Action 1: Member re-records an explicit delete (and may also repair memberUids to current household)
                          (
                            isHouseholdMember(householdId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                           incoming().memberUids == getHousehold(householdId).memberUids
-                         )
+                           incoming().deletedByUid == request.auth.uid &&
+                           incoming().deletedAtEpochMillis >= existing().deletedAtEpochMillis &&
+                           (
+                             (
+                               request.auth.uid in existing().memberUids &&
+                               incoming().memberUids == existing().memberUids &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'deletedByUid', 'deletedAtEpochMillis', 'updatedAt'
+                               ])
+                             ) ||
+                             (
+                               incoming().memberUids == getHousehold(householdId).memberUids &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'memberUids', 'deletedByUid', 'deletedAtEpochMillis', 'updatedAt'
+                               ])
+                             )
+                           )
+                         ) ||
+                         // Action 2: Sync household memberUids after join/leave
+                         isSyncingHouseholdMembers(householdId)
                        );
     }
 
     // ---- 7. Pro Live Routine Sync Active Sessions (Per Child) ----
     match /households/{householdId}/activeSessions/{childId} {
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow get: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
-      allow delete: if isSignedIn() && isValidId(householdId) && isValidId(childId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && isHouseholdMember(householdId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(householdId) &&
+                    isValidId(childId) &&
+                    isHouseholdMember(householdId) &&
+                    (resource == null || request.auth.uid in existing().memberUids);
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidId(childId) &&
+                       isHouseholdMember(householdId) &&
+                       (resource == null || request.auth.uid in existing().memberUids);
 
       allow create: if isSignedIn() &&
                        isValidId(householdId) &&
@@ -614,6 +664,7 @@ service cloud.firestore {
                        (
                          // Action 1: Caregiver live timer control (terminal lock on finished unless starting a new run)
                          (
+                           isHouseholdMember(householdId) &&
                            request.auth.uid in existing().memberUids &&
                            incoming().memberUids == existing().memberUids &&
                            incoming().revision >= existing().revision &&
@@ -634,11 +685,7 @@ service cloud.firestore {
                            ])
                          ) ||
                          // Action 2: Sync household memberUids after join/leave
-                         (
-                           isHouseholdMember(householdId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
-                           incoming().memberUids == getHousehold(householdId).memberUids
-                         )
+                         isSyncingHouseholdMembers(householdId)
                        );
     }
 

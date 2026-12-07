@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -162,7 +163,7 @@ fun RoutineHomeScreen(
     onToggleLiveSync: (Boolean) -> Unit = {},
     onUpdateHouseholdName: (String) -> Unit = {},
     onRegenerateJoinCode: () -> Unit = {},
-    onJoinHouseholdByCode: (String) -> Unit = {},
+    onJoinHouseholdByCode: (String, () -> Unit) -> Unit = { _, _ -> },
     onLeaveHousehold: () -> Unit = {},
     onSelectChild: (String) -> Unit = {},
     onCreateChild: (name: String, avatarIconKey: String, colorKey: String) -> Unit = { _, _, _ -> },
@@ -315,7 +316,7 @@ fun RoutineHomeScreen(
     val dailyRoutines = remember(childFilteredRoutines) { childFilteredRoutines.filter { !it.oneTime } }
     val oneTimeRoutines = remember(childFilteredRoutines) { childFilteredRoutines.filter { it.oneTime } }
     val dailyRoutineKeys = remember(dailyRoutines) {
-        dailyRoutines.map { "routine_${it.id.ifBlank { it.title }}" }
+        dailyRoutines.mapIndexed { idx, r -> "routine_${r.id.ifBlank { "${idx}_${r.title}" }}" }
     }
     val runningSessions = remember(activeSessions, activeTimerState, selectedChildId) {
         val list = if (activeSessions.isNotEmpty()) {
@@ -659,11 +660,11 @@ fun RoutineHomeScreen(
                                     }
                                 }
                             } else {
-                                items(
+                                itemsIndexed(
                                     items = dailyRoutines,
-                                    key = { "routine_${it.id.ifBlank { it.title }}" }
-                                ) { routine ->
-                                    val itemKey = "routine_${routine.id.ifBlank { routine.title }}"
+                                    key = { idx, it -> "routine_${it.id.ifBlank { "${idx}_${it.title}" }}" }
+                                ) { idx, routine ->
+                                    val itemKey = "routine_${routine.id.ifBlank { "${idx}_${routine.title}" }}"
                                     val isDragging = dragDropState.draggingKey == itemKey
                                     val scale by animateFloatAsState(
                                         targetValue = if (isDragging) 1.025f else 1f,
@@ -758,10 +759,10 @@ fun RoutineHomeScreen(
                                     }
                                 }
 
-                                items(
+                                itemsIndexed(
                                     items = oneTimeRoutines,
-                                    key = { "onetime_${it.id.ifBlank { it.title }}" }
-                                ) { routine ->
+                                    key = { idx, it -> "onetime_${it.id.ifBlank { "${idx}_${it.title}" }}" }
+                                ) { _, routine ->
                                     RoutineCard(
                                         routine = routine,
                                         children = children,
@@ -1106,7 +1107,7 @@ private fun ActiveRoutineResumeBanner(
     val shadowColor = if (sketch.isDark) Color(0x55080A12) else swatch.stroke.copy(alpha = 0.22f)
 
     val timeStatusText = when {
-        state.isOvertime -> "+${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)} overtime"
+        state.isOvertime -> "${TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)} overtime"
         !state.isRunning -> "${TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)} · Paused"
         else -> "${TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)} left"
     }
@@ -1689,11 +1690,5 @@ private fun InfoPill(
     }
 }
 
-private fun todayTargetEpochMillis(hour: Int, minute: Int): Long {
-    val cal = Calendar.getInstance()
-    cal.set(Calendar.HOUR_OF_DAY, hour)
-    cal.set(Calendar.MINUTE, minute)
-    cal.set(Calendar.SECOND, 0)
-    cal.set(Calendar.MILLISECOND, 0)
-    return cal.timeInMillis
-}
+private fun todayTargetEpochMillis(hour: Int, minute: Int): Long =
+    TreeGrowthEngine.computeTargetEpochMillis(targetHour = hour, targetMinute = minute)

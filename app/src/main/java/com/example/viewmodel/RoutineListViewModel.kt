@@ -170,7 +170,8 @@ class RoutineListViewModel(
         repository.observeRoutines(currentUserId)
             .onEach { list ->
                 val currentSync = syncStatus.value
-                val waitingForFirstCloudFetch = currentSync.isFromCache && currentSync.isOnline
+                val waitingForFirstCloudFetch = repository.isCloudBacked &&
+                    (!currentSync.hasReceivedAuthoritativeSnapshot || (currentSync.isFromCache && currentSync.isOnline))
                 if (list.isEmpty() && !hasAttemptedSeed && !waitingForFirstCloudFetch) {
                     hasAttemptedSeed = true
                     seedDefaults()
