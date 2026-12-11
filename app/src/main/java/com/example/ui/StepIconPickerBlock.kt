@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +66,8 @@ import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.PencilSwatch
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import kotlinx.coroutines.Dispatchers
@@ -310,7 +311,7 @@ fun StepIconPickerBlock(
         ) {
             FilterChip(
                 selected = filterMode == IconPickerFilter.ALL,
-                onClick = {
+                onClick = debouncedClick {
                     filterMode = IconPickerFilter.ALL
                     selectedCategory = null
                 },
@@ -318,7 +319,7 @@ fun StepIconPickerBlock(
             )
             FilterChip(
                 selected = filterMode == IconPickerFilter.EMOJI,
-                onClick = {
+                onClick = debouncedClick {
                     filterMode = IconPickerFilter.EMOJI
                     selectedCategory = null
                 },
@@ -334,7 +335,7 @@ fun StepIconPickerBlock(
             )
             FilterChip(
                 selected = filterMode == IconPickerFilter.MY_ICONS,
-                onClick = {
+                onClick = debouncedClick {
                     filterMode = IconPickerFilter.MY_ICONS
                     selectedCategory = null
                 },
@@ -351,7 +352,7 @@ fun StepIconPickerBlock(
             IconCategory.entries.forEach { cat ->
                 FilterChip(
                     selected = filterMode == IconPickerFilter.CATEGORY && selectedCategory == cat,
-                    onClick = {
+                    onClick = debouncedClick {
                         filterMode = IconPickerFilter.CATEGORY
                         selectedCategory = cat
                     },
@@ -469,7 +470,7 @@ fun StepIconPickerBlock(
                                 cornerRadius = 20.dp,
                                 dashed = true
                             )
-                            .clickable(onClick = onOpenSketchpad)
+                            .debouncedClickable(onClick = onOpenSketchpad)
                             .padding(20.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -582,13 +583,13 @@ private fun EmojiPickerPanel(
             ) {
                 FilterChip(
                     selected = emojiFontColorKey == EmojiIconCodec.COLOR_KEY_ORIGINAL,
-                    onClick = { onSelectFontColorKey(EmojiIconCodec.COLOR_KEY_ORIGINAL) },
+                    onClick = debouncedClick { onSelectFontColorKey(EmojiIconCodec.COLOR_KEY_ORIGINAL) },
                     label = { Text("Original") },
                     modifier = Modifier.testTag("emoji_color_original")
                 )
                 FilterChip(
                     selected = emojiFontColorKey == EmojiIconCodec.COLOR_KEY_CARD,
-                    onClick = { onSelectFontColorKey(EmojiIconCodec.COLOR_KEY_CARD) },
+                    onClick = debouncedClick { onSelectFontColorKey(EmojiIconCodec.COLOR_KEY_CARD) },
                     label = { Text("Card Color") },
                     modifier = Modifier.testTag("emoji_color_card")
                 )
@@ -635,7 +636,7 @@ private fun EmojiPickerPanel(
                             hatchAlpha = if (isSelected) 0.22f else 0f
                         )
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onPickStarterEmoji(option) }
+                        .debouncedClickable { onPickStarterEmoji(option) }
                         .pencilBorder(
                             color = if (isSelected) activeSwatch.stroke else Color.Transparent,
                             cornerRadius = 16.dp,
@@ -699,7 +700,7 @@ private fun CustomAndBuiltInGrid(
                         hatchAlpha = if (isSelected) 0.22f else 0.06f
                     )
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectIcon(custom.iconKey, custom.label) }
+                    .debouncedClickable { onSelectIcon(custom.iconKey, custom.label) }
                     .pencilBorder(
                         color = if (isSelected) activeSwatch.stroke else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                         cornerRadius = 16.dp,
@@ -734,7 +735,7 @@ private fun CustomAndBuiltInGrid(
                 }
                 if (showCustomTileActions) {
                     IconButton(
-                        onClick = { onDownloadCustomIcon(custom) },
+                        onClick = debouncedClick { onDownloadCustomIcon(custom) },
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .size(48.dp)
@@ -748,7 +749,7 @@ private fun CustomAndBuiltInGrid(
                         )
                     }
                     IconButton(
-                        onClick = { onDeleteCustomIcon(custom.id) },
+                        onClick = debouncedClick { onDeleteCustomIcon(custom.id) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(48.dp)
@@ -776,7 +777,7 @@ private fun CustomAndBuiltInGrid(
                         hatchAlpha = if (isSelected) 0.22f else 0f
                     )
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectIcon(item.key, item.label) }
+                    .debouncedClickable { onSelectIcon(item.key, item.label) }
                     .pencilBorder(
                         color = if (isSelected) activeSwatch.stroke else Color.Transparent,
                         cornerRadius = 16.dp,

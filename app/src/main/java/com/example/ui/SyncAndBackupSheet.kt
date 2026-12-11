@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +83,10 @@ import com.example.ui.theme.SketchIconBadge
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.TapDebounceTier
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
+import com.example.ui.theme.debouncedValueChange
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import java.text.SimpleDateFormat
@@ -233,9 +236,10 @@ fun SyncAndBackupSheetContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(
+                        .debouncedClickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = null
+                            indication = null,
+                            debounceTier = TapDebounceTier.Stepper
                         ) {
                             val now = System.currentTimeMillis()
                             val nextCount = if (now - lastDiagTapMillis > 4_000L) 1 else diagTapCount + 1
@@ -394,7 +398,7 @@ fun SyncAndBackupSheetContent(
                     }
                     Switch(
                         checked = liveSyncEnabled,
-                        onCheckedChange = onToggleLiveSync,
+                        onCheckedChange = debouncedValueChange(onValueChange = onToggleLiveSync),
                         modifier = Modifier.testTag("pro_live_sync_switch")
                     )
                 }
@@ -710,7 +714,7 @@ fun SyncAndBackupSheetContent(
 
                     if ((household?.memberCount ?: 1) > 1) {
                         TextButton(
-                            onClick = { showLeaveConfirm = true },
+                            onClick = debouncedClick { showLeaveConfirm = true },
                             enabled = !isHouseholdBusy,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -904,7 +908,7 @@ fun SyncAndBackupSheetContent(
             }
         } else {
             TextButton(
-                onClick = {
+                onClick = debouncedClick {
                     onDismiss()
                     onSignOut()
                 },
@@ -939,7 +943,7 @@ fun SyncAndBackupSheetContent(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
+                    onClick = debouncedClick {
                         showLeaveConfirm = false
                         onLeaveHousehold()
                     },
@@ -949,7 +953,7 @@ fun SyncAndBackupSheetContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLeaveConfirm = false }) {
+                TextButton(onClick = debouncedClick { showLeaveConfirm = false }) {
                     Text("Stay")
                 }
             }

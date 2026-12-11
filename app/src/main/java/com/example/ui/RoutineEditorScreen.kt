@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -91,6 +90,10 @@ import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
+import com.example.ui.theme.TapDebounceTier
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
+import com.example.ui.theme.debouncedValueChange
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.RoutineEditorState
@@ -366,7 +369,7 @@ fun RoutineEditorScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(82.dp)
-                                            .clickable(
+                                            .debouncedClickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = ripple(bounded = false, radius = 42.dp)
                                             ) { showRoutineIconPicker = true }
@@ -481,7 +484,7 @@ fun RoutineEditorScreen(
                                             val allSelected = state.assignedChildIds.isEmpty()
                                             FilterChip(
                                                 selected = allSelected,
-                                                onClick = onSelectAllChildren,
+                                                onClick = debouncedClick(onClick = onSelectAllChildren),
                                                 label = { Text(stringResource(id = R.string.all_kids_chip)) },
                                                 modifier = Modifier.testTag("assign_child_all")
                                             )
@@ -489,7 +492,7 @@ fun RoutineEditorScreen(
                                                 val isAssigned = child.id in state.assignedChildIds
                                                 FilterChip(
                                                     selected = isAssigned,
-                                                    onClick = { onToggleAssignedChild(child.id) },
+                                                    onClick = debouncedClick { onToggleAssignedChild(child.id) },
                                                     label = { Text(child.name) },
                                                     modifier = Modifier.testTag("assign_child_${child.id}")
                                                 )
@@ -551,7 +554,7 @@ fun RoutineEditorScreen(
                                 }
                                 Switch(
                                     checked = state.oneTime,
-                                    onCheckedChange = onOneTimeChange,
+                                    onCheckedChange = debouncedValueChange(onValueChange = onOneTimeChange),
                                     modifier = Modifier.testTag("one_time_routine_switch")
                                 )
                             }
@@ -611,7 +614,7 @@ fun RoutineEditorScreen(
                                     }
                                     Switch(
                                         checked = state.targetTimeEnabled,
-                                        onCheckedChange = onTargetTimeEnabledChange,
+                                        onCheckedChange = debouncedValueChange(onValueChange = onTargetTimeEnabledChange),
                                         modifier = Modifier.testTag("target_time_switch")
                                     )
                                 }
@@ -886,7 +889,7 @@ fun RoutineEditorScreen(
             text = { Text("This will remove \"${state.title}\" and its steps.") },
             confirmButton = {
                 TextButton(
-                    onClick = {
+                    onClick = debouncedClick {
                         showDeleteConfirm = false
                         onDeleteRoutine()
                     },
@@ -896,7 +899,7 @@ fun RoutineEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(onClick = debouncedClick { showDeleteConfirm = false }) {
                     Text("Cancel")
                 }
             }
@@ -933,6 +936,7 @@ private fun TargetClockPickerRow(
                         onTimeChange(nextHour, minute)
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    debounceTier = TapDebounceTier.Stepper,
                     modifier = Modifier.height(50.dp)
                 ) { Text("-1h", style = MaterialTheme.typography.titleSmall) }
 
@@ -949,6 +953,7 @@ private fun TargetClockPickerRow(
                         onTimeChange(nextHour, minute)
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    debounceTier = TapDebounceTier.Stepper,
                     modifier = Modifier.height(50.dp)
                 ) { Text("+1h", style = MaterialTheme.typography.titleSmall) }
             }
@@ -956,12 +961,12 @@ private fun TargetClockPickerRow(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(
                     selected = !isPm,
-                    onClick = { if (isPm) onTimeChange(hour24 - 12, minute) },
+                    onClick = debouncedClick { if (isPm) onTimeChange(hour24 - 12, minute) },
                     label = { Text("AM") }
                 )
                 FilterChip(
                     selected = isPm,
-                    onClick = { if (!isPm) onTimeChange(hour24 + 12, minute) },
+                    onClick = debouncedClick { if (!isPm) onTimeChange(hour24 + 12, minute) },
                     label = { Text("PM") }
                 )
             }
@@ -974,7 +979,7 @@ private fun TargetClockPickerRow(
             listOf(0, 15, 30, 45).forEach { minOption ->
                 FilterChip(
                     selected = minute == minOption,
-                    onClick = { onTimeChange(hour24, minOption) },
+                    onClick = debouncedClick { onTimeChange(hour24, minOption) },
                     label = { Text(":%02d".format(minOption)) },
                     modifier = Modifier.weight(1f)
                 )
@@ -1014,7 +1019,7 @@ private fun EditableSegmentRow(
                 hatchAlpha = if (isDragging) 0.22f else if (sketch.isDark) 0.15f else 0.11f
             )
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onEdit)
+            .debouncedClickable(onClick = onEdit)
             .pencilBorder(
                 color = if (isDragging) MaterialTheme.colorScheme.primary else swatch.stroke,
                 cornerRadius = 22.dp,

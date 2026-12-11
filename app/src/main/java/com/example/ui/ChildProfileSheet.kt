@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +42,8 @@ import com.example.ui.theme.ColoredPencilSwatchCircle
 import com.example.ui.theme.PencilBox
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchStepIconBadge
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 
 @Composable
@@ -152,7 +153,7 @@ internal fun ChildProfileSheetContent(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { avatarIconKey = iconKey }
+                            .debouncedClickable { avatarIconKey = iconKey }
                             .pencilBorder(
                                 color = if (selected) selectedSwatch.stroke else Color.Transparent,
                                 cornerRadius = 18.dp,
@@ -198,7 +199,7 @@ internal fun ChildProfileSheetContent(
 
         if (isEditing && canDelete && onDelete != null) {
             TextButton(
-                onClick = { showDeleteConfirm = true },
+                onClick = debouncedClick { showDeleteConfirm = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -231,7 +232,7 @@ internal fun ChildProfileSheetContent(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
+                    onClick = debouncedClick {
                         showDeleteConfirm = false
                         onDelete()
                     },
@@ -241,7 +242,7 @@ internal fun ChildProfileSheetContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(onClick = debouncedClick { showDeleteConfirm = false }) {
                     Text("Cancel")
                 }
             }

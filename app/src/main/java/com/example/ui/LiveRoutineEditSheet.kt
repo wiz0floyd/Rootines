@@ -61,6 +61,7 @@ import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
+import com.example.ui.theme.TapDebounceTier
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.ActiveTimerUiState
@@ -448,6 +449,7 @@ private fun LiveEditableStepRow(
                                 buttonSize = 48.dp,
                                 ringSize = 36.dp,
                                 iconSize = 18.dp,
+                                debounceTier = TapDebounceTier.Stepper,
                                 modifier = Modifier.testTag("live_minus_1m_${segment.segmentId}")
                             )
                             Surface(
@@ -472,6 +474,7 @@ private fun LiveEditableStepRow(
                                 buttonSize = 48.dp,
                                 ringSize = 36.dp,
                                 iconSize = 18.dp,
+                                debounceTier = TapDebounceTier.Stepper,
                                 modifier = Modifier.testTag("live_plus_1m_${segment.segmentId}")
                             )
                         }

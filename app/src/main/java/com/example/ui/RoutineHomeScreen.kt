@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +115,7 @@ import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.TreeCanopyStarOverlay
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.ActiveTimerUiState
@@ -999,7 +999,7 @@ private fun ChildProfileSwitcherStrip(
                 color = if (selected) swatch.fill else MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable {
+                    .debouncedClickable {
                         if (selected) onEditChild(child) else onSelectChild(child.id)
                     }
                     .pencilBorder(
@@ -1061,7 +1061,7 @@ private fun ChildProfileSwitcherStrip(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
-                .clickable(onClick = onAddChild)
+                .debouncedClickable(onClick = onAddChild)
                 .pencilBorder(
                     color = MaterialTheme.colorScheme.outline,
                     cornerRadius = 22.dp,
@@ -1132,7 +1132,7 @@ private fun ActiveRoutineResumeBanner(
                 accentStripeColor = if (state.isOvertime) PencilBox.Coral.fill else palette.accent
             )
             .clip(RoundedCornerShape(26.dp))
-            .clickable(onClick = onResume)
+            .debouncedClickable(onClick = onResume)
             .pencilBorder(
                 color = if (state.isOvertime) PencilBox.Coral.stroke else swatch.stroke,
                 cornerRadius = 26.dp,
@@ -1294,7 +1294,7 @@ private fun GrowingTreeHeroCard(
                 hatchAlpha = if (sketch.isDark) 0.13f else 0.11f
             )
             .clip(RoundedCornerShape(28.dp))
-            .clickable(onClick = onClick)
+            .debouncedClickable(onClick = onClick)
             .pencilBorder(
                 color = if (sketch.isChristmas) sketch.hollyRed else sketch.vineGreen,
                 cornerRadius = 28.dp,

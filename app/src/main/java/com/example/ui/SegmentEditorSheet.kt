@@ -53,6 +53,9 @@ import com.example.ui.theme.PencilSwatch
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchStepIconBadge
+import com.example.ui.theme.TapDebounceTier
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedValueChange
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 
@@ -189,7 +192,8 @@ fun SegmentEditorSheetContent(
                             washColor = activeSwatch.fill,
                             buttonSize = 54.dp,
                             ringSize = 46.dp,
-                            iconSize = 24.dp
+                            iconSize = 24.dp,
+                            debounceTier = TapDebounceTier.Stepper
                         )
                         Text(
                             text = "$durationMinutes min",
@@ -206,7 +210,8 @@ fun SegmentEditorSheetContent(
                             washColor = activeSwatch.fill,
                             buttonSize = 54.dp,
                             ringSize = 46.dp,
-                            iconSize = 24.dp
+                            iconSize = 24.dp,
+                            debounceTier = TapDebounceTier.Stepper
                         )
                     }
                 }
@@ -217,7 +222,7 @@ fun SegmentEditorSheetContent(
                     listOf(1, 2, 3, 4, 5, 10, 15, 20).forEach { mins ->
                         FilterChip(
                             selected = durationMinutes == mins,
-                            onClick = { durationMinutes = mins },
+                            onClick = debouncedClick { durationMinutes = mins },
                             label = { Text("${mins}m", style = MaterialTheme.typography.labelLarge) }
                         )
                     }
@@ -264,7 +269,7 @@ fun SegmentEditorSheetContent(
                     Spacer(modifier = Modifier.width(8.dp))
                     Switch(
                         checked = flexible,
-                        onCheckedChange = {
+                        onCheckedChange = debouncedValueChange {
                             flexible = it
                             if (!it) countedFlex = false
                         },
@@ -301,7 +306,7 @@ fun SegmentEditorSheetContent(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Switch(
                                     checked = countedFlex,
-                                    onCheckedChange = { countedFlex = it },
+                                    onCheckedChange = debouncedValueChange { countedFlex = it },
                                     modifier = Modifier.testTag("segment_counted_flex_switch")
                                 )
                             }
@@ -325,6 +330,7 @@ fun SegmentEditorSheetContent(
                                             tint = PencilBox.Lavender.stroke,
                                             ringColor = PencilBox.Lavender.stroke,
                                             washColor = PencilBox.Lavender.fill,
+                                            debounceTier = TapDebounceTier.Stepper,
                                             modifier = Modifier.testTag("flex_count_minus")
                                         )
                                         Text(
@@ -340,6 +346,7 @@ fun SegmentEditorSheetContent(
                                             tint = PencilBox.Lavender.stroke,
                                             ringColor = PencilBox.Lavender.stroke,
                                             washColor = PencilBox.Lavender.fill,
+                                            debounceTier = TapDebounceTier.Stepper,
                                             modifier = Modifier.testTag("flex_count_plus")
                                         )
                                     }
@@ -363,6 +370,7 @@ fun SegmentEditorSheetContent(
                                             tint = PencilBox.Lavender.stroke,
                                             ringColor = PencilBox.Lavender.stroke,
                                             washColor = PencilBox.Lavender.fill,
+                                            debounceTier = TapDebounceTier.Stepper,
                                             modifier = Modifier.testTag("flex_unit_min_minus")
                                         )
                                         Text(
@@ -378,6 +386,7 @@ fun SegmentEditorSheetContent(
                                             tint = PencilBox.Lavender.stroke,
                                             ringColor = PencilBox.Lavender.stroke,
                                             washColor = PencilBox.Lavender.fill,
+                                            debounceTier = TapDebounceTier.Stepper,
                                             modifier = Modifier.testTag("flex_unit_min_plus")
                                         )
                                     }
@@ -412,7 +421,7 @@ fun SegmentEditorSheetContent(
                 ChimeCue.entries.forEach { cue ->
                     FilterChip(
                         selected = soundCue == cue.key,
-                        onClick = {
+                        onClick = debouncedClick {
                             soundCue = cue.key
                             onPreviewChime(cue.key)
                         },
@@ -597,7 +606,7 @@ fun LiveCardCustomizeSheetContent(
                     }
                     Switch(
                         checked = persistToRoutine,
-                        onCheckedChange = { persistToRoutine = it },
+                        onCheckedChange = debouncedValueChange { persistToRoutine = it },
                         modifier = Modifier.testTag("live_edit_persist_switch")
                     )
                 }

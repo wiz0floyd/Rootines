@@ -18,7 +18,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -116,7 +115,11 @@ import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.SketchbookPaperBackground
 import com.example.ui.theme.StarPopCelebrationOverlay
+import com.example.ui.theme.TapDebounceTier
 import com.example.ui.theme.TreeCanopyStarOverlay
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
+import com.example.ui.theme.debouncedValueChange
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import com.example.viewmodel.ActiveTimerUiState
@@ -558,7 +561,7 @@ fun ActiveTimerScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
+                    onClick = debouncedClick {
                         showExitConfirm = false
                         onExitRoutine()
                     },
@@ -573,7 +576,7 @@ fun ActiveTimerScreen(
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(
-                        onClick = {
+                        onClick = debouncedClick {
                             showExitConfirm = false
                             onMinimizeToHome()
                         },
@@ -581,7 +584,7 @@ fun ActiveTimerScreen(
                     ) {
                         Text("Back to Home")
                     }
-                    Button(onClick = { showExitConfirm = false }) {
+                    Button(onClick = debouncedClick { showExitConfirm = false }) {
                         Text(stringResource(id = R.string.keep_going))
                     }
                 }
@@ -624,7 +627,7 @@ private fun ActiveChildSwitcherBar(
                 color = if (selected) swatch.fill else MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onSelectChild(session.childId) }
+                    .debouncedClickable { onSelectChild(session.childId) }
                     .pencilBorder(
                         color = if (selected) swatch.stroke else swatch.stroke.copy(alpha = 0.55f),
                         cornerRadius = 18.dp,
@@ -930,7 +933,7 @@ private fun HorizontalStepStrip(
                     .scale(scale)
                     .alpha(if (isMutedOut) 0.54f else 1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onStepTapped(seg.segmentId, isCurrent) }
+                    .debouncedClickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
@@ -1069,7 +1072,7 @@ private fun VerticalStepChecklist(
                     .fillMaxWidth()
                     .alpha(if (isMutedOut) 0.56f else 1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onStepTapped(seg.segmentId, isCurrent) }
+                    .debouncedClickable { onStepTapped(seg.segmentId, isCurrent) }
                     .pencilBorder(
                         color = when {
                             isCompleted -> sketch.starStroke
@@ -1227,6 +1230,7 @@ private fun VerticalStepChecklist(
                             buttonSize = 48.dp,
                             ringSize = 38.dp,
                             iconSize = 20.dp,
+                            debounceTier = TapDebounceTier.DoneAction,
                             modifier = Modifier.testTag("quick_done_${seg.segmentId}")
                         )
                     }
@@ -1292,7 +1296,7 @@ private fun GiantActivityCard(
                     .align(Alignment.TopEnd)
                     .padding(top = 14.dp, end = 14.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onCustomizeCurrentCard(activeSeg.segmentId) }
+                    .debouncedClickable { onCustomizeCurrentCard(activeSeg.segmentId) }
                     .pencilBorder(
                         color = activeSwatch.stroke.copy(alpha = 0.72f),
                         cornerRadius = 18.dp,
@@ -1354,7 +1358,7 @@ private fun GiantActivityCard(
                         .size(164.dp)
                         .clip(CircleShape)
                         .background(if (isCustomDrawing) Color(0xFFFFFDF7) else MaterialTheme.colorScheme.surface)
-                        .clickable { onCustomizeCurrentCard(activeSeg.segmentId) }
+                        .debouncedClickable { onCustomizeCurrentCard(activeSeg.segmentId) }
                         .pencilBorder(
                             color = activeSwatch.fill,
                             cornerRadius = 82.dp,
@@ -1606,6 +1610,7 @@ private fun TimerControlsBar(
             strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
             contentColor = MaterialTheme.colorScheme.onPrimary,
             cornerRadius = 28.dp,
+            debounceTier = TapDebounceTier.DoneAction,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(82.dp)
@@ -1682,6 +1687,7 @@ private fun TimerControlsBar(
                 strokeColor = PencilBox.Tangerine.stroke,
                 cornerRadius = 20.dp,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                debounceTier = TapDebounceTier.Stepper,
                 modifier = Modifier
                     .weight(1f)
                     .height(62.dp)
@@ -1927,7 +1933,7 @@ private fun RoutineCompleteCelebration(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable { onSetSaveChangesChecked(!state.saveChangesChecked) }
+                        .debouncedClickable { onSetSaveChangesChecked(!state.saveChangesChecked) }
                         .pencilBorder(
                             color = if (state.saveChangesChecked) {
                                 MaterialTheme.colorScheme.primary
@@ -1948,7 +1954,7 @@ private fun RoutineCompleteCelebration(
                     ) {
                         Checkbox(
                             checked = state.saveChangesChecked,
-                            onCheckedChange = onSetSaveChangesChecked,
+                            onCheckedChange = debouncedValueChange(onValueChange = onSetSaveChangesChecked),
                             colors = CheckboxDefaults.colors(
                                 checkedColor = MaterialTheme.colorScheme.primary
                             ),
@@ -2017,6 +2023,7 @@ private fun RoutineCompleteCelebration(
                 strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 cornerRadius = 26.dp,
+                debounceTier = TapDebounceTier.DoneAction,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(72.dp)

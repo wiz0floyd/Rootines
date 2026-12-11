@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +73,7 @@ import com.example.ui.theme.SketchIconBadge
 import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import java.text.SimpleDateFormat
@@ -451,7 +451,7 @@ fun SyncDiagnosticsSheetContent(
                                     cornerRadius = 14.dp,
                                     strokeWidth = if (isSelected) 1.8.dp else 1.dp
                                 )
-                                .clickable { selectedFilter = filter }
+                                .debouncedClickable { selectedFilter = filter }
                                 .testTag(filter.tag)
                         ) {
                             Box(

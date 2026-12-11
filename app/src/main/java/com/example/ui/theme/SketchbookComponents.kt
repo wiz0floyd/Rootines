@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +69,7 @@ fun SketchPrimaryButton(
     contentColor: Color = Color(0xFFFFFDF7),
     cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
+    debounceTier: TapDebounceTier = TapDebounceTier.Standard,
     content: @Composable RowScope.() -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
@@ -149,11 +149,12 @@ fun SketchPrimaryButton(
                     }
                 }
             }
-            .clickable(
+            .debouncedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = contentColor),
                 enabled = enabled,
                 role = Role.Button,
+                debounceTier = debounceTier,
                 onClick = onClick
             )
             .pencilBorder(
@@ -189,6 +190,7 @@ fun SketchSecondaryButton(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     cornerRadius: Dp = 20.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+    debounceTier: TapDebounceTier = TapDebounceTier.Standard,
     content: @Composable RowScope.() -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
@@ -221,11 +223,12 @@ fun SketchSecondaryButton(
                 hatchAlpha = if (sketch.isDark) 0.15f else 0.11f
             )
             .clip(RoundedCornerShape(cornerRadius))
-            .clickable(
+            .debouncedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = strokeColor),
                 enabled = enabled,
                 role = Role.Button,
+                debounceTier = debounceTier,
                 onClick = onClick
             )
             .pencilBorder(
@@ -262,7 +265,8 @@ fun SketchIconButton(
     washColor: Color = ringColor,
     buttonSize: Dp = 52.dp,
     ringSize: Dp = 44.dp,
-    iconSize: Dp = 23.dp
+    iconSize: Dp = 23.dp,
+    debounceTier: TapDebounceTier = TapDebounceTier.Standard
 ) {
     val sketch = LocalSketchbookColors.current
     val paperFill = MaterialTheme.colorScheme.surface
@@ -286,11 +290,12 @@ fun SketchIconButton(
             }
             .alpha(if (enabled) 1f else 0.4f)
             .clip(CircleShape)
-            .clickable(
+            .debouncedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = ringColor),
                 enabled = enabled,
                 role = Role.Button,
+                debounceTier = debounceTier,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
@@ -482,7 +487,8 @@ fun ColoredPencilSwatchCircle(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    checkTint: Color = Color(0xFFFFFDF7)
+    checkTint: Color = Color(0xFFFFFDF7),
+    debounceTier: TapDebounceTier = TapDebounceTier.Standard
 ) {
     val selectionRing = MaterialTheme.colorScheme.onBackground
 
@@ -490,7 +496,11 @@ fun ColoredPencilSwatchCircle(
         modifier = modifier
             .size(56.dp)
             .clip(CircleShape)
-            .clickable(role = Role.RadioButton, onClick = onClick),
+            .debouncedClickable(
+                role = Role.RadioButton,
+                debounceTier = debounceTier,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(

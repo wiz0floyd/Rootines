@@ -2,7 +2,6 @@ package com.example.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +48,7 @@ import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
 import com.example.ui.theme.TreeCanopyStarOverlay
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import java.text.SimpleDateFormat
@@ -134,7 +134,7 @@ private fun OneTimeTemplateCard(
                 hatchAlpha = 0.14f
             )
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .debouncedClickable(onClick = onClick)
             .pencilBorder(
                 color = swatch.stroke,
                 cornerRadius = 22.dp,

@@ -8,7 +8,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -104,6 +103,9 @@ import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchbookPaperBackground
+import com.example.ui.theme.TapDebounceTier
+import com.example.ui.theme.debouncedClick
+import com.example.ui.theme.debouncedClickable
 import com.example.ui.theme.pencilBorder
 import com.example.ui.theme.pencilWashBackground
 import kotlin.math.hypot
@@ -576,7 +578,7 @@ fun SketchIconDrawerSheetContent(
                         .height(52.dp)
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { selectedWidth = widthOption }
+                        .debouncedClickable { selectedWidth = widthOption }
                         .pencilBorder(
                             color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             cornerRadius = 16.dp,
@@ -616,6 +618,7 @@ fun SketchIconDrawerSheetContent(
                 strokeColor = sketch.barkBrown,
                 cornerRadius = 16.dp,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                debounceTier = TapDebounceTier.Stepper,
                 modifier = Modifier
                     .height(52.dp)
                     .testTag("sketch_undo_button")
@@ -807,6 +810,7 @@ fun FullScreenSketchpadDialog(
                         buttonSize = 48.dp,
                         ringSize = 42.dp,
                         iconSize = 22.dp,
+                        debounceTier = TapDebounceTier.Stepper,
                         modifier = Modifier.testTag("sketch_undo_button")
                     )
 
@@ -1085,7 +1089,7 @@ fun FullScreenSketchpadDialog(
                                                 .height(48.dp)
                                                 .weight(1f)
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .clickable { selectedWidth = widthOption }
+                                                .debouncedClickable { selectedWidth = widthOption }
                                                 .pencilBorder(
                                                     color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                                     cornerRadius = 14.dp,
@@ -1141,7 +1145,7 @@ fun FullScreenSketchpadDialog(
                                 modifier = Modifier
                                     .height(52.dp)
                                     .clip(RoundedCornerShape(26.dp))
-                                    .clickable { toolsExpanded = true }
+                                    .debouncedClickable { toolsExpanded = true }
                                     .pencilBorder(
                                         color = selectedColorOption.stroke,
                                         cornerRadius = 26.dp,
@@ -1197,7 +1201,7 @@ fun FullScreenSketchpadDialog(
                 text = { Text(stringResource(id = R.string.discard_drawing_body)) },
                 confirmButton = {
                     TextButton(
-                        onClick = {
+                        onClick = debouncedClick {
                             showDiscardConfirm = false
                             onCancel()
                         },
@@ -1210,7 +1214,7 @@ fun FullScreenSketchpadDialog(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDiscardConfirm = false }) {
+                    TextButton(onClick = debouncedClick { showDiscardConfirm = false }) {
                         Text(stringResource(id = R.string.keep_drawing))
                     }
                 }

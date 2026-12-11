@@ -47,6 +47,8 @@ import com.example.ui.theme.SketchIconButton
 import com.example.ui.theme.SketchPrimaryButton
 import com.example.ui.theme.SketchSecondaryButton
 import com.example.ui.theme.SketchStepIconBadge
+import com.example.ui.theme.TapDebounceTier
+import com.example.ui.theme.debouncedClick
 import com.example.ui.theme.pencilBorder
 import com.example.viewmodel.SavedStepProgress
 
@@ -282,6 +284,7 @@ fun TimerStepActionSheetContent(
                     strokeColor = PencilBox.Mint.stroke,
                     cornerRadius = 20.dp,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    debounceTier = TapDebounceTier.DoneAction,
                     modifier = Modifier
                         .weight(1f)
                         .height(58.dp)
@@ -364,6 +367,7 @@ fun TimerStepActionSheetContent(
                             buttonSize = 48.dp,
                             ringSize = 38.dp,
                             iconSize = 20.dp,
+                            debounceTier = TapDebounceTier.Stepper,
                             modifier = Modifier.testTag("step_action_minus_1m")
                         )
                         Text(
@@ -382,6 +386,7 @@ fun TimerStepActionSheetContent(
                             buttonSize = 48.dp,
                             ringSize = 38.dp,
                             iconSize = 20.dp,
+                            debounceTier = TapDebounceTier.Stepper,
                             modifier = Modifier.testTag("step_action_plus_1m")
                         )
                     }
@@ -399,7 +404,7 @@ fun TimerStepActionSheetContent(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     TextButton(
-                        onClick = onCustomizeLook,
+                        onClick = debouncedClick(onClick = onCustomizeLook),
                         modifier = Modifier.testTag("step_action_customize_look")
                     ) {
                         Icon(
