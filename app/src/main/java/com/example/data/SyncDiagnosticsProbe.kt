@@ -865,9 +865,11 @@ internal class SyncDiagnosticsProbe(
             val errMessage = parsedError?.second
                 ?: responseBody.replace('\n', ' ').trim().take(220).ifBlank { "empty error body" }
 
+            val isDatabaseMissing = errMessage.contains("does not exist", ignoreCase = true) ||
+                Regex("\\bdatabase\\b", RegexOption.IGNORE_CASE).containsMatchIn(errMessage)
             val isDocMissingOnly = httpCode == 404 &&
                 errMessage.contains("Document", ignoreCase = true) &&
-                !errMessage.contains("database", ignoreCase = true)
+                !isDatabaseMissing
 
             return if (isDocMissingOnly) {
                 SyncProbeStep(
