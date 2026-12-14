@@ -10,7 +10,11 @@ Rootines is a colored-pencil, storybook-inspired visual routine timer for Androi
 
 - **Visual Routine Timer**: Large, toddler-friendly countdown display with clear step icons, warm colored-pencil sketchbook styling, pause/resume, `+1 Min` grace time, and back-step controls.
 - **Growing Tree Progression**: Completing routines on time grows your family's tree across six illustrated stages—from *Tiny Sprout* and *Happy Sapling* up to *Mighty Starlight Tree*.
-- **Smart Flexible Steps (Target Finish Time)**: Optionally enable a target finish deadline (for example, `7:30 PM` bedtime). If a routine runs behind, upcoming flexible steps (such as extra bedtime books) are gently trimmed from the end backward to stay on schedule—and automatically restored if your toddler speeds up and reclaims time.
+- **Smart Flexible Steps (Target Finish Time & Scheduled Days)**: Optionally enable a target finish deadline (for example, `8:00 AM` on **Weekdays** or `7:30 PM` **Daily**). If a routine runs behind, upcoming flexible steps (such as extra bedtime books) shrink before dropping—and automatically recover if your toddler speeds up. Off-day starts gracefully skip the scheduled clock deadline.
+- **Configurable Start-Time Reminders**: Routines with a Target Finish Time can automatically calculate when to start (`targetFinish − totalDuration`) and notify you ahead of time (app-wide default or per-routine lead time), complete with a **Start Now** quick action on the notification.
+- **Notification Settings**: Per-device controls for Master Notifications, Active Routine Live Timer, Routine Celebrations, Step Overtime Alerts, Start-Time Reminders, default lead time, and Android exact-alarm/channel settings.
+- **Drawing Space & Custom Icons**: Browse, search, filter, and edit existing colored-pencil drawings in place (or save as a copy) from a dedicated Drawing Space with Undo, Redo, and recoverable Clear, or upload custom photo icons.
+- **WCAG 2.1 AA Accessibility**: Verified high-contrast palettes across Daylight, Bedtime Dark, and Christmas themes, `>= 48dp` touch targets, merged TalkBack switch rows, non-color state cues, and `200%` text-scale reflow.
 - **Customizable Routines & Segments**: Comes with starter *Morning Preschool* and *Bedtime Routine* templates. Create, reorder, duplicate, or edit steps with custom durations, colors, Material icons, flexible flags, and per-step sound cues.
 - **Gentle On-Device Audio Chimes**: Pure PCM-synthesized marimba and bell cues (*Marimba Chime*, *Star Twinkle*, *Happy Bubbles*, *Sleepy Bell*, *Sunny Fanfare*) with no harsh alarm sounds and instant mute toggle.
 - **Daylight & Bedtime Themes**: Switch between warm *Daylight Paper* and *Bedtime Dark Sketchbook* themes at any time.
@@ -102,6 +106,13 @@ All feature development follows strict Test-Driven Development:
 3. **Green & Refactor**: Implement the feature until all tests pass, then refactor while keeping the suite green.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full guidelines and templates.
+
+### Feature Documentation
+
+- [Drawing Space](docs/features/drawing-space.md)
+- [Notification Settings](docs/features/notification-settings.md)
+- [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)
+- [Accessibility Standards (WCAG 2.1 AA)](docs/features/accessibility-wcag-aa.md)
 
 ---
 
