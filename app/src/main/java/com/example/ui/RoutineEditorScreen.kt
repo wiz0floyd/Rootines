@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -10,10 +11,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,8 +82,12 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.ChildProfile
 import com.example.data.CustomSketchIcon
+import com.example.data.Routine
 import com.example.data.RoutineSegment
+import com.example.data.ScheduleDays
+import com.example.domain.RoutineReminderCalculator
 import com.example.domain.TreeGrowthEngine
+import com.example.ui.theme.AccessibleContrast
 import com.example.ui.theme.ColoredPencilSwatchCircle
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
@@ -103,13 +111,14 @@ private enum class EditorSketchpadTarget {
     ROUTINE
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoutineEditorScreen(
     state: RoutineEditorState,
     children: List<ChildProfile> = emptyList(),
     customIcons: List<CustomSketchIcon>,
     customIconsByKey: Map<String, CustomSketchIcon>,
+    defaultReminderLeadMinutes: Int = 5,
     onBack: () -> Unit,
     onTitleChange: (String) -> Unit,
     onIconChange: (String) -> Unit = {},
@@ -119,11 +128,16 @@ fun RoutineEditorScreen(
     onOneTimeChange: (Boolean) -> Unit,
     onTargetTimeEnabledChange: (Boolean) -> Unit,
     onTargetTimeChange: (Int, Int) -> Unit,
+    onToggleTargetDay: (Int) -> Unit = {},
+    onSetTargetDaysPreset: (List<Int>) -> Unit = {},
+    onStartReminderEnabledChange: (Boolean) -> Unit = {},
+    onStartReminderMinutesBeforeChange: (Int) -> Unit = {},
     onMoveSegment: (Int, Int) -> Unit,
     onDuplicateSegment: (Int) -> Unit,
     onDeleteSegment: (Int) -> Unit,
     onUpsertSegment: (RoutineSegment, Int?) -> Unit,
     onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
+    onUpdateCustomIcon: (iconId: String, label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit = { _, l, s, cb -> onSaveCustomIcon(l, s, cb) },
     onDeleteCustomIcon: (String) -> Unit,
     onImportCustomIconsJson: (String) -> Unit = {},
     onPreviewChime: (String) -> Unit,
@@ -132,6 +146,7 @@ fun RoutineEditorScreen(
     onDeleteRoutine: (() -> Unit)?
 ) {
     val sketch = LocalSketchbookColors.current
+    val accessible = AccessibleContrast.rememberUiColors()
     val haptics = LocalHapticFeedback.current
     val selectedPalette = RoutinePalettes.fromKey(state.themeKey)
     val selectedRoutineSwatch = PencilBox.fromKey(selectedPalette.defaultSegmentColorKey)
@@ -150,6 +165,7 @@ fun RoutineEditorScreen(
     var showSegmentSheet by remember { mutableStateOf(false) }
     var showRoutineIconPicker by remember { mutableStateOf(false) }
     var showSketchpadSheet by remember { mutableStateOf(false) }
+    var editingExistingIcon by remember { mutableStateOf<CustomSketchIcon?>(null) }
     var sketchpadTarget by remember { mutableStateOf(EditorSketchpadTarget.SEGMENT) }
     var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -625,6 +641,161 @@ fun RoutineEditorScreen(
                                         minute = state.targetMinute,
                                         onTimeChange = onTargetTimeChange
                                     )
+
+                                    if (!state.oneTime) {
+                                        SketchDivider(color = accessible.unselectedChipBorder.copy(alpha = 0.35f))
+
+                                        val normalizedDays = ScheduleDays.normalize(state.targetDays)
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = stringResource(id = R.string.scheduled_days_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = ScheduleDays.formatSummary(normalizedDays),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = accessible.accentText
+                                                )
+                                            }
+
+                                            // Quick presets
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                AccessibleChoicePill(
+                                                    label = "Every Day",
+                                                    selected = normalizedDays.isEmpty(),
+                                                    onClick = { onSetTargetDaysPreset(emptyList()) },
+                                                    modifier = Modifier.testTag("schedule_preset_daily")
+                                                )
+                                                AccessibleChoicePill(
+                                                    label = "Weekdays",
+                                                    selected = normalizedDays == ScheduleDays.WEEKDAYS,
+                                                    onClick = { onSetTargetDaysPreset(ScheduleDays.WEEKDAYS) },
+                                                    modifier = Modifier.testTag("schedule_preset_weekdays")
+                                                )
+                                                AccessibleChoicePill(
+                                                    label = "Weekends",
+                                                    selected = normalizedDays == ScheduleDays.WEEKENDS,
+                                                    onClick = { onSetTargetDaysPreset(ScheduleDays.WEEKENDS) },
+                                                    modifier = Modifier.testTag("schedule_preset_weekends")
+                                                )
+                                            }
+
+                                            // 7 WCAG-compliant >= 48dp 3-letter day chips in FlowRow
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                ScheduleDays.UI_ORDER.forEach { isoDay ->
+                                                    val isDaySelected = normalizedDays.isEmpty() || isoDay in normalizedDays
+                                                    AccessibleChoicePill(
+                                                        label = ScheduleDays.shortLabel(isoDay),
+                                                        selected = isDaySelected,
+                                                        onClick = { onToggleTargetDay(isoDay) },
+                                                        contentDesc = ScheduleDays.fullLabel(isoDay),
+                                                        modifier = Modifier.testTag("schedule_day_$isoDay")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    SketchDivider(color = accessible.unselectedChipBorder.copy(alpha = 0.35f))
+
+                                    // Section B: Calculated Start Time & Configurable Start-Time Reminder
+                                    val (recStartH, recStartM) = RoutineReminderCalculator.computeRecommendedStartClock(
+                                        targetHour = state.targetHour,
+                                        targetMinute = state.targetMinute,
+                                        totalDurationSeconds = state.totalDurationSeconds
+                                    )
+                                    val recStartText = RoutineReminderCalculator.formatClock12Hour(recStartH, recStartM)
+                                    val targetFinishText = RoutineReminderCalculator.formatClock12Hour(
+                                        state.targetHour,
+                                        state.targetMinute
+                                    )
+                                    val effectiveLead = if (state.startReminderMinutesBefore == Routine.USE_DEFAULT_REMINDER_MINUTES) {
+                                        defaultReminderLeadMinutes
+                                    } else {
+                                        state.startReminderMinutesBefore.coerceIn(0, 120)
+                                    }
+                                    val (remH, remM) = RoutineReminderCalculator.computeReminderClock(
+                                        targetHour = state.targetHour,
+                                        targetMinute = state.targetMinute,
+                                        totalDurationSeconds = state.totalDurationSeconds,
+                                        leadMinutes = effectiveLead
+                                    )
+                                    val reminderTimeText = RoutineReminderCalculator.formatClock12Hour(remH, remM)
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Start by $recStartText to finish by $targetFinishText (${TreeGrowthEngine.formatDurationHuman(state.totalDurationSeconds)})",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                            )
+                                        }
+
+                                        NotificationToggleRow(
+                                            title = stringResource(id = R.string.start_reminder_title),
+                                            subtitle = if (state.startReminderEnabled) {
+                                                if (effectiveLead == 0) {
+                                                    "Notifies at $reminderTimeText (at start time)"
+                                                } else {
+                                                    "Notifies at $reminderTimeText ($effectiveLead min early)"
+                                                }
+                                            } else {
+                                                "Get a reminder when it's time to begin"
+                                            },
+                                            checked = state.startReminderEnabled,
+                                            onCheckedChange = onStartReminderEnabledChange,
+                                            modifier = Modifier.testTag("start_reminder_switch")
+                                        )
+
+                                        AnimatedVisibility(visible = state.startReminderEnabled) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                AccessibleChoicePill(
+                                                    label = if (defaultReminderLeadMinutes == 0) {
+                                                        "Default (At start)"
+                                                    } else {
+                                                        "Default (${defaultReminderLeadMinutes}m)"
+                                                    },
+                                                    selected = state.startReminderMinutesBefore == Routine.USE_DEFAULT_REMINDER_MINUTES,
+                                                    onClick = {
+                                                        onStartReminderMinutesBeforeChange(Routine.USE_DEFAULT_REMINDER_MINUTES)
+                                                    },
+                                                    modifier = Modifier.testTag("routine_reminder_lead_default")
+                                                )
+                                                Routine.REMINDER_LEAD_OPTIONS.forEach { mins ->
+                                                    val label = if (mins == 0) "At start" else "${mins}m early"
+                                                    AccessibleChoicePill(
+                                                        label = label,
+                                                        selected = state.startReminderMinutesBefore == mins,
+                                                        onClick = { onStartReminderMinutesBeforeChange(mins) },
+                                                        modifier = Modifier.testTag("routine_reminder_lead_$mins")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -822,6 +993,12 @@ fun RoutineEditorScreen(
                         onIconChange(iconKey)
                     },
                     onOpenSketchpad = {
+                        editingExistingIcon = null
+                        sketchpadTarget = EditorSketchpadTarget.ROUTINE
+                        showSketchpadSheet = true
+                    },
+                    onEditCustomIcon = { icon ->
+                        editingExistingIcon = icon
                         sketchpadTarget = EditorSketchpadTarget.ROUTINE
                         showSketchpadSheet = true
                     },
@@ -850,6 +1027,12 @@ fun RoutineEditorScreen(
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
                 onOpenSketchpad = {
+                    editingExistingIcon = null
+                    sketchpadTarget = EditorSketchpadTarget.SEGMENT
+                    showSketchpadSheet = true
+                },
+                onEditCustomIcon = { icon ->
+                    editingExistingIcon = icon
                     sketchpadTarget = EditorSketchpadTarget.SEGMENT
                     showSketchpadSheet = true
                 },
@@ -866,18 +1049,52 @@ fun RoutineEditorScreen(
     }
 
     if (showSketchpadSheet) {
+        val editIcon = editingExistingIcon
         FullScreenSketchpadDialog(
-            onCancel = { showSketchpadSheet = false },
+            initialLabel = editIcon?.label.orEmpty(),
+            initialStrokesData = editIcon?.strokesData,
+            isEditingExisting = editIcon != null,
+            onCancel = {
+                showSketchpadSheet = false
+                editingExistingIcon = null
+            },
             onSaveDrawing = { label, strokesData ->
                 val target = sketchpadTarget
-                onSaveCustomIcon(label, strokesData) { saved ->
-                    if (target == EditorSketchpadTarget.ROUTINE) {
-                        onIconChange(saved.iconKey)
-                    } else {
-                        pendingDrawnIconKey = saved.iconKey
+                if (editIcon != null) {
+                    onUpdateCustomIcon(editIcon.id, label, strokesData) { saved ->
+                        if (target == EditorSketchpadTarget.ROUTINE) {
+                            onIconChange(saved.iconKey)
+                        } else {
+                            pendingDrawnIconKey = saved.iconKey
+                        }
+                    }
+                } else {
+                    onSaveCustomIcon(label, strokesData) { saved ->
+                        if (target == EditorSketchpadTarget.ROUTINE) {
+                            onIconChange(saved.iconKey)
+                        } else {
+                            pendingDrawnIconKey = saved.iconKey
+                        }
                     }
                 }
                 showSketchpadSheet = false
+                editingExistingIcon = null
+            },
+            onSaveAsCopy = if (editIcon != null) {
+                { label, strokesData ->
+                    val target = sketchpadTarget
+                    onSaveCustomIcon(label, strokesData) { saved ->
+                        if (target == EditorSketchpadTarget.ROUTINE) {
+                            onIconChange(saved.iconKey)
+                        } else {
+                            pendingDrawnIconKey = saved.iconKey
+                        }
+                    }
+                    showSketchpadSheet = false
+                    editingExistingIcon = null
+                }
+            } else {
+                null
             }
         )
     }

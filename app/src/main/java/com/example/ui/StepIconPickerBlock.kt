@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UploadFile
@@ -91,6 +92,7 @@ fun StepIconPickerBlock(
     customIcons: List<CustomSketchIcon>,
     onSelectIcon: (iconKey: String, suggestedLabel: String) -> Unit,
     onOpenSketchpad: () -> Unit,
+    onEditCustomIcon: ((CustomSketchIcon) -> Unit)? = null,
     onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
     onDeleteCustomIcon: (String) -> Unit,
     onImportCustomIconsJson: (String) -> Unit = {},
@@ -498,6 +500,7 @@ fun StepIconPickerBlock(
                         activeSwatch = activeSwatch,
                         showCustomTileActions = true,
                         onSelectIcon = onSelectIcon,
+                        onEditCustomIcon = onEditCustomIcon,
                         onDownloadCustomIcon = { custom ->
                             val safeName = custom.label
                                 .lowercase(Locale.US)
@@ -520,6 +523,7 @@ fun StepIconPickerBlock(
                     activeSwatch = activeSwatch,
                     showCustomTileActions = false,
                     onSelectIcon = onSelectIcon,
+                    onEditCustomIcon = null,
                     onDownloadCustomIcon = {},
                     onDeleteCustomIcon = onDeleteCustomIcon
                 )
@@ -676,13 +680,14 @@ private fun CustomAndBuiltInGrid(
     activeSwatch: PencilSwatch,
     showCustomTileActions: Boolean,
     onSelectIcon: (iconKey: String, suggestedLabel: String) -> Unit,
+    onEditCustomIcon: ((CustomSketchIcon) -> Unit)? = null,
     onDownloadCustomIcon: (CustomSketchIcon) -> Unit,
     onDeleteCustomIcon: (String) -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = if (showCustomTileActions) 104.dp else 80.dp),
+        columns = GridCells.Adaptive(minSize = if (showCustomTileActions) 112.dp else 80.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
@@ -734,19 +739,37 @@ private fun CustomAndBuiltInGrid(
                     )
                 }
                 if (showCustomTileActions) {
-                    IconButton(
-                        onClick = debouncedClick { onDownloadCustomIcon(custom) },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .size(48.dp)
-                            .testTag("download_custom_icon_${custom.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Download ${custom.label}",
-                            tint = PencilBox.Sky.stroke,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    val isVector = !CustomIconImageCodec.isImageIconData(custom.strokesData)
+                    if (isVector && onEditCustomIcon != null) {
+                        IconButton(
+                            onClick = debouncedClick { onEditCustomIcon(custom) },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(48.dp)
+                                .testTag("edit_custom_icon_${custom.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit ${custom.label}",
+                                tint = PencilBox.Sky.stroke,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = debouncedClick { onDownloadCustomIcon(custom) },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(48.dp)
+                                .testTag("download_custom_icon_${custom.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Download ${custom.label}",
+                                tint = PencilBox.Sky.stroke,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = debouncedClick { onDeleteCustomIcon(custom.id) },

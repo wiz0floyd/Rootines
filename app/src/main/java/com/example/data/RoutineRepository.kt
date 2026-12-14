@@ -2645,6 +2645,7 @@ class RoutineRepository(
                 strokesData = validatedStrokes
             )
             val deleteEntryId = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, docId)
+            val existedInVault = vaultStateFlow.value?.customIcons?.any { it.id == docId } == true
             val writeGen = writeGenCounter.incrementAndGet()
             iconWriteGenerations[docId] = writeGen
             mutateVault(uid) { vault ->
@@ -2671,13 +2672,33 @@ class RoutineRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            if (docId in knownIconIds) {
+            if (docId in knownIconIds || existedInVault) {
                 trackBackgroundSync(
                     uid = uid,
                     task = docRef.update(updatePayload),
                     operationType = OperationType.UPDATE,
                     path = docPath,
                     onSuccess = {
+                        if (iconWriteGenerations[docId] == writeGen) {
+                            mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
+                        }
+                    },
+                    onNotFoundFallback = {
+                        val createBatch = db.batch()
+                        createBatch.set(docRef, createPayload)
+                        createBatch.update(
+                            hhRef,
+                            mapOf(
+                                "iconIds" to FieldValue.arrayUnion(docId),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        if (deleteEntryId in knownDeleteRegisterIds) {
+                            createBatch.delete(hhRef.collection("deleteRegister").document(deleteEntryId))
+                            knownDeleteRegisterIds.remove(deleteEntryId)
+                        }
+                        knownIconIds.add(docId)
+                        createBatch.commit().await()
                         if (iconWriteGenerations[docId] == writeGen) {
                             mutateVault(uid) { v -> v.copy(pendingIconUpserts = v.pendingIconUpserts - docId) }
                         }

@@ -7,6 +7,7 @@ import com.example.audio.ChimeCue
 import com.example.data.Routine
 import com.example.data.RoutineSegment
 import com.example.data.RoutineStore
+import com.example.data.ScheduleDays
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,9 @@ data class RoutineEditorState(
     val targetTimeEnabled: Boolean = false,
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
+    val targetDays: List<Int> = emptyList(),
+    val startReminderEnabled: Boolean = false,
+    val startReminderMinutesBefore: Int = Routine.USE_DEFAULT_REMINDER_MINUTES,
     val sortOrder: Int = 0,
     val oneTime: Boolean = false,
     val assignedChildIds: List<String> = emptyList(),
@@ -82,6 +86,9 @@ class RoutineEditorViewModel(
             targetTimeEnabled = false,
             targetHour = 8,
             targetMinute = 0,
+            targetDays = emptyList(),
+            startReminderEnabled = false,
+            startReminderMinutesBefore = Routine.USE_DEFAULT_REMINDER_MINUTES,
             sortOrder = nextSortOrder.coerceIn(0, 1000),
             oneTime = false,
             assignedChildIds = defaultAssignedChildIds.distinct(),
@@ -106,6 +113,9 @@ class RoutineEditorViewModel(
             targetTimeEnabled = template.targetTimeEnabled,
             targetHour = template.targetHour,
             targetMinute = template.targetMinute,
+            targetDays = emptyList(),
+            startReminderEnabled = template.startReminderEnabled,
+            startReminderMinutesBefore = template.startReminderMinutesBefore,
             sortOrder = nextSortOrder.coerceIn(0, 1000),
             oneTime = true,
             assignedChildIds = defaultAssignedChildIds.distinct(),
@@ -132,6 +142,9 @@ class RoutineEditorViewModel(
             targetTimeEnabled = routine.targetTimeEnabled,
             targetHour = routine.targetHour,
             targetMinute = routine.targetMinute,
+            targetDays = ScheduleDays.normalize(routine.targetDays),
+            startReminderEnabled = routine.startReminderEnabled,
+            startReminderMinutesBefore = routine.startReminderMinutesBefore,
             sortOrder = routine.sortOrder,
             oneTime = routine.oneTime,
             assignedChildIds = routine.assignedChildIds.distinct(),
@@ -165,6 +178,43 @@ class RoutineEditorViewModel(
             it.copy(
                 targetHour = hour.coerceIn(0, 23),
                 targetMinute = minute.coerceIn(0, 59)
+            )
+        }
+    }
+
+    fun toggleTargetDay(isoDay: Int) {
+        if (isoDay !in ScheduleDays.MONDAY..ScheduleDays.SUNDAY) return
+        _state.update { current ->
+            val activeSet = if (current.targetDays.isEmpty()) {
+                (ScheduleDays.MONDAY..ScheduleDays.SUNDAY).toMutableList()
+            } else {
+                current.targetDays.toMutableList()
+            }
+            if (isoDay in activeSet) {
+                // Keep at least one day selected; deselecting the last day reverts to Every Day
+                if (activeSet.size <= 1) {
+                    return@update current.copy(targetDays = emptyList())
+                }
+                activeSet.remove(isoDay)
+            } else {
+                activeSet.add(isoDay)
+            }
+            current.copy(targetDays = ScheduleDays.normalize(activeSet))
+        }
+    }
+
+    fun setTargetDaysPreset(days: List<Int>) {
+        _state.update { it.copy(targetDays = ScheduleDays.normalize(days)) }
+    }
+
+    fun updateStartReminderEnabled(enabled: Boolean) {
+        _state.update { it.copy(startReminderEnabled = enabled) }
+    }
+
+    fun updateStartReminderMinutesBefore(minutes: Int) {
+        _state.update {
+            it.copy(
+                startReminderMinutesBefore = minutes.coerceIn(Routine.USE_DEFAULT_REMINDER_MINUTES, 120)
             )
         }
     }
@@ -335,6 +385,9 @@ class RoutineEditorViewModel(
                 targetTimeEnabled = current.targetTimeEnabled,
                 targetHour = current.targetHour,
                 targetMinute = current.targetMinute,
+                targetDays = emptyList(),
+                startReminderEnabled = current.startReminderEnabled,
+                startReminderMinutesBefore = current.startReminderMinutesBefore,
                 sortOrder = current.sortOrder,
                 oneTime = true,
                 assignedChildIds = current.assignedChildIds,
@@ -354,6 +407,9 @@ class RoutineEditorViewModel(
             targetTimeEnabled = current.targetTimeEnabled,
             targetHour = current.targetHour,
             targetMinute = current.targetMinute,
+            targetDays = if (current.oneTime) emptyList() else ScheduleDays.normalize(current.targetDays),
+            startReminderEnabled = current.startReminderEnabled,
+            startReminderMinutesBefore = current.startReminderMinutesBefore,
             sortOrder = current.sortOrder,
             oneTime = current.oneTime,
             assignedChildIds = current.assignedChildIds,

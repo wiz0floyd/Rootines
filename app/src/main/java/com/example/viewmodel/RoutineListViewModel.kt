@@ -205,6 +205,29 @@ class RoutineListViewModel(
             initialValue = UiState.Loading
         )
 
+    val customIconUsageCounts: StateFlow<Map<String, Int>> = routinesState
+        .map { state ->
+            val routines = (state as? UiState.Success)?.data ?: return@map emptyMap()
+            val counts = mutableMapOf<String, Int>()
+            routines.forEach { routine ->
+                val routineKey = routine.resolvedIconKey()
+                if (CustomSketchIcon.isCustomIconKey(routineKey)) {
+                    counts[routineKey] = (counts[routineKey] ?: 0) + 1
+                }
+                routine.segments.forEach { seg ->
+                    if (CustomSketchIcon.isCustomIconKey(seg.iconKey)) {
+                        counts[seg.iconKey] = (counts[seg.iconKey] ?: 0) + 1
+                    }
+                }
+            }
+            counts
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyMap()
+        )
+
     val treeGrowthState: StateFlow<TreeGrowthState> =
         combine(selectedChild, routinesState) { child, state ->
             if (child != null) {
@@ -468,6 +491,47 @@ class RoutineListViewModel(
                 _actionMessage.value = "Could not save custom icon. Please try again."
             }
         }
+    }
+
+    fun updateCustomIcon(
+        iconId: String,
+        label: String,
+        strokesData: String,
+        onSaved: (CustomSketchIcon) -> Unit = {}
+    ) {
+        if (iconId.isBlank()) {
+            saveCustomIcon(label, strokesData, onSaved)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.saveCustomIcon(
+                currentUserId,
+                CustomSketchIcon(
+                    id = iconId,
+                    userId = currentUserId,
+                    label = label.trim().take(30).ifBlank { "My Drawing" },
+                    strokesData = strokesData
+                )
+            )
+            if (res.isSuccess) {
+                val saved = res.getOrThrow()
+                onSaved(saved)
+                _actionMessage.value = "Updated \"${saved.label}\"!"
+            } else {
+                _actionMessage.value = "Could not update drawing. Please try again."
+            }
+        }
+    }
+
+    fun duplicateCustomIcon(icon: CustomSketchIcon) {
+        val base = icon.label.trim().ifBlank { "My Drawing" }
+        val suffix = " (Copy)"
+        val copyLabel = if (base.length + suffix.length <= 30) {
+            "$base$suffix"
+        } else {
+            "${base.take(30 - suffix.length).trimEnd()}$suffix"
+        }
+        saveCustomIcon(label = copyLabel, strokesData = icon.strokesData)
     }
 
     fun deleteCustomIcon(iconId: String) {

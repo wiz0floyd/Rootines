@@ -350,4 +350,8 @@ class TimerViewModel(
     fun stopAllRoutines(clearRemoteLiveSession: Boolean = true) {
         controller.stopAllRoutines(clearRemoteLiveSession = clearRemoteLiveSession)
     }
+
+    fun onNotificationSettingsChanged() {
+        controller.onNotificationSettingsChanged()
+    }
 }

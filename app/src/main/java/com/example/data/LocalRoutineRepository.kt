@@ -167,6 +167,12 @@ class LocalRoutineRepository(
             userId = LOCAL_USER_ID,
             title = title,
             iconKey = routine.resolvedIconKey(),
+            targetDays = ScheduleDays.normalize(routine.targetDays),
+            startReminderEnabled = routine.startReminderEnabled,
+            startReminderMinutesBefore = routine.startReminderMinutesBefore.coerceIn(
+                Routine.USE_DEFAULT_REMINDER_MINUTES,
+                120
+            ),
             assignedChildIds = routine.assignedChildIds.distinct().take(20),
             onTimeCompletions = 0,
             totalCompletions = 0,
@@ -193,6 +199,12 @@ class LocalRoutineRepository(
                         targetTimeEnabled = routine.targetTimeEnabled,
                         targetHour = routine.targetHour.coerceIn(0, 23),
                         targetMinute = routine.targetMinute.coerceIn(0, 59),
+                        targetDays = ScheduleDays.normalize(routine.targetDays),
+                        startReminderEnabled = routine.startReminderEnabled,
+                        startReminderMinutesBefore = routine.startReminderMinutesBefore.coerceIn(
+                            Routine.USE_DEFAULT_REMINDER_MINUTES,
+                            120
+                        ),
                         sortOrder = routine.sortOrder.coerceIn(0, 1000),
                         oneTime = routine.oneTime,
                         assignedChildIds = routine.assignedChildIds.distinct().take(20),

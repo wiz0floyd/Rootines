@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,7 +37,9 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
@@ -47,6 +50,8 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -103,6 +108,8 @@ import com.example.data.SyncCheckReport
 import com.example.data.SyncLogEntry
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
+import com.example.timer.NotificationSettings
+import com.example.ui.theme.AccessibleContrast
 import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.MiniPencilProgressBar
@@ -151,11 +158,19 @@ fun RoutineHomeScreen(
     userEmail: String?,
     isDarkTheme: Boolean,
     isChristmasTheme: Boolean = false,
+    notificationSettings: NotificationSettings = NotificationSettings(),
+    hasNotificationPermission: Boolean = true,
+    canScheduleExactAlarms: Boolean = true,
     actionMessage: String?,
     onClearMessage: () -> Unit,
     onShowMessage: (String) -> Unit,
     onToggleTheme: () -> Unit,
     onToggleChristmasTheme: () -> Unit = {},
+    onUpdateNotificationSettings: ((NotificationSettings) -> NotificationSettings) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenExactAlarmSettings: () -> Unit = {},
+    onOpenSystemNotificationSettings: () -> Unit = {},
+    onOpenDrawingSpace: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onRunSyncCheck: () -> Unit = {},
     onRestartSyncListeners: () -> Unit = {},
@@ -194,6 +209,7 @@ fun RoutineHomeScreen(
 
     var showSyncBackupSheet by remember { mutableStateOf(false) }
     var showSyncDiagnosticsSheet by remember { mutableStateOf(false) }
+    var showNotificationSettingsSheet by remember { mutableStateOf(false) }
     var pendingLogDumpToSave by remember { mutableStateOf<String?>(null) }
     var showTreeGardenSheet by remember { mutableStateOf(false) }
     var showOneTimeStarterSheet by remember { mutableStateOf(false) }
@@ -350,23 +366,25 @@ fun RoutineHomeScreen(
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SketchIconBadge(
                                 icon = Icons.Rounded.Park,
                                 contentDescription = null,
                                 swatch = PencilBox.Mint,
-                                size = 42.dp,
-                                iconSize = 24.dp
+                                size = 36.dp,
+                                iconSize = 20.dp
                             )
                             Text(
                                 text = stringResource(id = R.string.app_name),
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1
                             )
                         }
                     },
                     actions = {
+                        val accessible = AccessibleContrast.rememberUiColors()
                         SketchIconButton(
                             onClick = onToggleChristmasTheme,
                             icon = Icons.Rounded.AcUnit,
@@ -378,6 +396,9 @@ fun RoutineHomeScreen(
                             tint = if (isChristmasTheme) sketch.hollyRed else sketch.barkBrown,
                             ringColor = if (isChristmasTheme) sketch.hollyRed else sketch.barkBrown,
                             washColor = if (isChristmasTheme) sketch.hollyRed else PencilBox.Sky.fill,
+                            buttonSize = 48.dp,
+                            ringSize = 40.dp,
+                            iconSize = 21.dp,
                             modifier = Modifier.testTag("toggle_christmas_theme_button")
                         )
                         SketchIconButton(
@@ -391,7 +412,38 @@ fun RoutineHomeScreen(
                             tint = if (isDarkTheme) sketch.starGold else sketch.barkBrown,
                             ringColor = if (isDarkTheme) sketch.starGold else sketch.barkBrown,
                             washColor = if (isDarkTheme) sketch.starGold else PencilBox.Gold.fill,
+                            buttonSize = 48.dp,
+                            ringSize = 40.dp,
+                            iconSize = 21.dp,
                             modifier = Modifier.testTag("toggle_theme_button")
+                        )
+                        SketchIconButton(
+                            onClick = { showNotificationSettingsSheet = true },
+                            icon = if (notificationSettings.allNotificationsEnabled) {
+                                Icons.Rounded.Notifications
+                            } else {
+                                Icons.Rounded.NotificationsOff
+                            },
+                            contentDescription = if (notificationSettings.allNotificationsEnabled) {
+                                stringResource(id = R.string.notification_settings_cd)
+                            } else {
+                                "${stringResource(id = R.string.notification_settings_cd)} (muted)"
+                            },
+                            tint = if (notificationSettings.allNotificationsEnabled) {
+                                accessible.accentIcon
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            ringColor = if (notificationSettings.allNotificationsEnabled) {
+                                accessible.cardBorder
+                            } else {
+                                accessible.unselectedChipBorder
+                            },
+                            washColor = PencilBox.Lavender.fill,
+                            buttonSize = 48.dp,
+                            ringSize = 40.dp,
+                            iconSize = 21.dp,
+                            modifier = Modifier.testTag("notification_settings_button")
                         )
                         val effectiveSyncState = if (isManualSyncing) CloudSyncState.SYNCING else syncStatus.state
                         val syncIcon = when {
@@ -422,6 +474,9 @@ fun RoutineHomeScreen(
                             tint = if (isCloudMode) syncSwatch.stroke else sketch.barkBrown,
                             ringColor = if (isCloudMode) syncSwatch.stroke else sketch.barkBrown,
                             washColor = syncSwatch.fill,
+                            buttonSize = 48.dp,
+                            ringSize = 40.dp,
+                            iconSize = 21.dp,
                             modifier = Modifier.testTag("sync_backup_button")
                         )
                     }
@@ -583,6 +638,63 @@ fun RoutineHomeScreen(
                                 )
                             }
 
+                            item(key = "drawing_space_bar") {
+                                val accessible = AccessibleContrast.rememberUiColors()
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 52.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .debouncedClickable(onClick = onOpenDrawingSpace)
+                                        .pencilBorder(
+                                            color = accessible.cardBorder,
+                                            cornerRadius = 20.dp,
+                                            strokeWidth = 1.8.dp,
+                                            seed = 5.3f
+                                        )
+                                        .testTag("open_drawing_space_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Brush,
+                                            contentDescription = null,
+                                            tint = accessible.accentIcon,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (customIconsByKey.isNotEmpty()) {
+                                                    "${stringResource(id = R.string.drawing_space_title)} (${customIconsByKey.size})"
+                                                } else {
+                                                    stringResource(id = R.string.drawing_space_title)
+                                                },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(id = R.string.drawing_space_subtitle),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             item(key = "section_header") {
                                 Row(
                                     modifier = Modifier
@@ -711,6 +823,9 @@ fun RoutineHomeScreen(
                                         onStart = {
                                             if (!routine.targetTimeEnabled) {
                                                 onStartRoutine(routine, null)
+                                            } else if (!routine.oneTime && !routine.isScheduledToday()) {
+                                                // Off-day start skips enforcing the scheduled clock deadline (AC-DW5)
+                                                onStartRoutine(routine, null)
                                             } else {
                                                 val scheduled = todayTargetEpochMillis(
                                                     routine.targetHour,
@@ -773,6 +888,9 @@ fun RoutineHomeScreen(
                                         modifier = Modifier.animateItem(),
                                         onStart = {
                                             if (!routine.targetTimeEnabled) {
+                                                onStartRoutine(routine, null)
+                                            } else if (!routine.oneTime && !routine.isScheduledToday()) {
+                                                // Off-day start skips enforcing the scheduled clock deadline (AC-DW5)
                                                 onStartRoutine(routine, null)
                                             } else {
                                                 val scheduled = todayTargetEpochMillis(
@@ -932,9 +1050,29 @@ fun RoutineHomeScreen(
                 onImportCustomIconsClick = {
                     importCustomIconsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
+                onOpenDrawingSpace = onOpenDrawingSpace,
                 onSignedInFromLocal = onSignedInFromLocal,
                 onSignOut = onSignOut,
                 onDismiss = { showSyncBackupSheet = false }
+            )
+        }
+    }
+
+    if (showNotificationSettingsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showNotificationSettingsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            NotificationSettingsSheetContent(
+                settings = notificationSettings,
+                routines = routineList,
+                hasNotificationPermission = hasNotificationPermission,
+                canScheduleExactAlarms = canScheduleExactAlarms,
+                onUpdateSettings = onUpdateNotificationSettings,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                onOpenSystemNotificationSettings = onOpenSystemNotificationSettings
             )
         }
     }
@@ -1562,10 +1700,15 @@ private fun RoutineCard(
                     tint = palette.stroke
                 )
                 if (routine.targetTimeEnabled) {
+                    val daysSuffix = if (!routine.oneTime && routine.targetDays.isNotEmpty()) {
+                        " · ${routine.formattedTargetDays()}"
+                    } else {
+                        ""
+                    }
                     InfoPill(
-                        icon = Icons.Rounded.Schedule,
-                        text = "By ${routine.formattedTargetTime()}",
-                        tint = palette.stroke
+                        icon = if (routine.startReminderEnabled) Icons.Rounded.Notifications else Icons.Rounded.Schedule,
+                        text = "By ${routine.formattedTargetTime()}$daysSuffix",
+                        tint = if (sketch.isDark) palette.accent else palette.stroke
                     )
                 }
                 if (routine.flexibleSegmentCount > 0) {

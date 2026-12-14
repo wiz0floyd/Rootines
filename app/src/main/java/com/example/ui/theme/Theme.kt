@@ -50,7 +50,7 @@ val LocalSketchbookColors = staticCompositionLocalOf {
     )
 }
 
-private val LightColorScheme = lightColorScheme(
+internal val LightColorScheme = lightColorScheme(
     primary = ForestLeafLight,
     onPrimary = Color(0xFFFFFDF7),
     primaryContainer = ForestLeafContainerLight,
@@ -77,7 +77,7 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF5A1610)
 )
 
-private val DarkColorScheme = darkColorScheme(
+internal val DarkColorScheme = darkColorScheme(
     primary = MoonlitLeafDark,
     onPrimary = Color(0xFF0E2914),
     primaryContainer = MoonlitLeafContainerDark,
@@ -104,7 +104,7 @@ private val DarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD5)
 )
 
-private val ChristmasLightColorScheme = lightColorScheme(
+internal val ChristmasLightColorScheme = lightColorScheme(
     primary = XmasPineLight,
     onPrimary = Color(0xFFFFFDF9),
     primaryContainer = XmasPineContainerLight,
@@ -131,7 +131,7 @@ private val ChristmasLightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF5C1515)
 )
 
-private val ChristmasDarkColorScheme = darkColorScheme(
+internal val ChristmasDarkColorScheme = darkColorScheme(
     primary = XmasPineDark,
     onPrimary = Color(0xFF0A2917),
     primaryContainer = XmasPineContainerDark,

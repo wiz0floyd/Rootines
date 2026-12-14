@@ -58,6 +58,12 @@ object FirestorePayloadCodec {
             "targetTimeEnabled" to routine.targetTimeEnabled,
             "targetHour" to routine.targetHour.coerceIn(0, 23),
             "targetMinute" to routine.targetMinute.coerceIn(0, 59),
+            "targetDays" to ScheduleDays.normalize(routine.targetDays),
+            "startReminderEnabled" to routine.startReminderEnabled,
+            "startReminderMinutesBefore" to routine.startReminderMinutesBefore.coerceIn(
+                Routine.USE_DEFAULT_REMINDER_MINUTES,
+                120
+            ),
             "sortOrder" to routine.sortOrder.coerceIn(0, 1000),
             "oneTime" to routine.oneTime,
             "assignedChildIds" to routine.assignedChildIds.distinct().take(20),
@@ -84,6 +90,12 @@ object FirestorePayloadCodec {
             "targetTimeEnabled" to routine.targetTimeEnabled,
             "targetHour" to routine.targetHour.coerceIn(0, 23),
             "targetMinute" to routine.targetMinute.coerceIn(0, 59),
+            "targetDays" to ScheduleDays.normalize(routine.targetDays),
+            "startReminderEnabled" to routine.startReminderEnabled,
+            "startReminderMinutesBefore" to routine.startReminderMinutesBefore.coerceIn(
+                Routine.USE_DEFAULT_REMINDER_MINUTES,
+                120
+            ),
             "sortOrder" to routine.sortOrder.coerceIn(0, 1000),
             "oneTime" to routine.oneTime,
             "assignedChildIds" to routine.assignedChildIds.distinct().take(20),
@@ -207,6 +219,12 @@ object FirestorePayloadCodec {
             "targetTimeEnabled" to session.routine.targetTimeEnabled,
             "targetHour" to session.routine.targetHour.coerceIn(0, 23),
             "targetMinute" to session.routine.targetMinute.coerceIn(0, 59),
+            "targetDays" to ScheduleDays.normalize(session.routine.targetDays),
+            "startReminderEnabled" to session.routine.startReminderEnabled,
+            "startReminderMinutesBefore" to session.routine.startReminderMinutesBefore.coerceIn(
+                Routine.USE_DEFAULT_REMINDER_MINUTES,
+                120
+            ),
             "oneTime" to session.routine.oneTime,
             "segments" to safeSegments
         )
@@ -289,6 +307,9 @@ object FirestorePayloadCodec {
         }
         if (segments.isEmpty()) return null
 
+        val rawTargetDays = (routineRaw["targetDays"] as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toInt() }
+            .orEmpty()
         val routine = Routine(
             id = (routineRaw["id"] as? String).orEmpty(),
             title = (routineRaw["title"] as? String).orEmpty().ifBlank { "Routine" },
@@ -297,6 +318,10 @@ object FirestorePayloadCodec {
             targetTimeEnabled = (routineRaw["targetTimeEnabled"] as? Boolean) ?: false,
             targetHour = ((routineRaw["targetHour"] as? Number)?.toInt() ?: 8).coerceIn(0, 23),
             targetMinute = ((routineRaw["targetMinute"] as? Number)?.toInt() ?: 0).coerceIn(0, 59),
+            targetDays = ScheduleDays.normalize(rawTargetDays),
+            startReminderEnabled = (routineRaw["startReminderEnabled"] as? Boolean) ?: false,
+            startReminderMinutesBefore = ((routineRaw["startReminderMinutesBefore"] as? Number)?.toInt()
+                ?: Routine.USE_DEFAULT_REMINDER_MINUTES).coerceIn(Routine.USE_DEFAULT_REMINDER_MINUTES, 120),
             oneTime = (routineRaw["oneTime"] as? Boolean) ?: false,
             segments = segments
         )

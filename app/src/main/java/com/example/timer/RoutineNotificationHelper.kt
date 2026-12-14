@@ -30,13 +30,21 @@ object RoutineNotificationHelper {
 
     const val CHANNEL_ACTIVE_TIMER = "rootines_active_timer"
     const val CHANNEL_ROUTINE_COMPLETE = "rootines_routine_complete"
+    const val CHANNEL_START_REMINDERS = "rootines_start_reminders"
+    const val CHANNEL_STEP_OVERTIME = "rootines_step_overtime"
 
     const val ACTIVE_NOTIFICATION_ID = 4101
     const val COMPLETE_NOTIFICATION_ID = 4102
+    const val STEP_OVERTIME_NOTIFICATION_ID = 4103
+    private const val START_REMINDER_NOTIFICATION_BASE_ID = 5000
 
     const val EXTRA_OPEN_ACTIVE_TIMER = "com.example.extra.OPEN_ACTIVE_TIMER"
+    const val EXTRA_START_ROUTINE_ID = "com.example.extra.START_ROUTINE_ID"
     const val ACTION_MARK_DONE = "com.example.action.MARK_DONE"
     const val ACTION_TOGGLE_PAUSE = "com.example.action.TOGGLE_PAUSE"
+
+    fun reminderNotificationIdFor(routineId: String): Int =
+        START_REMINDER_NOTIFICATION_BASE_ID + (routineId.hashCode() and 0x0FFF)
 
     private const val PROGRESS_MAX = 1000
 
@@ -69,6 +77,30 @@ object RoutineNotificationHelper {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(completeChannel)
+        }
+
+        if (nm.getNotificationChannel(CHANNEL_START_REMINDERS) == null) {
+            val remindersChannel = NotificationChannel(
+                CHANNEL_START_REMINDERS,
+                context.getString(R.string.notif_channel_reminders_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notif_channel_reminders_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(remindersChannel)
+        }
+
+        if (nm.getNotificationChannel(CHANNEL_STEP_OVERTIME) == null) {
+            val overtimeChannel = NotificationChannel(
+                CHANNEL_STEP_OVERTIME,
+                context.getString(R.string.notif_channel_overtime_name),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = context.getString(R.string.notif_channel_overtime_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(overtimeChannel)
         }
     }
 
@@ -142,23 +174,28 @@ object RoutineNotificationHelper {
         }
 
         if (Build.VERSION.SDK_INT >= 36) {
-            return buildApi36LiveUpdateNotification(
-                context = context,
-                contentTitle = contentTitle,
-                contentText = contentText,
-                shortChipText = shortChipText,
-                progress = progress,
-                accentColorInt = accentColorInt,
-                isRunning = state.isRunning,
-                isOvertime = state.isOvertime,
-                chronometerBase = chronometerBase,
-                openAppPendingIntent = openAppPendingIntent,
-                doneLabel = doneLabel,
-                donePendingIntent = donePendingIntent,
-                pauseResumeLabel = pauseResumeLabel,
-                pauseResumeIconRes = pauseResumeIconRes,
-                togglePausePendingIntent = togglePausePendingIntent
-            )
+            try {
+                return buildApi36LiveUpdateNotification(
+                    context = context,
+                    contentTitle = contentTitle,
+                    contentText = contentText,
+                    shortChipText = shortChipText,
+                    progress = progress,
+                    accentColorInt = accentColorInt,
+                    isRunning = state.isRunning,
+                    isOvertime = state.isOvertime,
+                    chronometerBase = chronometerBase,
+                    openAppPendingIntent = openAppPendingIntent,
+                    doneLabel = doneLabel,
+                    donePendingIntent = donePendingIntent,
+                    pauseResumeLabel = pauseResumeLabel,
+                    pauseResumeIconRes = pauseResumeIconRes,
+                    togglePausePendingIntent = togglePausePendingIntent
+                )
+            } catch (_: Throwable) {
+                // Fall back cleanly to standard NotificationCompat.Builder when API 36 promoted-ongoing
+                // APIs are unavailable on an early/OEM build or Robolectric shadow.
+            }
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE_TIMER)
@@ -254,6 +291,10 @@ object RoutineNotificationHelper {
         segmentEndEpochMillis: Long,
         otherActiveCount: Int = 0
     ) {
+        if (!NotificationSettingsStore.current(context).canShowActiveTimer) {
+            cancelActiveNotification(context)
+            return
+        }
         if (!canPostNotifications(context)) return
         if (state.routine == null || state.isFinished) {
             cancelActiveNotification(context)
@@ -279,6 +320,7 @@ object RoutineNotificationHelper {
         finishedOnTime: Boolean,
         childName: String? = null
     ) {
+        if (!NotificationSettingsStore.current(context).canShowCompletion) return
         if (!canPostNotifications(context)) return
         ensureChannels(context)
         val openIntent = PendingIntent.getActivity(
@@ -306,6 +348,99 @@ object RoutineNotificationHelper {
             .setContentIntent(openIntent)
             .build()
         NotificationManagerCompat.from(context).notify(COMPLETE_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun postStepOvertimeNotification(
+        context: Context,
+        stepTitle: String,
+        routineTitle: String,
+        childName: String? = null
+    ) {
+        if (!NotificationSettingsStore.current(context).canShowStepOvertime) return
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+        val openTimerIntent = createOpenTimerPendingIntent(context)
+        val childPrefix = childName?.trim()?.takeIf { it.isNotEmpty() && it != "Kiddo" }?.let { "$it · " } ?: ""
+        val notification = NotificationCompat.Builder(context, CHANNEL_STEP_OVERTIME)
+            .setSmallIcon(R.drawable.ic_notif_rootines)
+            .setContentTitle("$childPrefix$stepTitle is in overtime")
+            .setContentText("$routineTitle · Tap All Done when ready to move on.")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openTimerIntent)
+            .build()
+        NotificationManagerCompat.from(context).notify(STEP_OVERTIME_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun postStartReminderNotification(
+        context: Context,
+        routineId: String,
+        routineTitle: String,
+        recommendedStartMillis: Long,
+        targetFinishMillis: Long,
+        leadMinutes: Int
+    ) {
+        if (!NotificationSettingsStore.current(context).canShowStartReminders) return
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val timeFmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+        val startStr = if (recommendedStartMillis > 0L) timeFmt.format(java.util.Date(recommendedStartMillis)) else ""
+        val finishStr = if (targetFinishMillis > 0L) timeFmt.format(java.util.Date(targetFinishMillis)) else ""
+
+        val title = if (leadMinutes > 0) {
+            "$routineTitle starts in $leadMinutes min"
+        } else {
+            "Time to start $routineTitle"
+        }
+        val body = when {
+            startStr.isNotEmpty() && finishStr.isNotEmpty() ->
+                "Start by $startStr to finish on time by $finishStr."
+            finishStr.isNotEmpty() ->
+                "Start soon to finish on time by $finishStr."
+            else ->
+                "Tap Start Now to begin your routine on schedule."
+        }
+
+        val notifId = reminderNotificationIdFor(routineId)
+        val openHomeIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val startNowPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId + 10_000,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_START_ROUTINE_ID, routineId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_START_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notif_rootines)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openHomeIntent)
+            .addAction(
+                R.drawable.ic_notif_play,
+                context.getString(R.string.notif_action_start_now),
+                startNowPendingIntent
+            )
+            .build()
+        NotificationManagerCompat.from(context).notify(notifId, notification)
     }
 
     private fun computeProgress0To1000(state: ActiveTimerUiState): Int {

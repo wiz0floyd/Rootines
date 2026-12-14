@@ -122,6 +122,26 @@ class ActiveTimerController private constructor(
             }
         }
 
+    fun isRoutineCurrentlyRunning(routineId: String): Boolean {
+        if (routineId.isBlank()) return false
+        val focused = _uiState.value
+        if (focused.routine?.id == routineId && !focused.isFinished) return true
+        return childSlots.values.any { slot ->
+            slot.uiState.routine?.id == routineId && !slot.uiState.isFinished
+        }
+    }
+
+    fun onNotificationSettingsChanged() {
+        val state = _uiState.value
+        val hasActive = state.routine != null && !state.isFinished
+        if (!NotificationSettingsStore.current(appContext).canShowActiveTimer) {
+            RoutineTimerService.stop(appContext)
+            RoutineNotificationHelper.cancelActiveNotification(appContext)
+        } else if (hasActive) {
+            RoutineTimerService.startOrUpdate(appContext)
+        }
+    }
+
     fun bindStore(
         store: RoutineStore,
         ownerId: String,
@@ -1811,6 +1831,12 @@ class ActiveTimerController private constructor(
                         } else if (slot.overtimeChimePlayedSegmentId != bgSeg.segmentId) {
                             slot.overtimeChimePlayedSegmentId = bgSeg.segmentId
                             audioEngine.playOvertimeStartChime()
+                            RoutineNotificationHelper.postStepOvertimeNotification(
+                                context = appContext,
+                                stepTitle = bgSeg.title,
+                                routineTitle = bgRoutine.title,
+                                childName = slotState.childName
+                            )
                             backgroundNeedsPersist = true
                         }
                     }
@@ -1882,6 +1908,12 @@ class ActiveTimerController private constructor(
                             if (overtimeChimePlayedSegmentId != currentSeg.segmentId) {
                                 overtimeChimePlayedSegmentId = currentSeg.segmentId
                                 audioEngine.playOvertimeStartChime()
+                                RoutineNotificationHelper.postStepOvertimeNotification(
+                                    context = appContext,
+                                    stepTitle = currentSeg.title,
+                                    routineTitle = routine.title,
+                                    childName = state.childName
+                                )
                                 overtimeBanner = createBanner(
                                     message = "Time's up for ${currentSeg.title} — tap All Done when ready!",
                                     kind = FeedbackKind.OVERTIME_STARTED

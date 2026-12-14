@@ -973,5 +973,37 @@ test("DeleteRegister re-delete by newly joined partner atomically repairs member
   }
 });
 
+test("Household routine allows valid targetDays and startReminder fields and rejects invalid values", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await seedHouseholdWithData(alice);
+
+  const routineRef = alice.collection("households").doc(HH_ID).collection("routines").doc(ROUTINE_1);
+  await assertSucceeds(
+    routineRef.update({
+      targetDays: [1, 2, 3, 4, 5],
+      startReminderEnabled: true,
+      startReminderMinutesBefore: 10,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Reject out-of-range day (> 7)
+  await assertFails(
+    routineRef.update({
+      targetDays: [8],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject out-of-range lead time (> 120)
+  await assertFails(
+    routineRef.update({
+      startReminderMinutesBefore: 180,
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+
 
 

@@ -317,6 +317,14 @@ object RoutineBackupCodec {
         put("targetTimeEnabled", routine.targetTimeEnabled)
         put("targetHour", routine.targetHour.coerceIn(0, 23))
         put("targetMinute", routine.targetMinute.coerceIn(0, 59))
+        val normalizedDays = ScheduleDays.normalize(routine.targetDays)
+        if (normalizedDays.isNotEmpty()) {
+            put("targetDays", JSONArray().apply {
+                normalizedDays.forEach { put(it) }
+            })
+        }
+        put("startReminderEnabled", routine.startReminderEnabled)
+        put("startReminderMinutesBefore", routine.startReminderMinutesBefore.coerceIn(Routine.USE_DEFAULT_REMINDER_MINUTES, 120))
         put("sortOrder", routine.sortOrder.coerceIn(0, 1000))
         put("oneTime", routine.oneTime)
         put("assignedChildIds", JSONArray().apply {
@@ -386,6 +394,22 @@ object RoutineBackupCodec {
         val targetTimeEnabled = obj.optBoolean("targetTimeEnabled", false)
         val targetHour = obj.optInt("targetHour", 8).coerceIn(0, 23)
         val targetMinute = obj.optInt("targetMinute", 0).coerceIn(0, 59)
+        val rawTargetDays = mutableListOf<Int>()
+        val daysArr = obj.optJSONArray("targetDays")
+        if (daysArr != null) {
+            for (i in 0 until minOf(daysArr.length(), 7)) {
+                val d = daysArr.optInt(i, -1)
+                if (d in ScheduleDays.MONDAY..ScheduleDays.SUNDAY) {
+                    rawTargetDays.add(d)
+                }
+            }
+        }
+        val targetDays = ScheduleDays.normalize(rawTargetDays)
+        val startReminderEnabled = obj.optBoolean("startReminderEnabled", false)
+        val startReminderMinutesBefore = obj.optInt(
+            "startReminderMinutesBefore",
+            Routine.USE_DEFAULT_REMINDER_MINUTES
+        ).coerceIn(Routine.USE_DEFAULT_REMINDER_MINUTES, 120)
         val sortOrder = obj.optInt("sortOrder", fallbackOrder).coerceIn(0, 1000)
         val oneTime = obj.optBoolean("oneTime", false)
 
@@ -464,6 +488,9 @@ object RoutineBackupCodec {
             targetTimeEnabled = targetTimeEnabled,
             targetHour = targetHour,
             targetMinute = targetMinute,
+            targetDays = targetDays,
+            startReminderEnabled = startReminderEnabled,
+            startReminderMinutesBefore = startReminderMinutesBefore,
             sortOrder = sortOrder,
             oneTime = oneTime,
             assignedChildIds = assignedChildIds.distinct(),

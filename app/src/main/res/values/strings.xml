@@ -60,9 +60,14 @@
     <string name="notif_channel_active_desc">Live countdown progress bar and quick actions for the active routine card</string>
     <string name="notif_channel_complete_name">Routine Celebrations</string>
     <string name="notif_channel_complete_desc">Alerts when a routine finishes from the live notification</string>
+    <string name="notif_channel_reminders_name">Start-Time Reminders</string>
+    <string name="notif_channel_reminders_desc">Reminders telling you when to start a scheduled routine to finish on time</string>
+    <string name="notif_channel_overtime_name">Step Overtime Alerts</string>
+    <string name="notif_channel_overtime_desc">Heads-up alerts when a running routine step enters overtime</string>
     <string name="notif_action_done">Done</string>
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_resume">Resume</string>
+    <string name="notif_action_start_now">Start Now</string>
     <string name="sync_now">Sync Now</string>
     <string name="syncing_now">Syncing…</string>
     <string name="sync_status_synced">Cloud Synced</string>
@@ -140,4 +145,13 @@
     <string name="sync_diag_filter_sync">Sync</string>
     <string name="sync_diag_filter_live_timer">Live Timer</string>
     <string name="sync_diag_no_events">No matching sync events recorded yet.</string>
+    <string name="drawing_space_title">Drawing Space</string>
+    <string name="drawing_space_subtitle">View, edit, and organize your custom sketches</string>
+    <string name="edit_drawing_title">Edit Drawing</string>
+    <string name="save_as_copy">Save Copy</string>
+    <string name="redo_stroke">Redo</string>
+    <string name="notification_settings_title">Notification Settings</string>
+    <string name="notification_settings_cd">Notification settings</string>
+    <string name="scheduled_days_title">Scheduled Days</string>
+    <string name="start_reminder_title">Remind When to Start</string>
 </resources>

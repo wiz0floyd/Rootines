@@ -246,6 +246,18 @@
           "type": "integer",
           "description": "Target finish clock minute (0-59)."
         },
+        "targetDays": {
+          "type": "array",
+          "description": "Optional ISO-8601 day integers (1=Mon..7=Sun) when target finish time applies; empty means every day."
+        },
+        "startReminderEnabled": {
+          "type": "boolean",
+          "description": "Optional flag enabling start-time reminder notifications calculated from target finish time minus total duration."
+        },
+        "startReminderMinutesBefore": {
+          "type": "integer",
+          "description": "Optional reminder lead minutes before recommended start (-1 = use device default, 0..120 = custom minutes)."
+        },
         "sortOrder": {
           "type": "integer",
           "description": "Ordering index for routines in the hub (0-1000)."

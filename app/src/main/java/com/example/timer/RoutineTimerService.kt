@@ -29,7 +29,9 @@ class RoutineTimerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP ||
+            !NotificationSettingsStore.current(applicationContext).canShowActiveTimer
+        ) {
             stopSelfCleanly()
             return START_NOT_STICKY
         }
@@ -124,6 +126,11 @@ class RoutineTimerService : Service() {
 
         fun startOrUpdate(context: Context) {
             val appCtx = context.applicationContext
+            if (!NotificationSettingsStore.current(appCtx).canShowActiveTimer) {
+                stop(appCtx)
+                RoutineNotificationHelper.cancelActiveNotification(appCtx)
+                return
+            }
             val controller = ActiveTimerController.getInstance(appCtx)
             val state = controller.uiState.value
             if (state.routine == null || state.isFinished) {

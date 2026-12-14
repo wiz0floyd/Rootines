@@ -42,6 +42,10 @@ service cloud.firestore {
       return list is list && list.size() <= maxSize && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 128));
     }
 
+    function isValidTargetDays(list) {
+      return list is list && list.size() <= 7 && (list.size() == 0 || (list[0] is int && list[0] >= 1 && list[0] <= 7));
+    }
+
     function getHousehold(householdId) {
       return get(/databases/$(database)/documents/households/$(householdId)).data;
     }
@@ -130,6 +134,9 @@ service cloud.firestore {
              data.targetTimeEnabled is bool &&
              data.targetHour is int && data.targetHour >= 0 && data.targetHour <= 23 &&
              data.targetMinute is int && data.targetMinute >= 0 && data.targetMinute <= 59 &&
+             (!('targetDays' in data) || isValidTargetDays(data.targetDays)) &&
+             (!('startReminderEnabled' in data) || data.startReminderEnabled is bool) &&
+             (!('startReminderMinutesBefore' in data) || (data.startReminderMinutesBefore is int && data.startReminderMinutesBefore >= -1 && data.startReminderMinutesBefore <= 120)) &&
              data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
              (!('oneTime' in data) || data.oneTime is bool) &&
              isValidIdList(data.assignedChildIds, 20) &&
@@ -212,6 +219,9 @@ service cloud.firestore {
              data.targetTimeEnabled is bool &&
              data.targetHour is int && data.targetHour >= 0 && data.targetHour <= 23 &&
              data.targetMinute is int && data.targetMinute >= 0 && data.targetMinute <= 59 &&
+             (!('targetDays' in data) || isValidTargetDays(data.targetDays)) &&
+             (!('startReminderEnabled' in data) || data.startReminderEnabled is bool) &&
+             (!('startReminderMinutesBefore' in data) || (data.startReminderMinutesBefore is int && data.startReminderMinutesBefore >= -1 && data.startReminderMinutesBefore <= 120)) &&
              data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
              (!('oneTime' in data) || data.oneTime is bool) &&
              data.onTimeCompletions is int && data.onTimeCompletions >= 0 && data.onTimeCompletions <= 100000 &&
@@ -279,6 +289,7 @@ service cloud.firestore {
                  incoming().memberUids == existing().memberUids &&
                  affected.hasOnly([
                    'title', 'iconKey', 'themeKey', 'targetTimeEnabled', 'targetHour', 'targetMinute',
+                   'targetDays', 'startReminderEnabled', 'startReminderMinutesBefore',
                    'sortOrder', 'oneTime', 'assignedChildIds', 'segments', 'updatedAt'
                  ])
                ) ||
@@ -502,7 +513,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'householdId', 'memberUids', 'userId', 'title', 'iconKey', 'themeKey',
-                         'targetTimeEnabled', 'targetHour', 'targetMinute', 'sortOrder',
+                         'targetTimeEnabled', 'targetHour', 'targetMinute', 'targetDays',
+                         'startReminderEnabled', 'startReminderMinutesBefore', 'sortOrder',
                          'oneTime', 'assignedChildIds', 'onTimeCompletions', 'totalCompletions',
                          'lastCompletedOnTime', 'lastCompletedAt', 'childOnTimeCounts',
                          'childTotalCounts', 'segments', 'createdAt', 'updatedAt'
@@ -705,7 +717,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'title', 'iconKey', 'themeKey', 'targetTimeEnabled',
-                         'targetHour', 'targetMinute', 'sortOrder', 'oneTime',
+                         'targetHour', 'targetMinute', 'targetDays',
+                         'startReminderEnabled', 'startReminderMinutesBefore', 'sortOrder', 'oneTime',
                          'onTimeCompletions', 'totalCompletions', 'lastCompletedOnTime',
                          'lastCompletedAt', 'segments', 'createdAt', 'updatedAt'
                        ]) &&
@@ -722,7 +735,8 @@ service cloud.firestore {
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'iconKey', 'themeKey', 'targetTimeEnabled',
-                           'targetHour', 'targetMinute', 'sortOrder', 'oneTime',
+                           'targetHour', 'targetMinute', 'targetDays',
+                           'startReminderEnabled', 'startReminderMinutesBefore', 'sortOrder', 'oneTime',
                            'segments', 'updatedAt'
                          ]) ||
                          (

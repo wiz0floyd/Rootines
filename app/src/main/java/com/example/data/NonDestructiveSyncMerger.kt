@@ -339,6 +339,12 @@ object NonDestructiveSyncMerger {
                 targetTimeEnabled = local.targetTimeEnabled,
                 targetHour = local.targetHour,
                 targetMinute = local.targetMinute,
+                targetDays = ScheduleDays.normalize(local.targetDays),
+                startReminderEnabled = local.startReminderEnabled,
+                startReminderMinutesBefore = local.startReminderMinutesBefore.coerceIn(
+                    Routine.USE_DEFAULT_REMINDER_MINUTES,
+                    120
+                ),
                 sortOrder = local.sortOrder,
                 oneTime = local.oneTime,
                 assignedChildIds = local.assignedChildIds,

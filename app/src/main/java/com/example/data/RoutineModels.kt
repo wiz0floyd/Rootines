@@ -6,8 +6,79 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+
+/**
+ * ISO-8601 days of the week (1 = Monday .. 7 = Sunday) used for scheduled Target Finish Times
+ * and Start-Time Reminders. An empty list means "Every Day" for 100% backwards compatibility.
+ */
+object ScheduleDays {
+    const val MONDAY = 1
+    const val TUESDAY = 2
+    const val WEDNESDAY = 3
+    const val THURSDAY = 4
+    const val FRIDAY = 5
+    const val SATURDAY = 6
+    const val SUNDAY = 7
+
+    val WEEKDAYS: List<Int> = listOf(MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY)
+    val WEEKENDS: List<Int> = listOf(SATURDAY, SUNDAY)
+    val UI_ORDER: List<Int> = listOf(SUNDAY, MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY)
+
+    fun fromCalendarDayOfWeek(calDay: Int): Int = when (calDay) {
+        Calendar.MONDAY -> MONDAY
+        Calendar.TUESDAY -> TUESDAY
+        Calendar.WEDNESDAY -> WEDNESDAY
+        Calendar.THURSDAY -> THURSDAY
+        Calendar.FRIDAY -> FRIDAY
+        Calendar.SATURDAY -> SATURDAY
+        Calendar.SUNDAY -> SUNDAY
+        else -> MONDAY
+    }
+
+    /**
+     * Sanitizes a day list to sorted unique ISO days (1..7), collapsing all 7 days to emptyList ("Daily").
+     */
+    fun normalize(days: List<Int>): List<Int> {
+        val clean = days.filter { it in MONDAY..SUNDAY }.distinct().sorted()
+        return if (clean.size == 7) emptyList() else clean
+    }
+
+    fun shortLabel(isoDay: Int): String = when (isoDay) {
+        MONDAY -> "Mon"
+        TUESDAY -> "Tue"
+        WEDNESDAY -> "Wed"
+        THURSDAY -> "Thu"
+        FRIDAY -> "Fri"
+        SATURDAY -> "Sat"
+        SUNDAY -> "Sun"
+        else -> "Mon"
+    }
+
+    fun fullLabel(isoDay: Int): String = when (isoDay) {
+        MONDAY -> "Monday"
+        TUESDAY -> "Tuesday"
+        WEDNESDAY -> "Wednesday"
+        THURSDAY -> "Thursday"
+        FRIDAY -> "Friday"
+        SATURDAY -> "Saturday"
+        SUNDAY -> "Sunday"
+        else -> "Monday"
+    }
+
+    fun formatSummary(days: List<Int>): String {
+        val normalized = normalize(days)
+        return when {
+            normalized.isEmpty() -> "Daily"
+            normalized == WEEKDAYS -> "Weekdays"
+            normalized == WEEKENDS -> "Weekends"
+            else -> normalized.joinToString(", ") { shortLabel(it) }
+        }
+    }
+}
 
 enum class SketchStrokeWidth(val code: String, val label: String, val widthFraction: Float) {
     FINE("s", "Fine", 0.036f),
@@ -339,6 +410,9 @@ data class Routine(
     val targetTimeEnabled: Boolean = false,
     val targetHour: Int = 8,
     val targetMinute: Int = 0,
+    val targetDays: List<Int> = emptyList(),
+    val startReminderEnabled: Boolean = false,
+    val startReminderMinutesBefore: Int = USE_DEFAULT_REMINDER_MINUTES,
     val sortOrder: Int = 0,
     val oneTime: Boolean = false,
     val assignedChildIds: List<String> = emptyList(),
@@ -393,6 +467,27 @@ data class Routine(
         }
         val amPm = if (targetHour < 12) "AM" else "PM"
         return "%d:%02d %s".format(hour12, targetMinute, amPm)
+    }
+
+    fun isScheduledForDay(isoDay: Int): Boolean {
+        val normalized = ScheduleDays.normalize(targetDays)
+        return normalized.isEmpty() || isoDay in normalized
+    }
+
+    fun isScheduledToday(
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val isoToday = ScheduleDays.fromCalendarDayOfWeek(cal.get(Calendar.DAY_OF_WEEK))
+        return isScheduledForDay(isoToday)
+    }
+
+    fun formattedTargetDays(): String = ScheduleDays.formatSummary(targetDays)
+
+    companion object {
+        const val USE_DEFAULT_REMINDER_MINUTES = -1
+        val REMINDER_LEAD_OPTIONS: List<Int> = listOf(0, 5, 10, 15, 30)
     }
 }
 

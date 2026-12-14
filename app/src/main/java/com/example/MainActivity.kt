@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -25,7 +27,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -42,14 +47,18 @@ import com.example.data.RoutineStore
 import com.example.data.RoutineStoreProvider
 import com.example.data.SyncDiagnosticsLogger
 import com.example.data.SyncLogCategory
+import com.example.timer.NotificationSettingsStore
 import com.example.timer.RoutineNotificationHelper
+import com.example.timer.RoutineReminderScheduler
 import com.example.ui.ActiveTimerScreen
+import com.example.ui.DrawingSpaceScreen
 import com.example.ui.RoutineEditorScreen
 import com.example.ui.RoutineHomeScreen
 import com.example.ui.theme.RootinesTheme
 import com.example.viewmodel.RoutineEditorViewModel
 import com.example.viewmodel.RoutineListViewModel
 import com.example.viewmodel.TimerViewModel
+import com.example.viewmodel.UiState
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -61,6 +70,7 @@ import kotlinx.coroutines.launch
 const val ROUTE_HOME = "home"
 const val ROUTE_TIMER = "timer"
 const val ROUTE_EDITOR = "editor"
+const val ROUTE_DRAWINGS = "drawings"
 
 private const val PREFS_NAME = "rootines_prefs"
 private const val KEY_LOCAL_ONLY = "use_local_only"
@@ -70,6 +80,7 @@ private const val KEY_CHRISTMAS_MODE = "christmas_mode_enabled"
 class MainActivity : ComponentActivity() {
 
     private val openTimerTrigger = MutableStateFlow(0L)
+    private val pendingStartRoutineId = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +106,7 @@ class MainActivity : ComponentActivity() {
             var isChristmasTheme by rememberSaveable { mutableStateOf(initialChristmas) }
             val effectiveDark = darkOverride ?: systemDark
             val openTimerSignal by openTimerTrigger.collectAsStateWithLifecycle()
+            val startRoutineIdSignal by pendingStartRoutineId.collectAsStateWithLifecycle()
             val previewChimeEngine = remember { ChimeAudioEngine() }
             DisposableEffect(previewChimeEngine) {
                 onDispose { previewChimeEngine.release() }
@@ -112,6 +124,8 @@ class MainActivity : ComponentActivity() {
                     isDarkTheme = effectiveDark,
                     isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
+                    startRoutineIdSignal = startRoutineIdSignal,
+                    onConsumeStartRoutineId = { pendingStartRoutineId.value = null },
                     onToggleTheme = {
                         val nextDark = !effectiveDark
                         darkOverride = nextDark
@@ -142,6 +156,11 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(RoutineNotificationHelper.EXTRA_OPEN_ACTIVE_TIMER)
             openTimerTrigger.value = System.currentTimeMillis()
         }
+        val startRoutineId = intent?.getStringExtra(RoutineNotificationHelper.EXTRA_START_ROUTINE_ID)
+        if (!startRoutineId.isNullOrBlank()) {
+            intent.removeExtra(RoutineNotificationHelper.EXTRA_START_ROUTINE_ID)
+            pendingStartRoutineId.value = startRoutineId
+        }
     }
 }
 
@@ -150,6 +169,8 @@ private fun RootinesAppContent(
     isDarkTheme: Boolean,
     isChristmasTheme: Boolean,
     openTimerSignal: Long,
+    startRoutineIdSignal: String?,
+    onConsumeStartRoutineId: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleChristmasTheme: () -> Unit
 ) {
@@ -206,6 +227,8 @@ private fun RootinesAppContent(
                     isDarkTheme = isDarkTheme,
                     isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
+                    startRoutineIdSignal = startRoutineIdSignal,
+                    onConsumeStartRoutineId = onConsumeStartRoutineId,
                     onToggleTheme = onToggleTheme,
                     onToggleChristmasTheme = onToggleChristmasTheme,
                     onSignedInFromLocal = { currentUser = Firebase.auth.currentUser },
@@ -229,6 +252,8 @@ private fun RootinesAppContent(
                     isDarkTheme = isDarkTheme,
                     isChristmasTheme = isChristmasTheme,
                     openTimerSignal = openTimerSignal,
+                    startRoutineIdSignal = startRoutineIdSignal,
+                    onConsumeStartRoutineId = onConsumeStartRoutineId,
                     onToggleTheme = onToggleTheme,
                     onToggleChristmasTheme = onToggleChristmasTheme,
                     onSignedInFromLocal = {
@@ -267,6 +292,8 @@ private fun RootinesWorkspace(
     isDarkTheme: Boolean,
     isChristmasTheme: Boolean,
     openTimerSignal: Long,
+    startRoutineIdSignal: String?,
+    onConsumeStartRoutineId: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleChristmasTheme: () -> Unit,
     onSignedInFromLocal: () -> Unit,
@@ -317,9 +344,28 @@ private fun RootinesWorkspace(
         }
     )
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotificationPermission by remember {
+        mutableStateOf(RoutineNotificationHelper.canPostNotifications(context))
+    }
+    var canScheduleExactAlarms by remember {
+        mutableStateOf(RoutineReminderScheduler.canScheduleExactAlarms(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = RoutineNotificationHelper.canPostNotifications(context)
+                canScheduleExactAlarms = RoutineReminderScheduler.canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotificationPermission = RoutineNotificationHelper.canPostNotifications(context)
         if (granted) {
             timerViewModel.refreshNotificationAfterPermissionGrant()
         }
@@ -334,6 +380,28 @@ private fun RootinesWorkspace(
             if (!hasPerm) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    fun openSystemNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            runCatching { context.startActivity(intent) }
         }
     }
 
@@ -367,6 +435,10 @@ private fun RootinesWorkspace(
     val isHouseholdBusy by listViewModel.isHouseholdBusy.collectAsStateWithLifecycle()
     val customIcons by listViewModel.customIcons.collectAsStateWithLifecycle()
     val customIconsByKey by listViewModel.customIconsByKey.collectAsStateWithLifecycle()
+    val customIconUsageCounts by listViewModel.customIconUsageCounts.collectAsStateWithLifecycle()
+    val notificationSettings by remember(context) {
+        NotificationSettingsStore.observe(context.applicationContext)
+    }.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
     val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
     val isManualSyncing by listViewModel.isManualSyncing.collectAsStateWithLifecycle()
@@ -377,6 +449,43 @@ private fun RootinesWorkspace(
     val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
     val allTimerSessions by timerViewModel.allSessions.collectAsStateWithLifecycle()
     val editorState by editorViewModel.state.collectAsStateWithLifecycle()
+
+    // Keep AlarmManager start-time reminders synced whenever routines or notification settings change
+    LaunchedEffect(routinesState, notificationSettings) {
+        val list = (routinesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        RoutineReminderScheduler.syncAll(context.applicationContext, list)
+    }
+
+    // Launch routine immediately when user taps "Start Now" on a Start-Time Reminder notification
+    LaunchedEffect(startRoutineIdSignal, routinesState) {
+        val targetId = startRoutineIdSignal ?: return@LaunchedEffect
+        val list = (routinesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val routine = list.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        onConsumeStartRoutineId()
+        val deadlineMillis = if (routine.targetTimeEnabled && (routine.oneTime || routine.isScheduledToday())) {
+            val nowMs = System.currentTimeMillis()
+            val scheduled = com.example.domain.TreeGrowthEngine.computeTargetEpochMillis(
+                targetHour = routine.targetHour,
+                targetMinute = routine.targetMinute,
+                nowMillis = nowMs
+            )
+            val diff = scheduled - nowMs
+            if (diff in 60_000L..(6 * 3600_000L)) scheduled else null
+        } else {
+            null
+        }
+        val activeChild = selectedChild ?: ChildProfile.defaultChild()
+        timerViewModel.startRoutine(
+            routine = routine,
+            effectiveTargetEpochMillis = deadlineMillis,
+            currentTotalOnTime = treeState.totalOnTimeCompletions,
+            currentTotalCompletions = treeState.totalCompletions,
+            child = activeChild
+        )
+        navController.navigate(ROUTE_TIMER) {
+            launchSingleTop = true
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -404,11 +513,33 @@ private fun RootinesWorkspace(
                 userEmail = userEmail,
                 isDarkTheme = isDarkTheme,
                 isChristmasTheme = isChristmasTheme,
+                notificationSettings = notificationSettings,
+                hasNotificationPermission = hasNotificationPermission,
+                canScheduleExactAlarms = canScheduleExactAlarms,
                 actionMessage = actionMessage,
                 onClearMessage = listViewModel::clearMessage,
                 onShowMessage = listViewModel::showMessage,
                 onToggleTheme = onToggleTheme,
                 onToggleChristmasTheme = onToggleChristmasTheme,
+                onUpdateNotificationSettings = { transform ->
+                    NotificationSettingsStore.update(context.applicationContext, transform)
+                    timerViewModel.onNotificationSettingsChanged()
+                    RoutineReminderScheduler.rescheduleFromPersisted(context.applicationContext)
+                },
+                onRequestNotificationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        openSystemNotificationSettings()
+                    }
+                },
+                onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                onOpenSystemNotificationSettings = ::openSystemNotificationSettings,
+                onOpenDrawingSpace = {
+                    navController.navigate(ROUTE_DRAWINGS) {
+                        launchSingleTop = true
+                    }
+                },
                 onSyncNow = listViewModel::syncNow,
                 onRunSyncCheck = listViewModel::runSyncCheck,
                 onRestartSyncListeners = listViewModel::restartSyncListeners,
@@ -517,6 +648,7 @@ private fun RootinesWorkspace(
                 onToggleMute = timerViewModel::toggleMute,
                 onUpdateSegmentAppearance = timerViewModel::updateSegmentAppearance,
                 onSaveCustomIcon = listViewModel::saveCustomIcon,
+                onUpdateCustomIcon = listViewModel::updateCustomIcon,
                 onDeleteCustomIcon = listViewModel::deleteCustomIcon,
                 onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onKeepOneTimeAsDaily = timerViewModel::keepOneTimeAsDaily,
@@ -536,6 +668,7 @@ private fun RootinesWorkspace(
                 children = children,
                 customIcons = customIcons,
                 customIconsByKey = customIconsByKey,
+                defaultReminderLeadMinutes = notificationSettings.defaultReminderLeadMinutes,
                 onBack = { navController.popBackStack() },
                 onTitleChange = editorViewModel::updateTitle,
                 onIconChange = editorViewModel::updateIconKey,
@@ -547,11 +680,16 @@ private fun RootinesWorkspace(
                 onOneTimeChange = editorViewModel::updateOneTime,
                 onTargetTimeEnabledChange = editorViewModel::updateTargetTimeEnabled,
                 onTargetTimeChange = editorViewModel::updateTargetTime,
+                onToggleTargetDay = editorViewModel::toggleTargetDay,
+                onSetTargetDaysPreset = editorViewModel::setTargetDaysPreset,
+                onStartReminderEnabledChange = editorViewModel::updateStartReminderEnabled,
+                onStartReminderMinutesBeforeChange = editorViewModel::updateStartReminderMinutesBefore,
                 onMoveSegment = editorViewModel::moveSegment,
                 onDuplicateSegment = editorViewModel::duplicateSegment,
                 onDeleteSegment = editorViewModel::deleteSegment,
                 onUpsertSegment = editorViewModel::upsertSegment,
                 onSaveCustomIcon = listViewModel::saveCustomIcon,
+                onUpdateCustomIcon = listViewModel::updateCustomIcon,
                 onDeleteCustomIcon = listViewModel::deleteCustomIcon,
                 onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onPreviewChime = editorViewModel::previewChime,
@@ -597,6 +735,21 @@ private fun RootinesWorkspace(
                 } else {
                     null
                 }
+            )
+        }
+
+        composable(ROUTE_DRAWINGS) {
+            DrawingSpaceScreen(
+                customIcons = customIcons,
+                usageCountsByIconKey = customIconUsageCounts,
+                onBack = { navController.popBackStack() },
+                onCreateCustomIcon = listViewModel::saveCustomIcon,
+                onUpdateCustomIcon = listViewModel::updateCustomIcon,
+                onDuplicateCustomIcon = listViewModel::duplicateCustomIcon,
+                onDeleteCustomIcon = listViewModel::deleteCustomIcon,
+                onImportCustomIconsJson = listViewModel::importCustomIconsJson,
+                onExportCustomIconsJson = listViewModel::exportCustomIconsJson,
+                onShowMessage = listViewModel::showMessage
             )
         }
     }

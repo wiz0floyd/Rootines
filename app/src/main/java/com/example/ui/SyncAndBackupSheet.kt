@@ -115,6 +115,7 @@ fun SyncAndBackupSheetContent(
     onRestoreBackupClick: () -> Unit,
     onExportCustomIconsClick: () -> Unit = {},
     onImportCustomIconsClick: () -> Unit = {},
+    onOpenDrawingSpace: () -> Unit = {},
     onSignedInFromLocal: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
@@ -785,6 +786,23 @@ fun SyncAndBackupSheetContent(
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
+
+        SketchSecondaryButton(
+            onClick = {
+                onDismiss()
+                onOpenDrawingSpace()
+            },
+            tintColor = PencilBox.Berry.fill,
+            strokeColor = PencilBox.Berry.stroke,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("sheet_open_drawing_space_button")
+        ) {
+            Icon(Icons.Rounded.Brush, contentDescription = null, tint = PencilBox.Berry.stroke, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Open Drawing Space", style = MaterialTheme.typography.labelLarge)
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

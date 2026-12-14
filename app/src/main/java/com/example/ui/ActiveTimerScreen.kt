@@ -159,6 +159,7 @@ fun ActiveTimerScreen(
     onToggleMute: () -> Unit,
     onUpdateSegmentAppearance: (segmentId: String, iconKey: String, colorKey: String, persistToRoutine: Boolean) -> Unit,
     onSaveCustomIcon: (label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit,
+    onUpdateCustomIcon: (iconId: String, label: String, strokesData: String, onSaved: (CustomSketchIcon) -> Unit) -> Unit = { _, l, s, cb -> onSaveCustomIcon(l, s, cb) },
     onDeleteCustomIcon: (String) -> Unit,
     onImportCustomIconsJson: (String) -> Unit = {},
     onKeepOneTimeAsDaily: () -> Unit,
@@ -172,6 +173,7 @@ fun ActiveTimerScreen(
     var showLiveEditSheet by remember { mutableStateOf(false) }
     var showAddLiveStepSheet by remember { mutableStateOf(false) }
     var showLiveSketchpad by remember { mutableStateOf(false) }
+    var editingLiveCustomIcon by remember { mutableStateOf<CustomSketchIcon?>(null) }
     var pendingDrawnIconKey by remember { mutableStateOf<String?>(null) }
 
     // Keep screen awake while the toddler visual routine timer is active
@@ -489,7 +491,14 @@ fun ActiveTimerScreen(
                 customIconsByKey = customIconsByKey,
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
-                onOpenSketchpad = { showLiveSketchpad = true },
+                onOpenSketchpad = {
+                    editingLiveCustomIcon = null
+                    showLiveSketchpad = true
+                },
+                onEditCustomIcon = { icon ->
+                    editingLiveCustomIcon = icon
+                    showLiveSketchpad = true
+                },
                 onSaveCustomIcon = onSaveCustomIcon,
                 onImportCustomIconsJson = onImportCustomIconsJson,
                 onDeleteCustomIcon = onDeleteCustomIcon,
@@ -518,7 +527,14 @@ fun ActiveTimerScreen(
                 customIconsByKey = customIconsByKey,
                 pendingSelectedIconKey = pendingDrawnIconKey,
                 onConsumePendingIconKey = { pendingDrawnIconKey = null },
-                onOpenSketchpad = { showLiveSketchpad = true },
+                onOpenSketchpad = {
+                    editingLiveCustomIcon = null
+                    showLiveSketchpad = true
+                },
+                onEditCustomIcon = { icon ->
+                    editingLiveCustomIcon = icon
+                    showLiveSketchpad = true
+                },
                 onSaveCustomIcon = onSaveCustomIcon,
                 onImportCustomIconsJson = onImportCustomIconsJson,
                 onDeleteCustomIcon = onDeleteCustomIcon,
@@ -531,14 +547,40 @@ fun ActiveTimerScreen(
     }
 
     if (showLiveSketchpad) {
+        val editTarget = editingLiveCustomIcon
         FullScreenSketchpadDialog(
+            initialLabel = editTarget?.label.orEmpty(),
+            initialStrokesData = editTarget?.strokesData,
+            isEditingExisting = editTarget != null,
             onSaveDrawing = { label, strokesData ->
-                onSaveCustomIcon(label, strokesData) { saved ->
-                    pendingDrawnIconKey = saved.iconKey
-                    showLiveSketchpad = false
+                if (editTarget != null) {
+                    onUpdateCustomIcon(editTarget.id, label, strokesData) { saved ->
+                        pendingDrawnIconKey = saved.iconKey
+                        showLiveSketchpad = false
+                        editingLiveCustomIcon = null
+                    }
+                } else {
+                    onSaveCustomIcon(label, strokesData) { saved ->
+                        pendingDrawnIconKey = saved.iconKey
+                        showLiveSketchpad = false
+                    }
                 }
             },
-            onCancel = { showLiveSketchpad = false }
+            onSaveAsCopy = if (editTarget != null) {
+                { label, strokesData ->
+                    onSaveCustomIcon(label, strokesData) { saved ->
+                        pendingDrawnIconKey = saved.iconKey
+                        showLiveSketchpad = false
+                        editingLiveCustomIcon = null
+                    }
+                }
+            } else {
+                null
+            },
+            onCancel = {
+                showLiveSketchpad = false
+                editingLiveCustomIcon = null
+            }
         )
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,10 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -94,6 +97,7 @@ import com.example.data.SketchStrokeCodec
 import com.example.data.SketchStrokeWidth
 import com.example.domain.EmojiIconCodec
 import com.example.domain.MaterialIconCatalog
+import com.example.ui.theme.AccessibleContrast
 import com.example.ui.theme.ColoredPencilSwatchCircle
 import com.example.ui.theme.GraphiteInkLight
 import com.example.ui.theme.LocalSketchbookColors
@@ -716,32 +720,100 @@ fun SketchIconDrawerSheetContent(
 }
 
 /**
- * Full-screen edge-to-edge drawing studio for sketching custom step icons with zero modal sheet
- * drag conflicts and a collapsible colored-pencil & brush-size tool dock.
+ * Full-screen edge-to-edge drawing studio for creating OR editing existing custom vector drawings.
+ *
+ * UI/UX & WCAG 2.1 AA enhancements:
+ * - Decluttered Top Bar (Close, Title, Save) for spacious 360dp layouts.
+ * - Dedicated Canvas Action Row beneath the canvas: Undo, Redo, Recoverable Clear, and Save Copy.
+ * - Unsaved-change guard only prompts when strokes or label actually differ from initial values.
  */
 @Composable
 fun FullScreenSketchpadDialog(
     initialLabel: String = "",
+    initialStrokesData: String? = null,
+    isEditingExisting: Boolean = false,
     onCancel: () -> Unit,
-    onSaveDrawing: (label: String, strokesData: String) -> Unit
+    onSaveDrawing: (label: String, strokesData: String) -> Unit,
+    onSaveAsCopy: ((label: String, strokesData: String) -> Unit)? = null
 ) {
     val sketch = LocalSketchbookColors.current
-    var label by remember { mutableStateOf(initialLabel) }
+    val accessible = AccessibleContrast.rememberUiColors()
+    val decodedInitialStrokes = remember(initialStrokesData) {
+        initialStrokesData?.let { SketchStrokeCodec.decode(it) }.orEmpty()
+    }
+    val initialEncodedSnapshot = remember(decodedInitialStrokes) {
+        SketchStrokeCodec.encode(decodedInitialStrokes)
+    }
+
+    var label by remember(initialLabel) { mutableStateOf(initialLabel) }
     var selectedColorKey by remember { mutableStateOf("coral") }
     var selectedWidth by remember { mutableStateOf(SketchStrokeWidth.MEDIUM) }
     var toolsExpanded by remember { mutableStateOf(true) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
-    val committedStrokes = remember { mutableStateListOf<CustomSketchStroke>() }
+    val committedStrokes = remember(initialStrokesData) {
+        mutableStateListOf<CustomSketchStroke>().apply { addAll(decodedInitialStrokes) }
+    }
+    val undoSnapshots = remember(initialStrokesData) { mutableStateListOf<List<CustomSketchStroke>>() }
+    val redoSnapshots = remember(initialStrokesData) { mutableStateListOf<List<CustomSketchStroke>>() }
     var activePoints by remember { mutableStateOf<List<SketchPoint>>(emptyList()) }
     val hasDrawing = committedStrokes.isNotEmpty() || activePoints.isNotEmpty()
+    val canUndo = undoSnapshots.isNotEmpty() || committedStrokes.isNotEmpty()
+    val canRedo = redoSnapshots.isNotEmpty()
+
+    val hasUnsavedChanges = remember(committedStrokes.toList(), activePoints, label, initialEncodedSnapshot, initialLabel, isEditingExisting) {
+        if (isEditingExisting) {
+            activePoints.isNotEmpty() ||
+                label.trim() != initialLabel.trim() ||
+                SketchStrokeCodec.encode(committedStrokes.toList()) != initialEncodedSnapshot
+        } else {
+            committedStrokes.isNotEmpty() || activePoints.isNotEmpty()
+        }
+    }
+
+    fun pushStrokeWithHistory(stroke: CustomSketchStroke) {
+        if (committedStrokes.size >= SketchStrokeCodec.MAX_STROKES) return
+        undoSnapshots.add(committedStrokes.toList())
+        redoSnapshots.clear()
+        committedStrokes.add(stroke)
+    }
+
+    fun performUndo() {
+        if (undoSnapshots.isNotEmpty()) {
+            redoSnapshots.add(committedStrokes.toList())
+            val prev = undoSnapshots.removeAt(undoSnapshots.lastIndex)
+            committedStrokes.clear()
+            committedStrokes.addAll(prev)
+        } else if (committedStrokes.isNotEmpty()) {
+            redoSnapshots.add(committedStrokes.toList())
+            committedStrokes.removeAt(committedStrokes.lastIndex)
+        }
+    }
+
+    fun performRedo() {
+        if (redoSnapshots.isNotEmpty()) {
+            undoSnapshots.add(committedStrokes.toList())
+            val next = redoSnapshots.removeAt(redoSnapshots.lastIndex)
+            committedStrokes.clear()
+            committedStrokes.addAll(next)
+        }
+    }
+
+    fun performClear() {
+        if (committedStrokes.isNotEmpty()) {
+            undoSnapshots.add(committedStrokes.toList())
+            redoSnapshots.clear()
+            committedStrokes.clear()
+        }
+        activePoints = emptyList()
+    }
 
     val selectedColorOption = remember(selectedColorKey) {
         SketchPencilPalette.all.firstOrNull { it.key == selectedColorKey } ?: SketchPencilPalette.Ink
     }
 
     fun requestClose() {
-        if (hasDrawing) {
+        if (hasUnsavedChanges) {
             showDiscardConfirm = true
         } else {
             onCancel()
@@ -770,18 +842,18 @@ fun FullScreenSketchpadDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Top action bar: Close, Studio Title, Undo, Clear, Save
+                // Decluttered Top Bar: Close, Studio/Edit Title, Save (spacious even on 360dp phones)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SketchIconButton(
                         onClick = { requestClose() },
                         icon = Icons.Rounded.Close,
                         contentDescription = "Close drawing studio",
                         tint = MaterialTheme.colorScheme.onBackground,
-                        ringColor = sketch.barkBrown,
+                        ringColor = accessible.cardBorder,
                         buttonSize = 48.dp,
                         ringSize = 42.dp,
                         iconSize = 22.dp,
@@ -789,46 +861,15 @@ fun FullScreenSketchpadDialog(
                     )
 
                     Text(
-                        text = stringResource(id = R.string.fullscreen_drawing_title),
+                        text = if (isEditingExisting) {
+                            stringResource(id = R.string.edit_drawing_title)
+                        } else {
+                            stringResource(id = R.string.fullscreen_drawing_title)
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                         maxLines = 1
-                    )
-
-                    SketchIconButton(
-                        onClick = {
-                            if (committedStrokes.isNotEmpty()) {
-                                committedStrokes.removeAt(committedStrokes.lastIndex)
-                            }
-                        },
-                        enabled = committedStrokes.isNotEmpty(),
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = stringResource(id = R.string.undo_stroke),
-                        tint = if (committedStrokes.isNotEmpty()) sketch.barkBrown else MaterialTheme.colorScheme.outline,
-                        ringColor = if (committedStrokes.isNotEmpty()) sketch.barkBrown else MaterialTheme.colorScheme.outline,
-                        buttonSize = 48.dp,
-                        ringSize = 42.dp,
-                        iconSize = 22.dp,
-                        debounceTier = TapDebounceTier.Stepper,
-                        modifier = Modifier.testTag("sketch_undo_button")
-                    )
-
-                    SketchIconButton(
-                        onClick = {
-                            committedStrokes.clear()
-                            activePoints = emptyList()
-                        },
-                        enabled = hasDrawing,
-                        icon = Icons.Rounded.DeleteSweep,
-                        contentDescription = stringResource(id = R.string.clear_canvas),
-                        tint = if (hasDrawing) PencilBox.Coral.stroke else MaterialTheme.colorScheme.outline,
-                        ringColor = if (hasDrawing) PencilBox.Coral.stroke else MaterialTheme.colorScheme.outline,
-                        washColor = PencilBox.Coral.fill,
-                        buttonSize = 48.dp,
-                        ringSize = 42.dp,
-                        iconSize = 22.dp,
-                        modifier = Modifier.testTag("sketch_clear_button")
                     )
 
                     SketchPrimaryButton(
@@ -839,13 +880,13 @@ fun FullScreenSketchpadDialog(
                             }
                         },
                         enabled = committedStrokes.isNotEmpty(),
-                        fillColor = MaterialTheme.colorScheme.primary,
-                        strokeColor = if (sketch.isDark) PencilBox.Mint.fill else Color(0xFF1D4D25),
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        fillColor = accessible.primaryActionFill,
+                        strokeColor = accessible.selectedChipBorder,
+                        contentColor = accessible.onPrimaryAction,
                         cornerRadius = 18.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("save_drawing_button")
                     ) {
                         Icon(
@@ -868,14 +909,14 @@ fun FullScreenSketchpadDialog(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    val canvasSide = minOf(maxWidth, maxHeight).coerceAtLeast(220.dp)
+                    val canvasSide = minOf(maxWidth, maxHeight).coerceAtLeast(200.dp)
                     Box(
                         modifier = Modifier
                             .size(canvasSide)
                             .clip(RoundedCornerShape(30.dp))
                             .background(SketchCardLight)
                             .pencilBorder(
-                                color = sketch.barkBrown.copy(alpha = 0.85f),
+                                color = accessible.cardBorder,
                                 cornerRadius = 30.dp,
                                 strokeWidth = 3.dp,
                                 seed = 4.1f
@@ -885,15 +926,13 @@ fun FullScreenSketchpadDialog(
                                 detectTapGestures { offset ->
                                     val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                     val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    if (committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
-                                        committedStrokes.add(
-                                            CustomSketchStroke(
-                                                colorKey = selectedColorKey,
-                                                widthCode = selectedWidth.code,
-                                                points = listOf(SketchPoint(nx, ny))
-                                            )
+                                    pushStrokeWithHistory(
+                                        CustomSketchStroke(
+                                            colorKey = selectedColorKey,
+                                            widthCode = selectedWidth.code,
+                                            points = listOf(SketchPoint(nx, ny))
                                         )
-                                    }
+                                    )
                                 }
                             }
                             .pointerInput(selectedColorKey, selectedWidth) {
@@ -913,8 +952,8 @@ fun FullScreenSketchpadDialog(
                                         }
                                     },
                                     onDragEnd = {
-                                        if (activePoints.isNotEmpty() && committedStrokes.size < SketchStrokeCodec.MAX_STROKES) {
-                                            committedStrokes.add(
+                                        if (activePoints.isNotEmpty()) {
+                                            pushStrokeWithHistory(
                                                 CustomSketchStroke(
                                                     colorKey = selectedColorKey,
                                                     widthCode = selectedWidth.code,
@@ -960,11 +999,95 @@ fun FullScreenSketchpadDialog(
                             Text(
                                 text = "Draw here with your finger!",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFF9C8F7C),
+                                color = Color(0xFF6B625B),
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         }
                     }
+                }
+
+                // Dedicated Canvas Action Row: Undo, Redo, Recoverable Clear, and Save as Copy
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 620.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SketchIconButton(
+                        onClick = { performUndo() },
+                        enabled = canUndo,
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(id = R.string.undo_stroke),
+                        tint = if (canUndo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                        ringColor = if (canUndo) accessible.cardBorder else MaterialTheme.colorScheme.outline,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        debounceTier = TapDebounceTier.Stepper,
+                        modifier = Modifier.testTag("sketch_undo_button")
+                    )
+
+                    SketchIconButton(
+                        onClick = { performRedo() },
+                        enabled = canRedo,
+                        icon = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = stringResource(id = R.string.redo_stroke),
+                        tint = if (canRedo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                        ringColor = if (canRedo) accessible.cardBorder else MaterialTheme.colorScheme.outline,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        debounceTier = TapDebounceTier.Stepper,
+                        modifier = Modifier.testTag("sketch_redo_button")
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (isEditingExisting && onSaveAsCopy != null) {
+                        SketchSecondaryButton(
+                            onClick = {
+                                val encoded = SketchStrokeCodec.encode(committedStrokes.toList())
+                                if (encoded.isNotBlank()) {
+                                    onSaveAsCopy(label.trim().ifBlank { "My Drawing" }, encoded)
+                                }
+                            },
+                            enabled = committedStrokes.isNotEmpty(),
+                            tintColor = accessible.cardBorder,
+                            strokeColor = accessible.cardBorder,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            cornerRadius = 16.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("save_drawing_copy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(id = R.string.save_as_copy),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    SketchIconButton(
+                        onClick = { performClear() },
+                        enabled = hasDrawing,
+                        icon = Icons.Rounded.DeleteSweep,
+                        contentDescription = stringResource(id = R.string.clear_canvas),
+                        tint = if (hasDrawing) accessible.destructiveText else MaterialTheme.colorScheme.outline,
+                        ringColor = if (hasDrawing) accessible.destructiveText else MaterialTheme.colorScheme.outline,
+                        washColor = PencilBox.Coral.fill,
+                        buttonSize = 48.dp,
+                        ringSize = 42.dp,
+                        iconSize = 22.dp,
+                        modifier = Modifier.testTag("sketch_clear_button")
+                    )
                 }
 
                 // Collapsible Color & Brush Tool Dock
