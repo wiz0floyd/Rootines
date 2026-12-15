@@ -28,17 +28,31 @@ internal data class ChildTimerSlot(
     var plannedRoutineMillis: Long,
     var revision: Long = 1L,
     var lastUpdatedByDeviceId: String = "",
-    var lastRemoteUpdatedAtMillis: Long = 0L
+    var lastRemoteUpdatedAtMillis: Long = 0L,
+    var runId: String = "",
+    var watermarkEpochMillis: Long = 0L,
+    var serverSegmentEndEpochMillis: Long = 0L,
+    var serverEffectiveTargetEpochMillis: Long = 0L,
+    var isServerClockAnchored: Boolean = false
+)
+
+internal data class CachedClockOffset(
+    val offsetMillis: Long,
+    val calibratedAtWallMillis: Long
 )
 
 /**
- * Converts between local ChildTimerSlot state and Firestore LiveRoutineSession documents
- * and manages a stable per-install device ID to prevent echo loops during Pro Live Sync.
+ * Converts between local ChildTimerSlot state and Firestore LiveRoutineSession documents,
+ * manages a stable per-install device ID, and persists the calibrated server clock offset.
  */
 internal object LiveTimerSyncBridge {
 
     private const val PREFS_NAME = "rootines_live_sync_device"
     private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_CLOCK_OFFSET_MS = "server_clock_offset_ms"
+    private const val KEY_CLOCK_CALIBRATED_WALL_MS = "server_clock_calibrated_wall_ms"
+    private const val KEY_CLOCK_HAS_OFFSET = "server_clock_has_offset"
+    private const val MAX_CACHED_OFFSET_AGE_MS = 6L * 3600_000L
 
     fun getOrCreateDeviceId(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -49,10 +63,51 @@ internal object LiveTimerSyncBridge {
         return created
     }
 
+    fun loadCachedClockOffset(
+        context: Context,
+        nowWallMillis: Long = System.currentTimeMillis()
+    ): CachedClockOffset? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_CLOCK_HAS_OFFSET, false)) return null
+        val wall = prefs.getLong(KEY_CLOCK_CALIBRATED_WALL_MS, 0L)
+        if (wall <= 0L) return null
+        val age = nowWallMillis - wall
+        if (age < -60_000L || age > MAX_CACHED_OFFSET_AGE_MS) return null
+        return CachedClockOffset(
+            offsetMillis = prefs.getLong(KEY_CLOCK_OFFSET_MS, 0L),
+            calibratedAtWallMillis = wall
+        )
+    }
+
+    fun saveCachedClockOffset(
+        context: Context,
+        offsetMillis: Long,
+        calibratedAtWallMillis: Long = System.currentTimeMillis()
+    ) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_CLOCK_HAS_OFFSET, true)
+            .putLong(KEY_CLOCK_OFFSET_MS, offsetMillis)
+            .putLong(KEY_CLOCK_CALIBRATED_WALL_MS, calibratedAtWallMillis)
+            .apply()
+    }
+
+    fun clearCachedClockOffset(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_CLOCK_HAS_OFFSET)
+            .remove(KEY_CLOCK_OFFSET_MS)
+            .remove(KEY_CLOCK_CALIBRATED_WALL_MS)
+            .apply()
+    }
+
     fun toLiveSession(
         slot: ChildTimerSlot,
         deviceId: String,
-        caregiverName: String
+        caregiverName: String,
+        nowLocalEpochMillis: Long = System.currentTimeMillis(),
+        serverClockOffsetMillis: Long = 0L,
+        isServerClockCalibrated: Boolean = false
     ): LiveRoutineSession? {
         val routine = slot.uiState.routine ?: return null
         if (routine.segments.isEmpty()) return null
@@ -61,6 +116,55 @@ internal object LiveTimerSyncBridge {
             slot.uiState.isRunning -> LiveRoutineSession.STATUS_RUNNING
             else -> LiveRoutineSession.STATUS_PAUSED
         }
+
+        // For running timers, compute exact signed remaining at this exact publish instant
+        // so segmentEndEpochMillis has zero 150ms ticker staleness and is normalized to server epoch.
+        val publishedSegEndEpoch = if (status == LiveRoutineSession.STATUS_RUNNING) {
+            val signedRemainingMs = slot.segmentEndEpochMillis - nowLocalEpochMillis
+            val serverNow = LiveTimerSyncPolicy.toServerEpochMillis(
+                localEpochMillis = nowLocalEpochMillis,
+                serverClockOffsetMillis = serverClockOffsetMillis,
+                isServerClockCalibrated = isServerClockCalibrated
+            )
+            (serverNow + signedRemainingMs).coerceAtLeast(0L)
+        } else {
+            LiveTimerSyncPolicy.toServerEpochMillis(
+                localEpochMillis = slot.segmentEndEpochMillis,
+                serverClockOffsetMillis = serverClockOffsetMillis,
+                isServerClockCalibrated = isServerClockCalibrated
+            )
+        }
+
+        val publishedTargetEpoch = slot.uiState.effectiveTargetEpochMillis?.let { target ->
+            LiveTimerSyncPolicy.toServerEpochMillis(
+                localEpochMillis = target,
+                serverClockOffsetMillis = serverClockOffsetMillis,
+                isServerClockCalibrated = isServerClockCalibrated
+            )
+        } ?: 0L
+
+        val publishedStartEpoch = LiveTimerSyncPolicy.toServerEpochMillis(
+            localEpochMillis = slot.routineStartEpochMillis,
+            serverClockOffsetMillis = serverClockOffsetMillis,
+            isServerClockCalibrated = isServerClockCalibrated
+        )
+
+        val liveRemainingForPayload: Long
+        val liveOvertimeForPayload: Long
+        if (status == LiveRoutineSession.STATUS_RUNNING) {
+            val signed = slot.segmentEndEpochMillis - nowLocalEpochMillis
+            if (signed > 0L) {
+                liveRemainingForPayload = signed
+                liveOvertimeForPayload = 0L
+            } else {
+                liveRemainingForPayload = 0L
+                liveOvertimeForPayload = (-signed).coerceAtLeast(1L)
+            }
+        } else {
+            liveRemainingForPayload = slot.uiState.remainingMillisInSegment.coerceAtLeast(0L)
+            liveOvertimeForPayload = slot.uiState.overtimeMillisInSegment.coerceAtLeast(0L)
+        }
+
         return LiveRoutineSession(
             id = slot.childId,
             childId = slot.childId,
@@ -70,12 +174,12 @@ internal object LiveTimerSyncBridge {
             currentSegmentIndex = slot.uiState.currentSegmentIndex.coerceIn(0, routine.segments.lastIndex),
             currentSegmentActiveItemCount = slot.uiState.currentSegmentActiveItemCount.coerceIn(1, 12),
             totalMillisInSegment = slot.uiState.totalMillisInSegment.coerceIn(1_000L, 14_400_000L),
-            segmentEndEpochMillis = slot.segmentEndEpochMillis.coerceAtLeast(0L),
-            pausedRemainingMillis = slot.uiState.remainingMillisInSegment.coerceAtLeast(0L),
-            pausedOvertimeMillis = slot.uiState.overtimeMillisInSegment.coerceAtLeast(0L),
-            routineStartEpochMillis = slot.routineStartEpochMillis.coerceAtLeast(0L),
+            segmentEndEpochMillis = publishedSegEndEpoch,
+            pausedRemainingMillis = liveRemainingForPayload,
+            pausedOvertimeMillis = liveOvertimeForPayload,
+            routineStartEpochMillis = publishedStartEpoch,
             totalPausedMillis = slot.totalPausedMillis.coerceAtLeast(0L),
-            effectiveTargetEpochMillis = (slot.uiState.effectiveTargetEpochMillis ?: 0L).coerceAtLeast(0L),
+            effectiveTargetEpochMillis = publishedTargetEpoch,
             completedSegmentIds = slot.uiState.completedSegmentIds.toList(),
             skippedSegmentIds = slot.uiState.skippedSegmentIds.toList(),
             savedProgressBySegmentId = slot.uiState.savedProgressBySegmentId.mapValues { (_, p) ->
@@ -90,7 +194,11 @@ internal object LiveTimerSyncBridge {
             hasLiveRoutineChanges = slot.uiState.hasLiveRoutineChanges,
             updatedByDeviceId = deviceId,
             updatedByName = caregiverName.ifBlank { "Caregiver" }.take(40),
-            revision = slot.revision.coerceAtLeast(1L)
+            revision = slot.revision.coerceAtLeast(1L),
+            runId = slot.runId.trim().take(64),
+            watermarkEpochMillis = slot.watermarkEpochMillis.coerceAtLeast(0L),
+            publishedAtClientEpochMillis = nowLocalEpochMillis.coerceAtLeast(0L),
+            serverClockCalibrated = isServerClockCalibrated
         )
     }
 
@@ -101,7 +209,9 @@ internal object LiveTimerSyncBridge {
         isMuted: Boolean,
         nowEpoch: Long = System.currentTimeMillis(),
         hydratedChild: ChildProfile? = null,
-        hydratedRoutine: Routine? = null
+        hydratedRoutine: Routine? = null,
+        serverClockOffsetMillis: Long = 0L,
+        isServerClockCalibrated: Boolean = false
     ): ChildTimerSlot {
         val isRunning = remote.status == LiveRoutineSession.STATUS_RUNNING
         val isFinished = remote.status == LiveRoutineSession.STATUS_FINISHED
@@ -109,6 +219,8 @@ internal object LiveTimerSyncBridge {
         val remainingMs: Long
         val overtimeMs: Long
         val segEndEpoch: Long
+        var serverSegEndEpoch = 0L
+        var isServerAnchored = false
         when {
             isFinished -> {
                 remainingMs = 0L
@@ -116,7 +228,14 @@ internal object LiveTimerSyncBridge {
                 segEndEpoch = nowEpoch
             }
             isRunning -> {
-                segEndEpoch = remote.segmentEndEpochMillis
+                val resolved = LiveTimerSyncPolicy.resolveRunningSegmentEnd(
+                    remote = remote,
+                    receiverClockOffsetMillis = serverClockOffsetMillis,
+                    isReceiverClockCalibrated = isServerClockCalibrated
+                )
+                segEndEpoch = resolved.localSegmentEndEpochMillis
+                serverSegEndEpoch = resolved.serverSegmentEndEpochMillis
+                isServerAnchored = resolved.isServerClockAnchored
                 val signed = segEndEpoch - nowEpoch
                 if (signed > 0L) {
                     remainingMs = signed
@@ -133,7 +252,11 @@ internal object LiveTimerSyncBridge {
             }
         }
 
-        val effectiveTarget = remote.effectiveTargetEpochMillis.takeIf { it > 0L }
+        val (effectiveTarget, serverTargetEpoch) = LiveTimerSyncPolicy.resolveLocalTargetEpochMillis(
+            remote = remote,
+            receiverClockOffsetMillis = serverClockOffsetMillis,
+            isReceiverClockCalibrated = isServerClockCalibrated
+        )
         val completedIds = remote.completedSegmentIds.toSet()
         val skippedIds = remote.skippedSegmentIds.toSet()
         val savedProgress = remote.savedProgressBySegmentId.mapValues { (_, p) ->
@@ -219,7 +342,14 @@ internal object LiveTimerSyncBridge {
         )
 
         val currentSegId = remote.routine.segments.getOrNull(uiState.currentSegmentIndex)?.segmentId
-        val remoteUpdatedAtMs = remote.updatedAt?.toDate()?.time ?: nowEpoch
+        val remoteUpdatedAtMs = remote.serverUpdatedAtMillis.takeIf { it > 0L }
+            ?: remote.updatedAt?.toDate()?.time
+            ?: nowEpoch
+        val localRoutineStart = if (remote.serverClockCalibrated && isServerClockCalibrated && remote.routineStartEpochMillis > 0L) {
+            (remote.routineStartEpochMillis - serverClockOffsetMillis).coerceAtLeast(0L)
+        } else {
+            remote.routineStartEpochMillis
+        }
         return ChildTimerSlot(
             childId = remote.childId,
             childName = uiState.childName,
@@ -228,13 +358,18 @@ internal object LiveTimerSyncBridge {
             segmentEndEpochMillis = segEndEpoch,
             warningPlayedSegmentId = existingSlot?.warningPlayedSegmentId,
             overtimeChimePlayedSegmentId = if (overtimeMs > 0L) currentSegId else existingSlot?.overtimeChimePlayedSegmentId,
-            routineStartEpochMillis = remote.routineStartEpochMillis,
+            routineStartEpochMillis = localRoutineStart,
             pauseStartedEpochMillis = if (!isRunning && !isFinished) nowEpoch else null,
             totalPausedMillis = remote.totalPausedMillis,
             plannedRoutineMillis = remote.routine.totalDurationSeconds * 1000L,
             revision = remote.revision,
             lastUpdatedByDeviceId = remote.updatedByDeviceId,
-            lastRemoteUpdatedAtMillis = remoteUpdatedAtMs
+            lastRemoteUpdatedAtMillis = remoteUpdatedAtMs,
+            runId = remote.runId.ifBlank { existingSlot?.runId ?: "" },
+            watermarkEpochMillis = remote.watermarkEpochMillis,
+            serverSegmentEndEpochMillis = serverSegEndEpoch,
+            serverEffectiveTargetEpochMillis = serverTargetEpoch,
+            isServerClockAnchored = isServerAnchored
         )
     }
 }

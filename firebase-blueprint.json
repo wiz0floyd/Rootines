@@ -510,6 +510,22 @@
         "revision": {
           "type": "integer"
         },
+        "runId": {
+          "type": "string",
+          "description": "Optional unique identifier per routine run (1 to 64 characters) to distinguish new runs cleanly under device clock skew."
+        },
+        "watermarkEpochMillis": {
+          "type": "integer",
+          "description": "Optional strictly monotonic server-calibrated epoch watermark (ms) enforcing causal ordering across devices."
+        },
+        "publishedAtClientEpochMillis": {
+          "type": "integer",
+          "description": "Optional writer local wall-clock epoch (ms) captured at publish time for uncalibrated skew cancellation."
+        },
+        "serverClockCalibrated": {
+          "type": "boolean",
+          "description": "Optional flag indicating whether segmentEndEpochMillis and effectiveTargetEpochMillis are normalized to Firestore server epoch time."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

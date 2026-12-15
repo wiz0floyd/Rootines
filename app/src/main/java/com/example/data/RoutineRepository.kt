@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.util.Log
 import com.example.R
+import com.example.timer.LiveTimerSyncPolicy
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -31,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -127,6 +131,7 @@ class RoutineRepository(
     private val listenerGeneration = MutableStateFlow(0)
     private val latestHousehold = MutableStateFlow<Household?>(null)
     private val liveSyncEnabledFlow = MutableStateFlow(true)
+    private val forcedLiveSessionBatchesFlow = MutableSharedFlow<LiveSessionBatch>(extraBufferCapacity = 8)
     private val vaultStateFlow = MutableStateFlow<CloudVaultSnapshot?>(null)
     private val routinesSnapshotReadyFlow = MutableStateFlow(false)
     private val routinesListenerErrorFlow = MutableStateFlow<Throwable?>(null)
@@ -1104,17 +1109,23 @@ class RoutineRepository(
     }
 
     override fun observeLiveSessions(userId: String): Flow<List<LiveRoutineSession>> =
+        observeLiveSessionBatches(userId).map { it.sessions }
+
+    override fun observeLiveSessionBatches(userId: String): Flow<LiveSessionBatch> =
         householdIdFlowFor(userId).flatMapLatest { hhId ->
             val uid = requireUserId(userId)
             val path = "households/$hhId/activeSessions"
             listenerStatusMap["activeSessions"] = "ATTACHING"
-            db.collection("households").document(hhId).collection("activeSessions")
+            val firestoreStream = db.collection("households").document(hhId).collection("activeSessions")
                 .whereArrayContains("memberUids", uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
                     val prevStatus = listenerStatusMap["activeSessions"]
-                    val src = if (snap.metadata.isFromCache) "cache" else "srv"
-                    val nextStatus = "OK($src,${snap.size()})"
+                    val fromCache = snap.metadata.isFromCache
+                    val pendingWrites = snap.metadata.hasPendingWrites()
+                    val src = if (fromCache) "cache" else "srv"
+                    val pendingTag = if (pendingWrites) ",pending" else ""
+                    val nextStatus = "OK($src,${snap.size()}$pendingTag)"
                     listenerStatusMap["activeSessions"] = nextStatus
                     if (prevStatus != nextStatus) {
                         SyncDiagnosticsLogger.info(
@@ -1127,9 +1138,17 @@ class RoutineRepository(
                     val sessions = snap.documents.mapNotNull { doc ->
                         FirestorePayloadCodec.decodeLiveSession(doc)
                     }
-                    knownSessionIds.clear()
-                    sessions.forEach { if (it.childId.isNotBlank()) knownSessionIds.add(it.childId) }
-                    sessions
+                    if (!fromCache) {
+                        knownSessionIds.clear()
+                        sessions.forEach { if (it.childId.isNotBlank()) knownSessionIds.add(it.childId) }
+                    } else {
+                        sessions.forEach { if (it.childId.isNotBlank()) knownSessionIds.add(it.childId) }
+                    }
+                    LiveSessionBatch(
+                        sessions = sessions,
+                        isFromCache = fromCache,
+                        hasPendingWrites = pendingWrites
+                    )
                 }
                 .catch { error ->
                     val firestoreError = extractFirestoreException(error)
@@ -1138,10 +1157,102 @@ class RoutineRepository(
                     if (auth.currentUser?.uid == uid) {
                         handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
                     }
-                    // NEVER emit(emptyList()) on transient errors — doing so would terminate
+                    // NEVER emit an empty batch on transient errors — doing so would terminate
                     // every running live-synced timer on this device.
                 }
+            merge(firestoreStream, forcedLiveSessionBatchesFlow)
         }
+
+    override suspend fun refreshLiveSessions(userId: String): Result<List<LiveRoutineSession>> {
+        var path = "households/activeSessions"
+        return try {
+            val uid = requireUserId(userId)
+            if (!liveSyncEnabledFlow.value) return Result.success(emptyList())
+            val (hhId, _) = requireHouseholdContext(uid)
+            val colRef = db.collection("households").document(hhId).collection("activeSessions")
+            path = colRef.path
+            val snap = withTimeout(6_000L) {
+                colRef.whereArrayContains("memberUids", uid)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            val sessions = snap.documents.mapNotNull { FirestorePayloadCodec.decodeLiveSession(it) }
+            knownSessionIds.clear()
+            sessions.forEach { if (it.childId.isNotBlank()) knownSessionIds.add(it.childId) }
+            listenerStatusMap["activeSessions"] = "OK(srv,${sessions.size})"
+            forcedLiveSessionBatchesFlow.tryEmit(
+                LiveSessionBatch(
+                    sessions = sessions,
+                    isFromCache = false,
+                    hasPendingWrites = false
+                )
+            )
+            SyncDiagnosticsLogger.info(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "refresh_live_sessions_server",
+                message = "Refreshed ${sessions.size} live session(s) from server",
+                path = path
+            )
+            Result.success(sessions)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            Result.failure(e)
+        } catch (e: Exception) {
+            SyncDiagnosticsLogger.warn(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "refresh_live_sessions_warn",
+                message = "Server live-session refresh skipped: ${e.message}",
+                path = path,
+                errorCode = extractFirestoreCode(e)?.name
+            )
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun calibrateServerClockOffset(userId: String): Long? {
+        return try {
+            val uid = requireUserId(userId)
+            val userRef = db.collection("users").document(uid)
+            val elapsedBefore = SystemClock.elapsedRealtime()
+            val localBefore = System.currentTimeMillis()
+            withTimeout(5_000L) {
+                userRef.update(mapOf("updatedAt" to FieldValue.serverTimestamp())).await()
+            }
+            val localAfter = System.currentTimeMillis()
+            val rttMs = (SystemClock.elapsedRealtime() - elapsedBefore).coerceAtLeast(0L)
+            val snap = withTimeout(5_000L) {
+                userRef.get(Source.SERVER).await()
+            }
+            val serverMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: return null
+            val offset = LiveTimerSyncPolicy.computeClockOffsetFromRtt(
+                beforeLocalMs = localBefore,
+                afterLocalMs = localAfter,
+                serverTimestampMs = serverMs,
+                rttMs = rttMs
+            )
+            if (offset != null) {
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.LIVE_TIMER,
+                    action = "clock_offset_calibrated",
+                    message = "Calibrated server clock offset=${offset}ms (rtt=${rttMs}ms)",
+                    path = userRef.path
+                )
+            }
+            offset
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            null
+        } catch (e: Exception) {
+            SyncDiagnosticsLogger.warn(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "clock_offset_calibration_skipped",
+                message = "Clock calibration deferred: ${e.message}",
+                path = "users/$userId",
+                errorCode = extractFirestoreCode(e)?.name
+            )
+            null
+        }
+    }
 
     private fun householdIdFlowFor(userId: String): Flow<String> = flow {
         val uid = requireUserId(userId)
@@ -1394,7 +1505,19 @@ class RoutineRepository(
                 childCount = reconcileResult.updatedVault.children.size
                 routineCount = reconcileResult.updatedVault.routines.size
                 iconCount = reconcileResult.updatedVault.customIcons.size
-                sessionCount = serverSessions.size()
+                val decodedServerSessions = serverSessions.documents.mapNotNull {
+                    FirestorePayloadCodec.decodeLiveSession(it)
+                }
+                knownSessionIds.clear()
+                decodedServerSessions.forEach { if (it.childId.isNotBlank()) knownSessionIds.add(it.childId) }
+                forcedLiveSessionBatchesFlow.tryEmit(
+                    LiveSessionBatch(
+                        sessions = decodedServerSessions,
+                        isFromCache = false,
+                        hasPendingWrites = false
+                    )
+                )
+                sessionCount = decodedServerSessions.size
                 deleteEntryCount = serverDeleteList.size
                 healedCount = reconcileResult.healedItemCount
 
@@ -2394,12 +2517,17 @@ class RoutineRepository(
     override suspend fun publishLiveSession(
         userId: String,
         session: LiveRoutineSession
-    ): Result<Unit> {
+    ): Result<Unit> = publishLiveSessionConflictAware(userId, session).map { }
+
+    override suspend fun publishLiveSessionConflictAware(
+        userId: String,
+        session: LiveRoutineSession
+    ): Result<LiveRoutineSession?> {
         val startedAt = System.currentTimeMillis()
         var docPath = "households/activeSessions/${session.childId}"
         return try {
             val uid = requireUserId(userId)
-            if (!liveSyncEnabledFlow.value) return Result.success(Unit)
+            if (!liveSyncEnabledFlow.value) return Result.success(null)
             val safeChildId = session.childId.trim()
             require(safeChildId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$"))) {
                 "Invalid childId for live session"
@@ -2423,7 +2551,7 @@ class RoutineRepository(
             )
 
             // Prefer update when doc is known to exist; recover cleanly from NOT_FOUND,
-            // stale memberUids, stale revision, or finished-session clock skew on PERMISSION_DENIED.
+            // stale memberUids, or non-clobbering conflict resolution on PERMISSION_DENIED.
             val primaryError: Exception? = try {
                 if (safeChildId in knownSessionIds) {
                     docRef.update(updatePayload).await()
@@ -2437,13 +2565,14 @@ class RoutineRepository(
                 err
             }
 
+            var supersedingServerSession: LiveRoutineSession? = null
             if (primaryError != null) {
                 val errCode = extractFirestoreCode(primaryError)
                 if (errCode == FirebaseFirestoreException.Code.NOT_FOUND) {
                     docRef.set(createPayload).await()
                     knownSessionIds.add(safeChildId)
                 } else if (errCode == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    recoverAndPublishLiveSession(
+                    supersedingServerSession = recoverAndPublishLiveSession(
                         uid = uid,
                         hhId = hhId,
                         fallbackMembers = members,
@@ -2457,14 +2586,16 @@ class RoutineRepository(
                 }
             }
 
-            SyncDiagnosticsLogger.info(
-                category = SyncLogCategory.LIVE_TIMER,
-                action = "publish_live_session",
-                message = "Published live timer (child=$safeChildId, status=${session.status}, seg=${session.currentSegmentIndex}, rev=${session.revision})",
-                path = docPath,
-                durationMs = System.currentTimeMillis() - startedAt
-            )
-            Result.success(Unit)
+            if (supersedingServerSession == null) {
+                SyncDiagnosticsLogger.info(
+                    category = SyncLogCategory.LIVE_TIMER,
+                    action = "publish_live_session",
+                    message = "Published live timer (child=$safeChildId, status=${session.status}, seg=${session.currentSegmentIndex}, rev=${session.revision}, wm=${session.watermarkEpochMillis})",
+                    path = docPath,
+                    durationMs = System.currentTimeMillis() - startedAt
+                )
+            }
+            Result.success(supersedingServerSession)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2481,7 +2612,7 @@ class RoutineRepository(
         safeChildId: String,
         session: LiveRoutineSession,
         createPayload: Map<String, Any?>
-    ) {
+    ): LiveRoutineSession? {
         // Step 1: Read authoritative server state. If reading fails with PERMISSION_DENIED,
         // our UID may be missing from existing().memberUids after a household join — sync memberUids first (Action 2).
         var serverSnap: DocumentSnapshot? = try {
@@ -2522,7 +2653,7 @@ class RoutineRepository(
         if (serverSnap == null || !serverSnap.exists()) {
             docRef.set(createPayload).await()
             knownSessionIds.add(safeChildId)
-            return
+            return null
         }
 
         var serverMembers = (serverSnap.get("memberUids") as? List<*>)
@@ -2544,11 +2675,25 @@ class RoutineRepository(
             serverSnap = docRef.get(Source.SERVER).await()
         }
 
+        val serverDecoded = serverSnap?.let { FirestorePayloadCodec.decodeLiveSession(it) }
+        if (serverDecoded != null && LiveTimerSyncPolicy.shouldDropStaleWriteOnConflict(session, serverDecoded)) {
+            knownSessionIds.add(safeChildId)
+            SyncDiagnosticsLogger.warn(
+                category = SyncLogCategory.LIVE_TIMER,
+                action = "live_session_stale_write_dropped",
+                message = "Dropped stale live publish for child=$safeChildId (localWm=${session.watermarkEpochMillis}/rev=${session.revision} vs serverWm=${serverDecoded.watermarkEpochMillis}/rev=${serverDecoded.revision}); adopting server state",
+                path = docRef.path
+            )
+            return serverDecoded.copy(isFromCache = false, hasPendingWrites = false)
+        }
+
         val serverRev = serverSnap?.getLong("revision") ?: 0L
+        val serverWatermark = serverSnap?.getLong("watermarkEpochMillis") ?: 0L
         val serverStatus = serverSnap?.getString("status").orEmpty()
         val serverStart = serverSnap?.getLong("routineStartEpochMillis") ?: 0L
 
         val safeRev = maxOf(session.revision, serverRev + 1L)
+        val safeWatermark = maxOf(session.watermarkEpochMillis, serverWatermark + 1L)
         val safeStartEpoch = if (
             serverStatus == LiveRoutineSession.STATUS_FINISHED &&
             session.status == LiveRoutineSession.STATUS_RUNNING &&
@@ -2561,6 +2706,7 @@ class RoutineRepository(
 
         val adjustedSession = session.copy(
             revision = safeRev,
+            watermarkEpochMillis = safeWatermark,
             routineStartEpochMillis = safeStartEpoch
         )
         val retryPayload = FirestorePayloadCodec.buildLiveSessionMap(
@@ -2574,9 +2720,10 @@ class RoutineRepository(
         SyncDiagnosticsLogger.warn(
             category = SyncLogCategory.LIVE_TIMER,
             action = "live_session_conflict_recovered",
-            message = "Recovered live session conflict (serverRev=$serverRev->$safeRev, serverStatus=$serverStatus, startAdjusted=${safeStartEpoch != session.routineStartEpochMillis})",
+            message = "Recovered live session conflict (serverRev=$serverRev->$safeRev, wm=$serverWatermark->$safeWatermark, serverStatus=$serverStatus, startAdjusted=${safeStartEpoch != session.routineStartEpochMillis})",
             path = docRef.path
         )
+        return null
     }
 
     override suspend fun clearLiveSession(userId: String, childId: String): Result<Unit> {
@@ -3223,6 +3370,7 @@ class RoutineRepository(
                         val activeHh = activeHouseholdIdFlow.value
                         if (activeUid != null && activeHh != null) {
                             scheduleAutoReconcileIfReady(activeUid, activeHh)
+                            repoScope.launch { refreshLiveSessions(activeUid) }
                         }
                     }
                 }
@@ -3240,6 +3388,7 @@ class RoutineRepository(
                         val activeHh = activeHouseholdIdFlow.value
                         if (activeUid != null && activeHh != null) {
                             scheduleAutoReconcileIfReady(activeUid, activeHh)
+                            repoScope.launch { refreshLiveSessions(activeUid) }
                         }
                     }
                     SyncDiagnosticsLogger.info(

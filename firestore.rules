@@ -207,6 +207,10 @@ service cloud.firestore {
              data.updatedByDeviceId is string && data.updatedByDeviceId.size() >= 1 && data.updatedByDeviceId.size() <= 64 &&
              data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 40 &&
              data.revision is int && data.revision >= 1 && data.revision <= 100000000 &&
+             (!('runId' in data) || (data.runId is string && data.runId.size() >= 1 && data.runId.size() <= 64)) &&
+             (!('watermarkEpochMillis' in data) || (data.watermarkEpochMillis is int && data.watermarkEpochMillis >= 0)) &&
+             (!('publishedAtClientEpochMillis' in data) || (data.publishedAtClientEpochMillis is int && data.publishedAtClientEpochMillis >= 0)) &&
+             (!('serverClockCalibrated' in data) || data.serverClockCalibrated is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -660,7 +664,9 @@ service cloud.firestore {
                          'skippedSegmentIds', 'savedProgressBySegmentId',
                          'segmentOvertimeMillisById', 'finishedOnTime',
                          'hasLiveRoutineChanges', 'updatedByDeviceId', 'updatedByName',
-                         'revision', 'createdAt', 'updatedAt'
+                         'revision', 'runId', 'watermarkEpochMillis',
+                         'publishedAtClientEpochMillis', 'serverClockCalibrated',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        request.auth.uid in incoming().memberUids &&
                        isValidActiveSession(incoming(), householdId, childId) &&
@@ -680,9 +686,21 @@ service cloud.firestore {
                            request.auth.uid in existing().memberUids &&
                            incoming().memberUids == existing().memberUids &&
                            incoming().revision >= existing().revision &&
+                           (!('watermarkEpochMillis' in existing()) || !('watermarkEpochMillis' in incoming()) || incoming().watermarkEpochMillis >= existing().watermarkEpochMillis) &&
                            (
                              existing().status != 'finished' ||
-                             (incoming().status == 'running' && incoming().routineStartEpochMillis > existing().routineStartEpochMillis)
+                             (
+                               incoming().status == 'running' &&
+                               (
+                                 incoming().routineStartEpochMillis > existing().routineStartEpochMillis ||
+                                 (
+                                   'runId' in incoming() &&
+                                   (!('runId' in existing()) || incoming().runId != existing().runId) &&
+                                   'watermarkEpochMillis' in incoming() &&
+                                   (!('watermarkEpochMillis' in existing()) || incoming().watermarkEpochMillis > existing().watermarkEpochMillis)
+                                 )
+                               )
+                             )
                            ) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'childName', 'routine', 'status', 'currentSegmentIndex',
@@ -693,7 +711,10 @@ service cloud.firestore {
                              'completedSegmentIds', 'skippedSegmentIds',
                              'savedProgressBySegmentId', 'segmentOvertimeMillisById',
                              'finishedOnTime', 'hasLiveRoutineChanges',
-                             'updatedByDeviceId', 'updatedByName', 'revision', 'updatedAt'
+                             'updatedByDeviceId', 'updatedByName', 'revision',
+                             'runId', 'watermarkEpochMillis',
+                             'publishedAtClientEpochMillis', 'serverClockCalibrated',
+                             'updatedAt'
                            ])
                          ) ||
                          // Action 2: Sync household memberUids after join/leave

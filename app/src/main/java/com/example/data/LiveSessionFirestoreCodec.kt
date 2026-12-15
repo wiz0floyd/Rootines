@@ -272,8 +272,15 @@ object FirestorePayloadCodec {
             "updatedByDeviceId" to session.updatedByDeviceId.trim().ifBlank { "device" }.take(64),
             "updatedByName" to sanitizeDisplayName(session.updatedByName),
             "revision" to session.revision.coerceIn(1L, 100_000_000L),
+            "watermarkEpochMillis" to session.watermarkEpochMillis.coerceAtLeast(0L),
+            "publishedAtClientEpochMillis" to session.publishedAtClientEpochMillis.coerceAtLeast(0L),
+            "serverClockCalibrated" to session.serverClockCalibrated,
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        val cleanRunId = session.runId.trim().take(64)
+        if (cleanRunId.isNotEmpty()) {
+            payload["runId"] = cleanRunId
+        }
 
         if (includeCreateImmutableFields) {
             payload["householdId"] = householdId
@@ -371,8 +378,15 @@ object FirestorePayloadCodec {
             updatedByDeviceId = doc.getString("updatedByDeviceId").orEmpty(),
             updatedByName = doc.getString("updatedByName").orEmpty(),
             revision = doc.getLong("revision") ?: 1L,
+            runId = doc.getString("runId").orEmpty().trim().take(64),
+            watermarkEpochMillis = (doc.getLong("watermarkEpochMillis") ?: 0L).coerceAtLeast(0L),
+            publishedAtClientEpochMillis = (doc.getLong("publishedAtClientEpochMillis") ?: 0L).coerceAtLeast(0L),
+            serverClockCalibrated = doc.getBoolean("serverClockCalibrated") ?: false,
             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            isFromCache = doc.metadata.isFromCache,
+            hasPendingWrites = doc.metadata.hasPendingWrites(),
+            serverUpdatedAtMillis = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.example.timer
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.example.audio.ChimeAudioEngine
 import com.example.audio.ChimeCue
@@ -19,6 +20,7 @@ import com.example.viewmodel.ActiveTimerUiState
 import com.example.viewmodel.FeedbackKind
 import com.example.viewmodel.SavedStepProgress
 import com.example.viewmodel.TimerFeedbackBanner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,7 +64,18 @@ class ActiveTimerController private constructor(
     init {
         ioScope.launch {
             cachedDeviceId = LiveTimerSyncBridge.getOrCreateDeviceId(appContext)
+            LiveTimerSyncBridge.loadCachedClockOffset(appContext)?.let { cached ->
+                if (!isServerClockCalibrated) {
+                    serverClockOffsetMillis = cached.offsetMillis
+                    isServerClockCalibrated = true
+                }
+            }
         }
+    }
+
+    private sealed interface PendingLiveOp {
+        data class Publish(val ownerId: String, val session: LiveRoutineSession) : PendingLiveOp
+        data class Clear(val ownerId: String, val childId: String) : PendingLiveOp
     }
 
     private val _uiState = MutableStateFlow(ActiveTimerUiState())
@@ -79,10 +92,14 @@ class ActiveTimerController private constructor(
 
     private val childSlots = LinkedHashMap<String, ChildTimerSlot>()
     private val lastKnownRevisionByChild = mutableMapOf<String, Long>()
+    private val lastKnownWatermarkByChild = mutableMapOf<String, Long>()
     private val childColorById = mutableMapOf<String, String>()
     private val childProfileById = mutableMapOf<String, ChildProfile>()
     private val syncedRoutineById = mutableMapOf<String, Routine>()
     private val lastBgFlexTickSecByChild = mutableMapOf<String, Int>()
+    private val publishQueueLock = Any()
+    private val pendingLiveOpByChild = mutableMapOf<String, PendingLiveOp>()
+    private val activePublishDrainJobByChild = mutableMapOf<String, Job>()
 
     private var tickerJob: Job? = null
     private var bannerClearJob: Job? = null
@@ -91,12 +108,24 @@ class ActiveTimerController private constructor(
     private var liveSyncChildrenJob: Job? = null
     private var liveSyncRoutinesJob: Job? = null
     private var liveSyncHouseholdJob: Job? = null
-    private var lastLivePublishJob: Job? = null
+    private var clockCalibrationJob: Job? = null
     private var lastObservedHouseholdId: String? = null
 
     @Volatile
     var segmentEndEpochMillis: Long = 0L
         private set
+
+    @Volatile
+    private var serverClockOffsetMillis: Long = 0L
+
+    @Volatile
+    private var isServerClockCalibrated: Boolean = false
+
+    @Volatile
+    private var lastClockCalibrationElapsedMs: Long = 0L
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
 
     private var warningPlayedSegmentId: String? = null
     private var overtimeChimePlayedSegmentId: String? = null
@@ -107,6 +136,12 @@ class ActiveTimerController private constructor(
     private var currentRevision: Long = 1L
     private var currentLastUpdatedByDeviceId: String = ""
     private var currentLastRemoteUpdatedAtMillis: Long = 0L
+    private var currentRunId: String = ""
+    private var currentWatermarkEpochMillis: Long = 0L
+    private var currentServerSegmentEndEpochMillis: Long = 0L
+    private var currentServerEffectiveTargetEpochMillis: Long = 0L
+    private var currentIsServerClockAnchored: Boolean = false
+    private var lastFallbackNotifTickSec: Long = -1L
     private var bannerSeq: Long = 0L
 
     private var activeOwnerId: String = ""
@@ -243,25 +278,143 @@ class ActiveTimerController private constructor(
         }
 
         liveSyncSessionsJob = scope.launch(Dispatchers.Main) {
-            store.observeLiveSessions(ownerId).collectLatest { remoteSessions ->
+            store.observeLiveSessionBatches(ownerId).collectLatest { batch ->
                 if (!_isLiveSyncEnabled.value) return@collectLatest
-                applyRemoteLiveSessions(remoteSessions)
+                applyRemoteLiveSessions(
+                    remoteSessions = batch.sessions,
+                    snapshotFromCache = batch.isFromCache,
+                    snapshotHasPendingWrites = batch.hasPendingWrites
+                )
+            }
+        }
+
+        triggerClockCalibrationIfNeeded(store, ownerId, force = false)
+    }
+
+    fun onAppResumed() {
+        isAppInForeground = true
+        recomputeTimingNow()
+        val hasRunning = childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished } ||
+            (_uiState.value.routine != null && _uiState.value.isRunning && !_uiState.value.isFinished)
+        if (hasRunning) {
+            if (tickerJob == null || tickerJob?.isActive != true) {
+                startTicker()
+            }
+            RoutineTimerService.startOrUpdate(appContext)
+        }
+        val store = activeStore
+        val ownerId = activeOwnerId
+        if (activeIsCloudMode && store != null && store.isCloudBacked && ownerId.isNotBlank() && _isLiveSyncEnabled.value) {
+            triggerClockCalibrationIfNeeded(store, ownerId, force = false)
+            scope.launch(Dispatchers.IO) {
+                store.refreshLiveSessions(ownerId)
             }
         }
     }
 
-    private fun applyRemoteLiveSessions(remoteSessions: List<LiveRoutineSession>) {
+    fun onAppBackgrounded() {
+        isAppInForeground = false
+    }
+
+    private fun triggerClockCalibrationIfNeeded(
+        store: RoutineStore,
+        ownerId: String,
+        force: Boolean
+    ) {
+        if (!activeIsCloudMode || !store.isCloudBacked || ownerId.isBlank()) return
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val isFresh = isServerClockCalibrated &&
+            lastClockCalibrationElapsedMs > 0L &&
+            (elapsedNow - lastClockCalibrationElapsedMs) in 0L..LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
+        if (!force && isFresh) return
+        if (clockCalibrationJob?.isActive == true) return
+
+        clockCalibrationJob = ioScope.launch {
+            val offset = runCatching { store.calibrateServerClockOffset(ownerId) }.getOrNull()
+            if (offset != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    applyServerClockOffset(offset)
+                }
+            }
+        }
+    }
+
+    internal fun applyServerClockOffsetForTest(offsetMillis: Long) {
+        applyServerClockOffset(offsetMillis)
+    }
+
+    private fun applyServerClockOffset(newOffsetMillis: Long) {
+        val wasCalibrated = isServerClockCalibrated
+        val oldOffset = serverClockOffsetMillis
+        serverClockOffsetMillis = newOffsetMillis
+        isServerClockCalibrated = true
+        lastClockCalibrationElapsedMs = SystemClock.elapsedRealtime()
+        ioScope.launch {
+            LiveTimerSyncBridge.saveCachedClockOffset(appContext, newOffsetMillis)
+        }
+
+        if (wasCalibrated && kotlin.math.abs(newOffsetMillis - oldOffset) < 250L) {
+            return
+        }
+
+        // Re-anchor any already-active server-anchored live slots immediately!
+        saveFocusedIntoSlot()
+        var reanchoredAny = false
+        for (slot in childSlots.values) {
+            if (slot.uiState.routine == null || slot.uiState.isFinished) continue
+            if (slot.isServerClockAnchored && slot.serverSegmentEndEpochMillis > 0L && slot.uiState.isRunning) {
+                slot.segmentEndEpochMillis = slot.serverSegmentEndEpochMillis - newOffsetMillis
+                if (slot.serverEffectiveTargetEpochMillis > 0L) {
+                    slot.uiState = slot.uiState.copy(
+                        effectiveTargetEpochMillis = slot.serverEffectiveTargetEpochMillis - newOffsetMillis
+                    )
+                }
+                reanchoredAny = true
+            }
+        }
+        if (reanchoredAny) {
+            _focusedChildId.value?.let { fid -> childSlots[fid] }?.let { focusedSlot ->
+                loadSlotIntoFocused(focusedSlot)
+            }
+            recomputeTimingNow()
+            persistAllSlotsToDisk()
+            postFocusedNotification()
+        }
+    }
+
+    internal fun applyRemoteLiveSessionsForTest(
+        remoteSessions: List<LiveRoutineSession>,
+        snapshotFromCache: Boolean = false,
+        snapshotHasPendingWrites: Boolean = false
+    ) {
+        applyRemoteLiveSessions(
+            remoteSessions = remoteSessions,
+            snapshotFromCache = snapshotFromCache,
+            snapshotHasPendingWrites = snapshotHasPendingWrites
+        )
+    }
+
+    private fun applyRemoteLiveSessions(
+        remoteSessions: List<LiveRoutineSession>,
+        snapshotFromCache: Boolean = false,
+        snapshotHasPendingWrites: Boolean = false
+    ) {
         val now = System.currentTimeMillis()
         val remoteByChildId = remoteSessions.associateBy { it.childId }
 
-        // Remove stale remote-only sessions that were closed on another caregiver's device
-        val removedChildIds = childSlots.values
-            .filter { slot ->
-                slot.uiState.isLiveSynced &&
-                    !slot.uiState.isFinished &&
-                    slot.childId !in remoteByChildId
-            }
-            .map { it.childId }
+        // Remove stale remote-only sessions ONLY on authoritative server-confirmed snapshots
+        // (never wipe an active timer because of an empty cold cache or pending local write!)
+        val removedChildIds = if (!snapshotFromCache && !snapshotHasPendingWrites) {
+            childSlots.values
+                .filter { slot ->
+                    slot.uiState.isLiveSynced &&
+                        !slot.uiState.isFinished &&
+                        slot.childId !in remoteByChildId
+                }
+                .map { it.childId }
+        } else {
+            emptyList()
+        }
 
         for (removedId in removedChildIds) {
             childSlots.remove(removedId)
@@ -289,34 +442,57 @@ class ActiveTimerController private constructor(
             if (remote.revision > prevMaxRev) {
                 lastKnownRevisionByChild[childId] = remote.revision
             }
+            val prevMaxWm = lastKnownWatermarkByChild[childId] ?: 0L
+            if (remote.watermarkEpochMillis > prevMaxWm) {
+                lastKnownWatermarkByChild[childId] = remote.watermarkEpochMillis
+            }
 
-            // Ignore our own echoes
-            if (remote.updatedByDeviceId == localDeviceId) continue
+            // Own echoes: never overwrite local UI or flash banner, but record confirmed server timestamps/watermarks
+            if (remote.updatedByDeviceId == localDeviceId) {
+                if (!snapshotFromCache && !remote.isFromCache && !remote.hasPendingWrites && remote.serverUpdatedAtMillis > 0L) {
+                    childSlots[childId]?.let { ownSlot ->
+                        if (remote.serverUpdatedAtMillis > ownSlot.lastRemoteUpdatedAtMillis) {
+                            ownSlot.lastRemoteUpdatedAtMillis = remote.serverUpdatedAtMillis
+                            if (_focusedChildId.value == childId) {
+                                currentLastRemoteUpdatedAtMillis = remote.serverUpdatedAtMillis
+                            }
+                        }
+                    }
+                }
+                continue
+            }
 
             val existing = childSlots[childId]
-            val ageMs = now - remote.routineStartEpochMillis
+            val estimatedServerNow = if (isServerClockCalibrated) now + serverClockOffsetMillis else now
+            val ageAnchor = if (remote.watermarkEpochMillis > 0L) {
+                remote.watermarkEpochMillis
+            } else {
+                remote.routineStartEpochMillis
+            }
+            val ageMs = estimatedServerNow - ageAnchor
             if (existing == null && (remote.status == LiveRoutineSession.STATUS_FINISHED || ageMs > ActiveTimerSessionStore.MAX_SESSION_AGE_MILLIS)) {
                 continue
             }
-            val remoteUpdatedAtMs = remote.updatedAt?.toDate()?.time ?: now
-            if (existing != null && remote.routineStartEpochMillis <= existing.routineStartEpochMillis) {
-                val shouldIgnore = when {
-                    remote.revision < existing.revision -> true
-                    remote.revision == existing.revision -> {
-                        // Deterministic tie-break when two devices concurrently publish the same revision:
-                        // higher server updatedAt wins; if equal, lexicographically higher deviceId wins.
-                        val remoteWins = (remoteUpdatedAtMs > existing.lastRemoteUpdatedAtMillis) ||
-                            (remoteUpdatedAtMs == existing.lastRemoteUpdatedAtMillis &&
-                                remote.updatedByDeviceId > existing.lastUpdatedByDeviceId)
-                        !remoteWins
-                    }
-                    else -> false
-                }
-                if (shouldIgnore) {
+
+            if (existing != null) {
+                val remoteWm = LiveTimerSyncPolicy.watermarkOf(remote, fallbackUpdatedAtMs = now)
+                val localWm = LiveTimerWatermark(
+                    runId = existing.runId,
+                    watermarkEpochMillis = existing.watermarkEpochMillis,
+                    routineStartEpochMillis = LiveTimerSyncPolicy.toServerEpochMillis(
+                        localEpochMillis = existing.routineStartEpochMillis,
+                        serverClockOffsetMillis = serverClockOffsetMillis,
+                        isServerClockCalibrated = isServerClockCalibrated
+                    ),
+                    revision = existing.revision,
+                    updatedAtMillis = existing.lastRemoteUpdatedAtMillis,
+                    updatedByDeviceId = existing.lastUpdatedByDeviceId
+                )
+                if (!LiveTimerSyncPolicy.shouldApplyRemote(remoteWm, localWm)) {
                     SyncDiagnosticsLogger.warn(
                         category = SyncLogCategory.LIVE_TIMER,
                         action = "remote_session_ignored_stale",
-                        message = "Ignored remote live update for child=$childId (remoteRev=${remote.revision}, localRev=${existing.revision}, from=${remote.updatedByDeviceId})"
+                        message = "Ignored remote live update for child=$childId (remoteWm=${remoteWm.watermarkEpochMillis}/rev=${remoteWm.revision}, localWm=${localWm.watermarkEpochMillis}/rev=${localWm.revision}, from=${remote.updatedByDeviceId})"
                     )
                     continue
                 }
@@ -330,7 +506,9 @@ class ActiveTimerController private constructor(
                 isMuted = audioEngine.isMuted,
                 nowEpoch = now,
                 hydratedChild = childProfileById[childId],
-                hydratedRoutine = syncedRoutineById[remote.routine.id]
+                hydratedRoutine = syncedRoutineById[remote.routine.id],
+                serverClockOffsetMillis = serverClockOffsetMillis,
+                isServerClockCalibrated = isServerClockCalibrated
             )
 
             // Keep existing local celebration tree states if finishing remotely
@@ -339,7 +517,7 @@ class ActiveTimerController private constructor(
             SyncDiagnosticsLogger.info(
                 category = SyncLogCategory.LIVE_TIMER,
                 action = "remote_session_applied",
-                message = "Applied remote timer for child=$childId (status=${remote.status}, seg=${remote.currentSegmentIndex}, rev=${remote.revision}, from=${remote.updatedByDeviceId})"
+                message = "Applied remote timer for child=$childId (status=${remote.status}, seg=${remote.currentSegmentIndex}, rev=${remote.revision}, wm=${remote.watermarkEpochMillis}, from=${remote.updatedByDeviceId})"
             )
 
             if (_focusedChildId.value == childId || (_focusedChildId.value == null && !updatedSlot.uiState.isFinished)) {
@@ -362,7 +540,11 @@ class ActiveTimerController private constructor(
             if (childSlots.values.any { it.uiState.isRunning && !it.uiState.isFinished }) {
                 startTicker()
                 RoutineTimerService.startOrUpdate(appContext)
-            } else if (childSlots.values.none { it.uiState.routine != null && !it.uiState.isFinished }) {
+            } else if (childSlots.values.any { it.uiState.routine != null && !it.uiState.isFinished }) {
+                // Active session(s) exist but are PAUSED -> update notification immediately to show Paused
+                RoutineTimerService.stop(appContext)
+                postFocusedNotification()
+            } else {
                 RoutineTimerService.stop(appContext)
                 RoutineNotificationHelper.cancelActiveNotification(appContext)
             }
@@ -410,7 +592,24 @@ class ActiveTimerController private constructor(
                 currentLastRemoteUpdatedAtMillis
             } else {
                 existing?.lastRemoteUpdatedAtMillis ?: 0L
-            }
+            },
+            runId = currentRunId.ifBlank { existing?.runId ?: "" },
+            watermarkEpochMillis = if (currentWatermarkEpochMillis > 0L) {
+                currentWatermarkEpochMillis
+            } else {
+                existing?.watermarkEpochMillis ?: 0L
+            },
+            serverSegmentEndEpochMillis = if (currentServerSegmentEndEpochMillis > 0L) {
+                currentServerSegmentEndEpochMillis
+            } else {
+                existing?.serverSegmentEndEpochMillis ?: 0L
+            },
+            serverEffectiveTargetEpochMillis = if (currentServerEffectiveTargetEpochMillis > 0L) {
+                currentServerEffectiveTargetEpochMillis
+            } else {
+                existing?.serverEffectiveTargetEpochMillis ?: 0L
+            },
+            isServerClockAnchored = currentIsServerClockAnchored
         )
         childSlots[focusedId] = slot
     }
@@ -427,6 +626,11 @@ class ActiveTimerController private constructor(
         currentRevision = slot.revision
         currentLastUpdatedByDeviceId = slot.lastUpdatedByDeviceId
         currentLastRemoteUpdatedAtMillis = slot.lastRemoteUpdatedAtMillis
+        currentRunId = slot.runId
+        currentWatermarkEpochMillis = slot.watermarkEpochMillis
+        currentServerSegmentEndEpochMillis = slot.serverSegmentEndEpochMillis
+        currentServerEffectiveTargetEpochMillis = slot.serverEffectiveTargetEpochMillis
+        currentIsServerClockAnchored = slot.isServerClockAnchored
         _uiState.value = slot.uiState
     }
 
@@ -437,7 +641,8 @@ class ActiveTimerController private constructor(
                 context = appContext,
                 state = state,
                 segmentEndEpochMillis = segmentEndEpochMillis,
-                otherActiveCount = otherActiveSessionsCount
+                otherActiveCount = otherActiveSessionsCount,
+                isLiveTickingActive = RoutineTimerService.isForegroundRunning || isAppInForeground
             )
         }
     }
@@ -446,7 +651,8 @@ class ActiveTimerController private constructor(
         withContext(Dispatchers.IO) {
             diskWriteMutex.withLock { }
         }
-        runCatching { lastLivePublishJob?.join() }
+        val jobs = synchronized(publishQueueLock) { activePublishDrainJobByChild.values.toList() }
+        jobs.forEach { job -> runCatching { job.join() } }
     }
 
     private fun refreshAllSessionsSnapshot() {
@@ -629,12 +835,25 @@ class ActiveTimerController private constructor(
                 pauseStartedEpochMillis = persisted.pauseStartedEpochMillis,
                 totalPausedMillis = persisted.totalPausedMillis,
                 plannedRoutineMillis = persisted.routine.totalDurationSeconds * 1000L,
-                revision = persisted.revision
+                revision = persisted.revision,
+                lastUpdatedByDeviceId = persisted.lastUpdatedByDeviceId,
+                lastRemoteUpdatedAtMillis = persisted.lastRemoteUpdatedAtMillis,
+                runId = persisted.runId,
+                watermarkEpochMillis = persisted.watermarkEpochMillis,
+                serverSegmentEndEpochMillis = persisted.serverSegmentEndEpochMillis,
+                serverEffectiveTargetEpochMillis = persisted.serverEffectiveTargetEpochMillis,
+                isServerClockAnchored = persisted.isServerClockAnchored
             )
             lastKnownRevisionByChild[persisted.childId] = maxOf(
                 lastKnownRevisionByChild[persisted.childId] ?: 0L,
                 persisted.revision
             )
+            if (persisted.watermarkEpochMillis > 0L) {
+                lastKnownWatermarkByChild[persisted.childId] = maxOf(
+                    lastKnownWatermarkByChild[persisted.childId] ?: 0L,
+                    persisted.watermarkEpochMillis
+                )
+            }
         }
 
         val targetFocus = persistedMulti.focusedChildId?.let { childSlots[it] } ?: childSlots.values.first()
@@ -689,6 +908,11 @@ class ActiveTimerController private constructor(
         val nextRev = (lastKnownRevisionByChild[resolvedChildId] ?: 0L) + 1L
         currentRevision = nextRev
         lastKnownRevisionByChild[resolvedChildId] = nextRev
+        currentRunId = LiveTimerSyncPolicy.newRunId()
+        currentWatermarkEpochMillis = 0L
+        currentServerSegmentEndEpochMillis = 0L
+        currentServerEffectiveTargetEpochMillis = 0L
+        currentIsServerClockAnchored = false
 
         val secondsUntilDeadline = computeSecondsUntilDeadline(effectiveTargetEpochMillis)
         val preStartPlan = TreeGrowthEngine.computeFlexSchedule(
@@ -1705,21 +1929,25 @@ class ActiveTimerController private constructor(
         tickerJob?.cancel()
         val childIdsToClear = childSlots.keys.toList()
         if (clearRemoteLiveSession && activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
-            val repo = resolveStore()
             val ownerId = activeOwnerId
-            scope.launch {
-                childIdsToClear.forEach { cid ->
-                    repo.clearLiveSession(ownerId, cid)
-                }
+            childIdsToClear.forEach { cid ->
+                enqueueLiveOp(cid, PendingLiveOp.Clear(ownerId, cid))
             }
         }
         childSlots.clear()
         lastKnownRevisionByChild.clear()
+        lastKnownWatermarkByChild.clear()
         lastBgFlexTickSecByChild.clear()
         pauseStartedEpochMillis = null
         totalPausedMillis = 0L
         currentLastUpdatedByDeviceId = ""
         currentLastRemoteUpdatedAtMillis = 0L
+        currentRunId = ""
+        currentWatermarkEpochMillis = 0L
+        currentServerSegmentEndEpochMillis = 0L
+        currentServerEffectiveTargetEpochMillis = 0L
+        currentIsServerClockAnchored = false
+        lastFallbackNotifTickSec = -1L
         _focusedChildId.value = null
         _allSessions.value = emptyMap()
         _uiState.value = ActiveTimerUiState(isMuted = audioEngine.isMuted)
@@ -1752,11 +1980,7 @@ class ActiveTimerController private constructor(
         childSlots.remove(childToStop)
         lastBgFlexTickSecByChild.remove(childToStop)
         if (activeIsCloudMode && activeOwnerId.isNotBlank() && _isLiveSyncEnabled.value) {
-            val repo = resolveStore()
-            val ownerId = activeOwnerId
-            scope.launch {
-                repo.clearLiveSession(ownerId, childToStop)
-            }
+            enqueueLiveOp(childToStop, PendingLiveOp.Clear(activeOwnerId, childToStop))
         }
 
         if (!stoppingFocused && focusedBefore != null && childSlots.containsKey(focusedBefore)) {
@@ -1781,6 +2005,12 @@ class ActiveTimerController private constructor(
             totalPausedMillis = 0L
             currentLastUpdatedByDeviceId = ""
             currentLastRemoteUpdatedAtMillis = 0L
+            currentRunId = ""
+            currentWatermarkEpochMillis = 0L
+            currentServerSegmentEndEpochMillis = 0L
+            currentServerEffectiveTargetEpochMillis = 0L
+            currentIsServerClockAnchored = false
+            lastFallbackNotifTickSec = -1L
             _focusedChildId.value = null
             childSlots.clear()
             lastBgFlexTickSecByChild.clear()
@@ -1797,143 +2027,163 @@ class ActiveTimerController private constructor(
         }
     }
 
+    fun recomputeTimingNow() {
+        tickAllActiveSlots(now = System.currentTimeMillis())
+    }
+
+    private fun tickAllActiveSlots(now: Long): Boolean {
+        // 1. Tick background running child slots so switcher pills, chimes, & flex plans stay live
+        val focusedId = _focusedChildId.value
+        var anyChanged = false
+        var backgroundNeedsPersist = false
+        for (slot in childSlots.values) {
+            if (slot.childId == focusedId) continue
+            val slotState = slot.uiState
+            val bgRoutine = slotState.routine
+            if (bgRoutine == null || !slotState.isRunning || slotState.isFinished) continue
+            val signed = slot.segmentEndEpochMillis - now
+            val rem = signed.coerceAtLeast(0L)
+            val over = if (signed <= 0L) (-signed).coerceAtLeast(1L) else 0L
+            val bgSeg = bgRoutine.segments.getOrNull(slotState.currentSegmentIndex)
+            val remSec = if (rem > 0L) ((rem + 999L) / 1000L).toInt() else 0
+            if (bgSeg != null) {
+                if (signed > 0L) {
+                    if (slotState.totalMillisInSegment > 45_000L &&
+                        remSec in 1..30 &&
+                        slot.warningPlayedSegmentId != bgSeg.segmentId
+                    ) {
+                        slot.warningPlayedSegmentId = bgSeg.segmentId
+                        audioEngine.playWarningChime()
+                        backgroundNeedsPersist = true
+                    }
+                } else if (slot.overtimeChimePlayedSegmentId != bgSeg.segmentId) {
+                    slot.overtimeChimePlayedSegmentId = bgSeg.segmentId
+                    audioEngine.playOvertimeStartChime()
+                    RoutineNotificationHelper.postStepOvertimeNotification(
+                        context = appContext,
+                        stepTitle = bgSeg.title,
+                        routineTitle = bgRoutine.title,
+                        childName = slotState.childName
+                    )
+                    backgroundNeedsPersist = true
+                }
+            }
+
+            // Refresh flex schedule & schedule delta once per second for background children with deadlines
+            var nextFlex = slotState.flexSchedule
+            var nextDelta = slotState.scheduleDeltaSeconds
+            val secBucket = (now / 1000L).toInt()
+            if (slotState.effectiveTargetEpochMillis != null &&
+                lastBgFlexTickSecByChild[slot.childId] != secBucket
+            ) {
+                lastBgFlexTickSecByChild[slot.childId] = secBucket
+                val secondsUntilDeadline = computeSecondsUntilDeadline(slotState.effectiveTargetEpochMillis)
+                val savedRemSecMap = buildSavedRemainingSecondsMap(slotState.savedProgressBySegmentId)
+                nextFlex = TreeGrowthEngine.computeFlexSchedule(
+                    segments = bgRoutine.segments,
+                    currentIndex = slotState.currentSegmentIndex,
+                    remainingCurrentSegmentSeconds = remSec,
+                    completedIds = slotState.completedSegmentIds,
+                    secondsUntilTargetDeadline = secondsUntilDeadline,
+                    savedRemainingSecondsById = savedRemSecMap,
+                    skippedIds = slotState.skippedSegmentIds
+                )
+                nextDelta = computeScheduleDelta(
+                    segments = bgRoutine.segments,
+                    currentIndex = slotState.currentSegmentIndex,
+                    remainingCurrentSec = remSec,
+                    completedIds = slotState.completedSegmentIds,
+                    flexPlan = nextFlex,
+                    secondsUntilDeadline = secondsUntilDeadline,
+                    savedRemainingSecondsById = savedRemSecMap,
+                    skippedIds = slotState.skippedSegmentIds
+                )
+            }
+
+            slot.uiState = slotState.copy(
+                remainingMillisInSegment = rem,
+                overtimeMillisInSegment = over,
+                flexSchedule = nextFlex,
+                scheduleDeltaSeconds = nextDelta
+            )
+            anyChanged = true
+        }
+        if (backgroundNeedsPersist) {
+            persistAllSlotsToDisk()
+        }
+
+        // 2. Tick the focused child slot
+        val state = _uiState.value
+        val routine = state.routine
+        if (routine != null && state.isRunning && !state.isFinished) {
+            val signedRemainingMs = segmentEndEpochMillis - now
+            val currentSeg = routine.segments.getOrNull(state.currentSegmentIndex)
+            if (currentSeg != null) {
+                if (signedRemainingMs > 0L) {
+                    val remainingSec = ((signedRemainingMs + 999L) / 1000L).toInt()
+                    if (state.totalMillisInSegment > 45_000L &&
+                        remainingSec in 1..30 &&
+                        warningPlayedSegmentId != currentSeg.segmentId
+                    ) {
+                        warningPlayedSegmentId = currentSeg.segmentId
+                        audioEngine.playWarningChime()
+                        persistCurrentSession(publishLive = false)
+                    }
+                    updateTimingAndFlex(remainingMs = signedRemainingMs, overtimeMs = 0L)
+                } else {
+                    val overtimeMs = (-signedRemainingMs).coerceAtLeast(1L)
+                    var overtimeBanner: TimerFeedbackBanner? = null
+                    if (overtimeChimePlayedSegmentId != currentSeg.segmentId) {
+                        overtimeChimePlayedSegmentId = currentSeg.segmentId
+                        audioEngine.playOvertimeStartChime()
+                        RoutineNotificationHelper.postStepOvertimeNotification(
+                            context = appContext,
+                            stepTitle = currentSeg.title,
+                            routineTitle = routine.title,
+                            childName = state.childName
+                        )
+                        overtimeBanner = createBanner(
+                            message = "Time's up for ${currentSeg.title} — tap All Done when ready!",
+                            kind = FeedbackKind.OVERTIME_STARTED
+                        )
+                        scheduleBannerClear(overtimeBanner.id)
+                        persistCurrentSession(publishLive = false)
+                    }
+                    updateTimingAndFlex(
+                        remainingMs = 0L,
+                        overtimeMs = overtimeMs,
+                        fallbackBanner = overtimeBanner
+                    )
+                }
+            }
+            anyChanged = true
+        }
+
+        if (anyChanged) {
+            refreshAllSessionsSnapshot()
+        }
+        return anyChanged
+    }
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive) {
                 delay(150L)
                 val now = System.currentTimeMillis()
+                tickAllActiveSlots(now)
 
-                // 1. Tick background running child slots so switcher pills, chimes, & flex plans stay live
-                val focusedId = _focusedChildId.value
-                var backgroundChanged = false
-                var backgroundNeedsPersist = false
-                for (slot in childSlots.values) {
-                    if (slot.childId == focusedId) continue
-                    val slotState = slot.uiState
-                    val bgRoutine = slotState.routine
-                    if (bgRoutine == null || !slotState.isRunning || slotState.isFinished) continue
-                    val signed = slot.segmentEndEpochMillis - now
-                    val rem = signed.coerceAtLeast(0L)
-                    val over = if (signed <= 0L) (-signed).coerceAtLeast(1L) else 0L
-                    val bgSeg = bgRoutine.segments.getOrNull(slotState.currentSegmentIndex)
-                    val remSec = if (rem > 0L) ((rem + 999L) / 1000L).toInt() else 0
-                    if (bgSeg != null) {
-                        if (signed > 0L) {
-                            if (slotState.totalMillisInSegment > 45_000L &&
-                                remSec in 1..30 &&
-                                slot.warningPlayedSegmentId != bgSeg.segmentId
-                            ) {
-                                slot.warningPlayedSegmentId = bgSeg.segmentId
-                                audioEngine.playWarningChime()
-                                backgroundNeedsPersist = true
-                            }
-                        } else if (slot.overtimeChimePlayedSegmentId != bgSeg.segmentId) {
-                            slot.overtimeChimePlayedSegmentId = bgSeg.segmentId
-                            audioEngine.playOvertimeStartChime()
-                            RoutineNotificationHelper.postStepOvertimeNotification(
-                                context = appContext,
-                                stepTitle = bgSeg.title,
-                                routineTitle = bgRoutine.title,
-                                childName = slotState.childName
-                            )
-                            backgroundNeedsPersist = true
-                        }
-                    }
-
-                    // Refresh flex schedule & schedule delta once per second for background children with deadlines
-                    var nextFlex = slotState.flexSchedule
-                    var nextDelta = slotState.scheduleDeltaSeconds
-                    val secBucket = (now / 1000L).toInt()
-                    if (slotState.effectiveTargetEpochMillis != null &&
-                        lastBgFlexTickSecByChild[slot.childId] != secBucket
-                    ) {
-                        lastBgFlexTickSecByChild[slot.childId] = secBucket
-                        val secondsUntilDeadline = computeSecondsUntilDeadline(slotState.effectiveTargetEpochMillis)
-                        val savedRemSecMap = buildSavedRemainingSecondsMap(slotState.savedProgressBySegmentId)
-                        nextFlex = TreeGrowthEngine.computeFlexSchedule(
-                            segments = bgRoutine.segments,
-                            currentIndex = slotState.currentSegmentIndex,
-                            remainingCurrentSegmentSeconds = remSec,
-                            completedIds = slotState.completedSegmentIds,
-                            secondsUntilTargetDeadline = secondsUntilDeadline,
-                            savedRemainingSecondsById = savedRemSecMap,
-                            skippedIds = slotState.skippedSegmentIds
-                        )
-                        nextDelta = computeScheduleDelta(
-                            segments = bgRoutine.segments,
-                            currentIndex = slotState.currentSegmentIndex,
-                            remainingCurrentSec = remSec,
-                            completedIds = slotState.completedSegmentIds,
-                            flexPlan = nextFlex,
-                            secondsUntilDeadline = secondsUntilDeadline,
-                            savedRemainingSecondsById = savedRemSecMap,
-                            skippedIds = slotState.skippedSegmentIds
-                        )
-                    }
-
-                    slot.uiState = slotState.copy(
-                        remainingMillisInSegment = rem,
-                        overtimeMillisInSegment = over,
-                        flexSchedule = nextFlex,
-                        scheduleDeltaSeconds = nextDelta
-                    )
-                    backgroundChanged = true
-                }
-                if (backgroundNeedsPersist) {
-                    persistAllSlotsToDisk()
-                }
-
-                // 2. Tick the focused child slot
+                // If RoutineTimerService could not enter foreground (e.g. Android 12+ background FGS restriction),
+                // keep the direct notification refreshed once per second while this process is awake.
                 val state = _uiState.value
-                val routine = state.routine
-                if (routine != null && state.isRunning && !state.isFinished) {
-                    val signedRemainingMs = segmentEndEpochMillis - now
-                    val currentSeg = routine.segments.getOrNull(state.currentSegmentIndex)
-                    if (currentSeg != null) {
-                        if (signedRemainingMs > 0L) {
-                            val remainingSec = ((signedRemainingMs + 999L) / 1000L).toInt()
-                            if (state.totalMillisInSegment > 45_000L &&
-                                remainingSec in 1..30 &&
-                                warningPlayedSegmentId != currentSeg.segmentId
-                            ) {
-                                warningPlayedSegmentId = currentSeg.segmentId
-                                audioEngine.playWarningChime()
-                                persistCurrentSession(publishLive = false)
-                            }
-                            updateTimingAndFlex(remainingMs = signedRemainingMs, overtimeMs = 0L)
-                        } else {
-                            val overtimeMs = (-signedRemainingMs).coerceAtLeast(1L)
-                            var overtimeBanner: TimerFeedbackBanner? = null
-                            if (overtimeChimePlayedSegmentId != currentSeg.segmentId) {
-                                overtimeChimePlayedSegmentId = currentSeg.segmentId
-                                audioEngine.playOvertimeStartChime()
-                                RoutineNotificationHelper.postStepOvertimeNotification(
-                                    context = appContext,
-                                    stepTitle = currentSeg.title,
-                                    routineTitle = routine.title,
-                                    childName = state.childName
-                                )
-                                overtimeBanner = createBanner(
-                                    message = "Time's up for ${currentSeg.title} — tap All Done when ready!",
-                                    kind = FeedbackKind.OVERTIME_STARTED
-                                )
-                                scheduleBannerClear(overtimeBanner.id)
-                                persistCurrentSession(publishLive = false)
-                            }
-                            updateTimingAndFlex(
-                                remainingMs = 0L,
-                                overtimeMs = overtimeMs,
-                                fallbackBanner = overtimeBanner
-                            )
-                        }
+                if (state.routine != null && state.isRunning && !state.isFinished && !RoutineTimerService.isForegroundRunning) {
+                    val secBucket = now / 1000L
+                    if (secBucket != lastFallbackNotifTickSec) {
+                        lastFallbackNotifTickSec = secBucket
+                        postFocusedNotification()
                     }
-                    backgroundChanged = true
                 }
 
-                if (backgroundChanged) {
-                    refreshAllSessionsSnapshot()
-                }
                 if (childSlots.values.none { it.uiState.isRunning && !it.uiState.isFinished } &&
                     !(state.isRunning && !state.isFinished)
                 ) {
@@ -2356,34 +2606,96 @@ class ActiveTimerController private constructor(
         val slot = childSlots[focusedId] ?: return
         if (slot.uiState.routine == null) return
 
-        val nextRev = maxOf(slot.revision, lastKnownRevisionByChild[focusedId] ?: 0L) + 1L
         val nowMs = System.currentTimeMillis()
+        val estimatedServerNow = if (isServerClockCalibrated) nowMs + serverClockOffsetMillis else nowMs
+        val nextRev = maxOf(slot.revision, lastKnownRevisionByChild[focusedId] ?: 0L) + 1L
+        val nextWm = LiveTimerSyncPolicy.nextMonotonicWatermark(
+            estimatedServerNowMs = estimatedServerNow,
+            previousHighWaterMs = maxOf(slot.watermarkEpochMillis, lastKnownWatermarkByChild[focusedId] ?: 0L)
+        )
+        val resolvedRunId = slot.runId.ifBlank { currentRunId.ifBlank { LiveTimerSyncPolicy.newRunId() } }
+
         slot.revision = nextRev
+        slot.watermarkEpochMillis = nextWm
+        slot.runId = resolvedRunId
         slot.lastUpdatedByDeviceId = localDeviceId
-        slot.lastRemoteUpdatedAtMillis = nowMs
+        slot.lastRemoteUpdatedAtMillis = estimatedServerNow
         currentRevision = nextRev
+        currentWatermarkEpochMillis = nextWm
+        currentRunId = resolvedRunId
         currentLastUpdatedByDeviceId = localDeviceId
-        currentLastRemoteUpdatedAtMillis = nowMs
+        currentLastRemoteUpdatedAtMillis = estimatedServerNow
         lastKnownRevisionByChild[focusedId] = nextRev
+        lastKnownWatermarkByChild[focusedId] = nextWm
 
         val liveDoc = LiveTimerSyncBridge.toLiveSession(
             slot = slot,
             deviceId = localDeviceId,
-            caregiverName = activeCaregiverName
+            caregiverName = activeCaregiverName,
+            nowLocalEpochMillis = nowMs,
+            serverClockOffsetMillis = serverClockOffsetMillis,
+            isServerClockCalibrated = isServerClockCalibrated
         ) ?: return
-        val repo = resolveStore()
-        val ownerId = activeOwnerId
-        lastLivePublishJob = scope.launch {
-            val result = repo.publishLiveSession(ownerId, liveDoc)
-            if (result.isFailure) {
-                val err = result.exceptionOrNull()
-                Log.w(TAG, "Failed to publish live timer session for child=$focusedId", err)
-                SyncDiagnosticsLogger.error(
-                    category = SyncLogCategory.LIVE_TIMER,
-                    action = "publish_live_session_failed",
-                    message = err?.message ?: "Live timer publish failed for child=$focusedId (rev=$nextRev)",
-                    errorCode = err?.javaClass?.simpleName
-                )
+
+        if (isServerClockCalibrated && liveDoc.status == LiveRoutineSession.STATUS_RUNNING) {
+            slot.serverSegmentEndEpochMillis = liveDoc.segmentEndEpochMillis
+            slot.serverEffectiveTargetEpochMillis = liveDoc.effectiveTargetEpochMillis
+            slot.isServerClockAnchored = true
+            currentServerSegmentEndEpochMillis = liveDoc.segmentEndEpochMillis
+            currentServerEffectiveTargetEpochMillis = liveDoc.effectiveTargetEpochMillis
+            currentIsServerClockAnchored = true
+        }
+
+        enqueueLiveOp(focusedId, PendingLiveOp.Publish(activeOwnerId, liveDoc))
+    }
+
+    private fun enqueueLiveOp(childId: String, op: PendingLiveOp) {
+        synchronized(publishQueueLock) {
+            pendingLiveOpByChild[childId] = op
+            if (activePublishDrainJobByChild[childId]?.isActive == true) {
+                return
+            }
+            activePublishDrainJobByChild[childId] = scope.launch {
+                try {
+                    while (true) {
+                        val nextOp = synchronized(publishQueueLock) {
+                            pendingLiveOpByChild.remove(childId)
+                        } ?: break
+                        val repo = resolveStore()
+                        when (nextOp) {
+                            is PendingLiveOp.Publish -> {
+                                val result = repo.publishLiveSessionConflictAware(nextOp.ownerId, nextOp.session)
+                                if (result.isFailure) {
+                                    val err = result.exceptionOrNull()
+                                    if (err is CancellationException) throw err
+                                    Log.w(TAG, "Failed to publish live timer session for child=$childId", err)
+                                    SyncDiagnosticsLogger.error(
+                                        category = SyncLogCategory.LIVE_TIMER,
+                                        action = "publish_live_session_failed",
+                                        message = err?.message ?: "Live timer publish failed for child=$childId (rev=${nextOp.session.revision}, wm=${nextOp.session.watermarkEpochMillis})",
+                                        errorCode = err?.javaClass?.simpleName
+                                    )
+                                } else {
+                                    val superseding = result.getOrNull()
+                                    if (superseding != null) {
+                                        applyRemoteLiveSessions(
+                                            remoteSessions = listOf(superseding),
+                                            snapshotFromCache = false,
+                                            snapshotHasPendingWrites = false
+                                        )
+                                    }
+                                }
+                            }
+                            is PendingLiveOp.Clear -> {
+                                repo.clearLiveSession(nextOp.ownerId, nextOp.childId)
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(publishQueueLock) {
+                        activePublishDrainJobByChild.remove(childId)
+                    }
+                }
             }
         }
     }
@@ -2432,6 +2744,13 @@ class ActiveTimerController private constructor(
                     sessionOwnerId = activeOwnerId,
                     isCloudMode = activeIsCloudMode,
                     revision = slot.revision,
+                    runId = slot.runId,
+                    watermarkEpochMillis = slot.watermarkEpochMillis,
+                    lastUpdatedByDeviceId = slot.lastUpdatedByDeviceId,
+                    lastRemoteUpdatedAtMillis = slot.lastRemoteUpdatedAtMillis,
+                    serverSegmentEndEpochMillis = slot.serverSegmentEndEpochMillis,
+                    serverEffectiveTargetEpochMillis = slot.serverEffectiveTargetEpochMillis,
+                    isServerClockAnchored = slot.isServerClockAnchored,
                     savedAtEpochMillis = System.currentTimeMillis()
                 )
             }

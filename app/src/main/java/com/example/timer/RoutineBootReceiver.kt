@@ -26,6 +26,13 @@ class RoutineBootReceiver : BroadcastReceiver() {
         if (!isSupported) return
 
         val appCtx = context.applicationContext
+        // Clear cached server clock offset whenever the phone reboots or system time/timezone changes
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {
+            LiveTimerSyncBridge.clearCachedClockOffset(appCtx)
+        }
         // Always reschedule start-time reminders synchronously from persisted local mirror
         RoutineReminderScheduler.rescheduleFromPersisted(appCtx)
 

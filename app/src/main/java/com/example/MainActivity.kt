@@ -356,6 +356,9 @@ private fun RootinesWorkspace(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = RoutineNotificationHelper.canPostNotifications(context)
                 canScheduleExactAlarms = RoutineReminderScheduler.canScheduleExactAlarms(context)
+                timerViewModel.onAppResumed()
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                timerViewModel.onAppBackgrounded()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

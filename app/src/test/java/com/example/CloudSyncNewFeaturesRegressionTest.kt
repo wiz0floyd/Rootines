@@ -384,6 +384,56 @@ class CloudSyncNewFeaturesRegressionTest {
                     rulesText.contains("'$key'")
                 )
             }
+
+            // AC-LTS8: Live session create & update payloads (including epoch watermark fields)
+            // must stay strictly within activeSessions firestore.rules allowlists!
+            val liveSession = com.example.data.LiveRoutineSession(
+                id = "child_1",
+                childId = "child_1",
+                childName = "Maya",
+                routine = routine,
+                status = com.example.data.LiveRoutineSession.STATUS_RUNNING,
+                currentSegmentIndex = 0,
+                totalMillisInSegment = 180_000L,
+                segmentEndEpochMillis = 1_700_000_180_000L,
+                routineStartEpochMillis = 1_700_000_000_000L,
+                updatedByDeviceId = "dev_1",
+                updatedByName = "Adam",
+                revision = 2L,
+                runId = "run_test_1",
+                watermarkEpochMillis = 1_700_000_000_500L,
+                publishedAtClientEpochMillis = 1_700_000_000_000L,
+                serverClockCalibrated = true
+            )
+            val liveCreatePayload = FirestorePayloadCodec.buildLiveSessionMap(
+                householdId = "hh_sync",
+                memberUids = listOf("uid_a"),
+                session = liveSession,
+                includeCreateImmutableFields = true
+            )
+            val liveUpdatePayload = FirestorePayloadCodec.buildLiveSessionMap(
+                householdId = "hh_sync",
+                memberUids = listOf("uid_a"),
+                session = liveSession,
+                includeCreateImmutableFields = false
+            )
+            assertEquals("run_test_1", liveCreatePayload["runId"])
+            assertEquals(1_700_000_000_500L, liveCreatePayload["watermarkEpochMillis"])
+            assertEquals(1_700_000_000_000L, liveCreatePayload["publishedAtClientEpochMillis"])
+            assertEquals(true, liveCreatePayload["serverClockCalibrated"])
+
+            liveCreatePayload.keys.forEach { key ->
+                assertTrue(
+                    "Live session create payload key '$key' must be explicitly listed in firestore.rules",
+                    rulesText.contains("'$key'")
+                )
+            }
+            liveUpdatePayload.keys.forEach { key ->
+                assertTrue(
+                    "Live session update payload key '$key' must be explicitly listed in firestore.rules",
+                    rulesText.contains("'$key'")
+                )
+            }
         }
     }
 }

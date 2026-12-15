@@ -48,7 +48,8 @@ class RoutineTimerService : Service() {
             context = applicationContext,
             state = state,
             segmentEndEpochMillis = controller.segmentEndEpochMillis,
-            otherActiveCount = controller.otherActiveSessionsCount
+            otherActiveCount = controller.otherActiveSessionsCount,
+            isLiveTickingActive = true
         )
 
         try {
@@ -61,13 +62,16 @@ class RoutineTimerService : Service() {
             } else {
                 startForeground(RoutineNotificationHelper.ACTIVE_NOTIFICATION_ID, notification)
             }
+            isForegroundRunning = true
         } catch (e: Exception) {
+            isForegroundRunning = false
             Log.w(TAG, "Unable to enter foreground; posting direct notification instead", e)
             RoutineNotificationHelper.postOrUpdateDirect(
                 context = applicationContext,
                 state = state,
                 segmentEndEpochMillis = controller.segmentEndEpochMillis,
-                otherActiveCount = controller.otherActiveSessionsCount
+                otherActiveCount = controller.otherActiveSessionsCount,
+                isLiveTickingActive = false
             )
             stopSelf()
             return START_NOT_STICKY
@@ -81,6 +85,7 @@ class RoutineTimerService : Service() {
         updateJob?.cancel()
         updateJob = serviceScope.launch {
             while (isActive) {
+                controller.recomputeTimingNow()
                 val current = controller.uiState.value
                 if (current.routine == null || current.isFinished) {
                     stopSelfCleanly()
@@ -90,7 +95,8 @@ class RoutineTimerService : Service() {
                     context = applicationContext,
                     state = current,
                     segmentEndEpochMillis = controller.segmentEndEpochMillis,
-                    otherActiveCount = controller.otherActiveSessionsCount
+                    otherActiveCount = controller.otherActiveSessionsCount,
+                    isLiveTickingActive = true
                 )
                 delay(1000L)
             }
@@ -98,6 +104,7 @@ class RoutineTimerService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        isForegroundRunning = false
         updateJob?.cancel()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -115,6 +122,7 @@ class RoutineTimerService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isForegroundRunning = false
         updateJob?.cancel()
         serviceScope.cancel()
     }
@@ -123,6 +131,10 @@ class RoutineTimerService : Service() {
         private const val TAG = "RoutineTimerService"
         private const val ACTION_START_OR_UPDATE = "com.example.timer.START_OR_UPDATE"
         private const val ACTION_STOP = "com.example.timer.STOP"
+
+        @Volatile
+        var isForegroundRunning: Boolean = false
+            private set
 
         fun startOrUpdate(context: Context) {
             val appCtx = context.applicationContext

@@ -119,40 +119,71 @@ object RoutineNotificationHelper {
         context: Context,
         state: ActiveTimerUiState,
         segmentEndEpochMillis: Long,
-        otherActiveCount: Int = 0
+        otherActiveCount: Int = 0,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        isLiveTickingActive: Boolean = RoutineTimerService.isForegroundRunning
     ): Notification {
         ensureChannels(context)
+
+        // Derive live remaining/overtime directly from segmentEndEpochMillis when running
+        // so background Doze/App Standby ticker pauses can never freeze the notification display.
+        val effectiveRemainingMs: Long
+        val effectiveOvertimeMs: Long
+        if (state.isRunning && !state.isFinished && segmentEndEpochMillis > 0L) {
+            val signed = segmentEndEpochMillis - nowEpochMillis
+            if (signed > 0L) {
+                effectiveRemainingMs = signed
+                effectiveOvertimeMs = 0L
+            } else {
+                effectiveRemainingMs = 0L
+                effectiveOvertimeMs = (-signed).coerceAtLeast(1L)
+            }
+        } else {
+            effectiveRemainingMs = state.remainingMillisInSegment.coerceAtLeast(0L)
+            effectiveOvertimeMs = state.overtimeMillisInSegment.coerceAtLeast(0L)
+        }
+        val effectiveIsOvertime = !state.isFinished && effectiveOvertimeMs > 0L
+        val effectiveRemainingSec = if (effectiveRemainingMs > 0L) {
+            ((effectiveRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+        } else 0
+        val effectiveOvertimeSec = (effectiveOvertimeMs / 1000L).toInt().coerceAtLeast(0)
 
         val routine = state.routine
         val segment = state.currentSegment
         val stepTitle = segment?.title ?: routine?.title ?: context.getString(R.string.app_name)
         val routineTitle = routine?.title ?: context.getString(R.string.app_name)
         val childPrefix = state.childName.trim().takeIf { it.isNotEmpty() && it != "Kiddo" }?.let { "$it · " } ?: ""
-        val swatch = if (state.isOvertime) {
+        val swatch = if (effectiveIsOvertime) {
             PencilBox.Coral
         } else {
             PencilBox.fromKey(segment?.colorKey ?: "mint")
         }
         val accentColorInt = swatch.fill.toArgb()
 
-        val progress = computeProgress0To1000(state)
+        val progress = computeProgress0To1000(
+            isOvertime = effectiveIsOvertime,
+            totalMillisInSegment = state.totalMillisInSegment,
+            remainingMillisInSegment = effectiveRemainingMs
+        )
         val timeText = when {
-            state.isOvertime -> TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)
-            else -> TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)
+            effectiveIsOvertime -> TreeGrowthEngine.formatOvertimeMinutesSeconds(effectiveOvertimeSec)
+            else -> TreeGrowthEngine.formatDurationMinutesSeconds(effectiveRemainingSec)
         }
         val contentTitle = when {
-            state.isOvertime && state.isRunning -> "$childPrefix$stepTitle · $timeText over"
-            state.isOvertime && !state.isRunning -> "$childPrefix$stepTitle · Paused ($timeText over)"
+            effectiveIsOvertime && state.isRunning && !isLiveTickingActive -> "$childPrefix$stepTitle · Overtime"
+            effectiveIsOvertime && state.isRunning -> "$childPrefix$stepTitle · $timeText over"
+            effectiveIsOvertime && !state.isRunning -> "$childPrefix$stepTitle · Paused ($timeText over)"
             !state.isRunning -> "$childPrefix$stepTitle · Paused ($timeText)"
+            !isLiveTickingActive -> "$childPrefix$stepTitle"
             else -> "$childPrefix$stepTitle · $timeText"
         }
         val stepNumber = (state.completedStepsCount + 1).coerceAtMost(state.activeTotalStepsCount)
         val extraSuffix = if (otherActiveCount > 0) " · +$otherActiveCount other" else ""
         val contentText = "Step $stepNumber of ${state.activeTotalStepsCount} · $routineTitle$extraSuffix"
-        val shortChipText = if (!state.isRunning) {
-            "Paused"
-        } else {
-            timeText.take(7)
+        val shortChipText = when {
+            !state.isRunning -> "Paused"
+            !isLiveTickingActive -> if (effectiveIsOvertime) "Over" else "Live"
+            else -> timeText.take(7)
         }
 
         val openAppPendingIntent = createOpenTimerPendingIntent(context)
@@ -170,7 +201,7 @@ object RoutineNotificationHelper {
         val chronometerBase = if (state.isRunning) {
             segmentEndEpochMillis
         } else {
-            System.currentTimeMillis()
+            nowEpochMillis
         }
 
         if (Build.VERSION.SDK_INT >= 36) {
@@ -183,7 +214,7 @@ object RoutineNotificationHelper {
                     progress = progress,
                     accentColorInt = accentColorInt,
                     isRunning = state.isRunning,
-                    isOvertime = state.isOvertime,
+                    isOvertime = effectiveIsOvertime,
                     chronometerBase = chronometerBase,
                     openAppPendingIntent = openAppPendingIntent,
                     doneLabel = doneLabel,
@@ -215,7 +246,7 @@ object RoutineNotificationHelper {
             .setShowWhen(state.isRunning)
             .setWhen(chronometerBase)
             .setUsesChronometer(state.isRunning)
-            .setChronometerCountDown(state.isRunning && !state.isOvertime)
+            .setChronometerCountDown(state.isRunning && !effectiveIsOvertime)
             .addAction(R.drawable.ic_notif_done, doneLabel, donePendingIntent)
             .addAction(pauseResumeIconRes, pauseResumeLabel, togglePausePendingIntent)
 
@@ -289,7 +320,8 @@ object RoutineNotificationHelper {
         context: Context,
         state: ActiveTimerUiState,
         segmentEndEpochMillis: Long,
-        otherActiveCount: Int = 0
+        otherActiveCount: Int = 0,
+        isLiveTickingActive: Boolean = RoutineTimerService.isForegroundRunning
     ) {
         if (!NotificationSettingsStore.current(context).canShowActiveTimer) {
             cancelActiveNotification(context)
@@ -304,7 +336,8 @@ object RoutineNotificationHelper {
             context = context,
             state = state,
             segmentEndEpochMillis = segmentEndEpochMillis,
-            otherActiveCount = otherActiveCount
+            otherActiveCount = otherActiveCount,
+            isLiveTickingActive = isLiveTickingActive
         )
         NotificationManagerCompat.from(context).notify(ACTIVE_NOTIFICATION_ID, notification)
     }
@@ -443,10 +476,14 @@ object RoutineNotificationHelper {
         NotificationManagerCompat.from(context).notify(notifId, notification)
     }
 
-    private fun computeProgress0To1000(state: ActiveTimerUiState): Int {
-        if (state.isOvertime) return PROGRESS_MAX
-        val total = state.totalMillisInSegment.coerceAtLeast(1L)
-        val elapsed = (total - state.remainingMillisInSegment).coerceIn(0L, total)
+    private fun computeProgress0To1000(
+        isOvertime: Boolean,
+        totalMillisInSegment: Long,
+        remainingMillisInSegment: Long
+    ): Int {
+        if (isOvertime) return PROGRESS_MAX
+        val total = totalMillisInSegment.coerceAtLeast(1L)
+        val elapsed = (total - remainingMillisInSegment).coerceIn(0L, total)
         return ((elapsed * PROGRESS_MAX) / total).toInt().coerceIn(0, PROGRESS_MAX)
     }
 

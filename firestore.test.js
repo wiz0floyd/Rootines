@@ -470,7 +470,48 @@ test("Pro Live Routine Sync: simultaneous sessions per child, cross-caregiver up
       routineStartEpochMillis: Date.now() + 5000,
       finishedOnTime: false,
       revision: 4,
+      runId: "run_fresh_1",
+      watermarkEpochMillis: Date.now() + 5000,
+      publishedAtClientEpochMillis: Date.now(),
+      serverClockCalibrated: true,
       updatedAt: pastDate(500),
+    })
+  );
+
+  // AC-LTS8: Regressing watermarkEpochMillis is rejected even if revision increases
+  await assertFails(
+    bobSessions.doc(CHILD_A).update({
+      status: "paused",
+      revision: 5,
+      watermarkEpochMillis: Date.now() + 1000,
+      updatedAt: pastDate(450),
+    })
+  );
+
+  // Advancing watermarkEpochMillis monotonically succeeds
+  const advancedWatermark = Date.now() + 9000;
+  await assertSucceeds(
+    bobSessions.doc(CHILD_A).update({
+      status: "finished",
+      finishedOnTime: true,
+      revision: 5,
+      watermarkEpochMillis: advancedWatermark,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Starting a fresh run with a new runId & higher watermark succeeds even if raw routineStartEpochMillis is skewed earlier
+  await assertSucceeds(
+    bobSessions.doc(CHILD_A).update({
+      status: "running",
+      routineStartEpochMillis: Date.now() - 30000,
+      finishedOnTime: false,
+      revision: 6,
+      runId: "run_fresh_2",
+      watermarkEpochMillis: advancedWatermark + 1000,
+      publishedAtClientEpochMillis: Date.now() - 30000,
+      serverClockCalibrated: true,
+      updatedAt: pastDate(350),
     })
   );
 

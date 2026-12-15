@@ -354,4 +354,12 @@ class TimerViewModel(
     fun onNotificationSettingsChanged() {
         controller.onNotificationSettingsChanged()
     }
+
+    fun onAppResumed() {
+        controller.onAppResumed()
+    }
+
+    fun onAppBackgrounded() {
+        controller.onAppBackgrounded()
+    }
 }

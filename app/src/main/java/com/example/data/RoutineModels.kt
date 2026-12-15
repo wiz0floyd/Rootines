@@ -292,8 +292,15 @@ data class LiveRoutineSession(
     val updatedByDeviceId: String = "",
     val updatedByName: String = "",
     val revision: Long = 1L,
+    val runId: String = "",
+    val watermarkEpochMillis: Long = 0L,
+    val publishedAtClientEpochMillis: Long = 0L,
+    val serverClockCalibrated: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val isFromCache: Boolean = false,
+    @get:Exclude val hasPendingWrites: Boolean = false,
+    @get:Exclude val serverUpdatedAtMillis: Long = 0L
 ) {
     companion object {
         const val STATUS_RUNNING = "running"

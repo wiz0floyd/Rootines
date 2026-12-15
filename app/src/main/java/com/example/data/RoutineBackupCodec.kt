@@ -2,6 +2,7 @@ package com.example.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -32,6 +33,12 @@ data class RoutineBackupBundle(
     val children: List<ChildProfile> = emptyList()
 )
 
+data class LiveSessionBatch(
+    val sessions: List<LiveRoutineSession> = emptyList(),
+    val isFromCache: Boolean = false,
+    val hasPendingWrites: Boolean = false
+)
+
 interface RoutineStore {
     val isCloudBacked: Boolean
         get() = false
@@ -42,6 +49,14 @@ interface RoutineStore {
     fun observeRoutines(userId: String): Flow<List<Routine>>
     fun observeCustomIcons(userId: String): Flow<List<CustomSketchIcon>> = flowOf(emptyList())
     fun observeLiveSessions(userId: String): Flow<List<LiveRoutineSession>> = flowOf(emptyList())
+    fun observeLiveSessionBatches(userId: String): Flow<LiveSessionBatch> =
+        observeLiveSessions(userId).map { list ->
+            LiveSessionBatch(
+                sessions = list,
+                isFromCache = list.isNotEmpty() && list.all { it.isFromCache },
+                hasPendingWrites = list.any { it.hasPendingWrites }
+            )
+        }
     fun observeLiveSyncEnabled(userId: String): Flow<Boolean> = flowOf(false)
     fun observeSyncStatus(): Flow<CloudSyncStatus> = flowOf(CloudSyncStatus())
 
@@ -102,8 +117,15 @@ interface RoutineStore {
     // Pro Live Routine Sync sessions
     suspend fun publishLiveSession(userId: String, session: LiveRoutineSession): Result<Unit> =
         Result.success(Unit)
+    suspend fun publishLiveSessionConflictAware(
+        userId: String,
+        session: LiveRoutineSession
+    ): Result<LiveRoutineSession?> = publishLiveSession(userId, session).map { null }
     suspend fun clearLiveSession(userId: String, childId: String): Result<Unit> =
         Result.success(Unit)
+    suspend fun refreshLiveSessions(userId: String): Result<List<LiveRoutineSession>> =
+        Result.success(emptyList())
+    suspend fun calibrateServerClockOffset(userId: String): Long? = null
 
     // Custom drawn icons
     suspend fun saveCustomIcon(userId: String, icon: CustomSketchIcon): Result<CustomSketchIcon>

@@ -39,6 +39,13 @@ data class PersistedTimerSession(
     val sessionOwnerId: String,
     val isCloudMode: Boolean,
     val revision: Long = 1L,
+    val runId: String = "",
+    val watermarkEpochMillis: Long = 0L,
+    val lastUpdatedByDeviceId: String = "",
+    val lastRemoteUpdatedAtMillis: Long = 0L,
+    val serverSegmentEndEpochMillis: Long = 0L,
+    val serverEffectiveTargetEpochMillis: Long = 0L,
+    val isServerClockAnchored: Boolean = false,
     val savedAtEpochMillis: Long
 )
 
@@ -237,6 +244,17 @@ class ActiveTimerSessionStore(private val storageFile: File) {
             put("sessionOwnerId", session.sessionOwnerId)
             put("isCloudMode", session.isCloudMode)
             put("revision", session.revision)
+            if (session.runId.isNotBlank()) {
+                put("runId", session.runId)
+            }
+            put("watermarkEpochMillis", session.watermarkEpochMillis)
+            if (session.lastUpdatedByDeviceId.isNotBlank()) {
+                put("lastUpdatedByDeviceId", session.lastUpdatedByDeviceId)
+            }
+            put("lastRemoteUpdatedAtMillis", session.lastRemoteUpdatedAtMillis)
+            put("serverSegmentEndEpochMillis", session.serverSegmentEndEpochMillis)
+            put("serverEffectiveTargetEpochMillis", session.serverEffectiveTargetEpochMillis)
+            put("isServerClockAnchored", session.isServerClockAnchored)
             put("savedAtEpochMillis", session.savedAtEpochMillis)
         }
 
@@ -373,6 +391,13 @@ class ActiveTimerSessionStore(private val storageFile: File) {
                 sessionOwnerId = ownerId,
                 isCloudMode = root.optBoolean("isCloudMode", false),
                 revision = root.optLong("revision", 1L).coerceAtLeast(1L),
+                runId = root.optString("runId", "").trim().take(64),
+                watermarkEpochMillis = root.optLong("watermarkEpochMillis", 0L).coerceAtLeast(0L),
+                lastUpdatedByDeviceId = root.optString("lastUpdatedByDeviceId", "").trim().take(64),
+                lastRemoteUpdatedAtMillis = root.optLong("lastRemoteUpdatedAtMillis", 0L).coerceAtLeast(0L),
+                serverSegmentEndEpochMillis = root.optLong("serverSegmentEndEpochMillis", 0L).coerceAtLeast(0L),
+                serverEffectiveTargetEpochMillis = root.optLong("serverEffectiveTargetEpochMillis", 0L).coerceAtLeast(0L),
+                isServerClockAnchored = root.optBoolean("isServerClockAnchored", false),
                 savedAtEpochMillis = root.optLong("savedAtEpochMillis", System.currentTimeMillis())
             )
         }
