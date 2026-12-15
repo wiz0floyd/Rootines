@@ -76,7 +76,8 @@ fun AsyncDrawableImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     targetMaxSize: Dp = 280.dp,
-    placeholderColor: Color = Color(0xFFFBF6E9)
+    placeholderColor: Color = Color(0xFFFBF6E9),
+    onBitmapLoadedForTest: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -86,19 +87,27 @@ fun AsyncDrawableImage(
     val cacheKey = remember(resId, targetPx) { "${resId}_$targetPx" }
     val cached = remember(cacheKey) { DrawableBitmapCache.get(cacheKey) }
 
-    val loadedBitmap by produceState<ImageBitmap?>(initialValue = cached, key1 = cacheKey) {
-        if (value == null) {
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching { decodeSampledDrawable(context.applicationContext, resId, targetPx) }.getOrNull()
-            }
-            if (decoded != null) {
-                DrawableBitmapCache.put(cacheKey, decoded)
-                value = decoded
-            }
+    val loadedState by produceState<Pair<String, ImageBitmap>?>(
+        initialValue = cached?.let { cacheKey to it },
+        key1 = cacheKey
+    ) {
+        val hit = DrawableBitmapCache.get(cacheKey)
+        if (hit != null) {
+            value = cacheKey to hit
+            onBitmapLoadedForTest?.invoke(resId)
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching { decodeSampledDrawable(context.applicationContext, resId, targetPx) }.getOrNull()
+        }
+        if (decoded != null) {
+            DrawableBitmapCache.put(cacheKey, decoded)
+            value = cacheKey to decoded
+            onBitmapLoadedForTest?.invoke(resId)
         }
     }
 
-    val bitmap = loadedBitmap
+    val bitmap = cached ?: loadedState?.takeIf { it.first == cacheKey }?.second ?: loadedState?.second
     if (bitmap != null) {
         Image(
             bitmap = bitmap,

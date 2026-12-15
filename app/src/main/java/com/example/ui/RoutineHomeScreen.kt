@@ -171,6 +171,8 @@ fun RoutineHomeScreen(
     onOpenExactAlarmSettings: () -> Unit = {},
     onOpenSystemNotificationSettings: () -> Unit = {},
     onOpenDrawingSpace: () -> Unit = {},
+    requireParentGate: Boolean = true,
+    onOpenParentsCorner: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onRunSyncCheck: () -> Unit = {},
     onRestartSyncListeners: () -> Unit = {},
@@ -212,6 +214,7 @@ fun RoutineHomeScreen(
     var showNotificationSettingsSheet by remember { mutableStateOf(false) }
     var pendingLogDumpToSave by remember { mutableStateOf<String?>(null) }
     var showTreeGardenSheet by remember { mutableStateOf(false) }
+    var showParentGateSheet by remember { mutableStateOf(false) }
     var showOneTimeStarterSheet by remember { mutableStateOf(false) }
     var showAddChildSheet by remember { mutableStateOf(false) }
     var editingChild by remember { mutableStateOf<ChildProfile?>(null) }
@@ -928,7 +931,31 @@ fun RoutineHomeScreen(
                 routines = childFilteredRoutines,
                 childName = selectedChild?.name,
                 childId = selectedChildId,
+                onOpenParentsCorner = {
+                    showTreeGardenSheet = false
+                    if (requireParentGate) {
+                        showParentGateSheet = true
+                    } else {
+                        onOpenParentsCorner()
+                    }
+                },
                 onDismiss = { showTreeGardenSheet = false }
+            )
+        }
+    }
+
+    if (showParentGateSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showParentGateSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            ParentGateSheetContent(
+                onUnlocked = {
+                    showParentGateSheet = false
+                    onOpenParentsCorner()
+                },
+                onCancel = { showParentGateSheet = false }
             )
         }
     }

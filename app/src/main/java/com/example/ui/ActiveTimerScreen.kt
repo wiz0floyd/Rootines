@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -94,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +105,7 @@ import com.example.R
 import com.example.data.CustomSketchIcon
 import com.example.data.RoutineSegment
 import com.example.domain.TreeGrowthEngine
+import com.example.ui.theme.AccessibleContrast
 import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.ClimbingVineProgressBar
 import com.example.ui.theme.ColoredPencilCountdownBar
@@ -152,6 +156,7 @@ fun ActiveTimerScreen(
     onReorderLiveSegment: (Int, Int) -> Unit = { _, _ -> },
     onAdjustSegmentDuration: (String, Int) -> Unit = { _, _ -> },
     onSetSaveChangesChecked: (Boolean) -> Unit = {},
+    onSetParentAwardedStarOnCompletion: (Boolean) -> Unit = {},
     onPreviewChime: (String) -> Unit = {},
     onTogglePause: () -> Unit,
     onAddOneMinute: () -> Unit,
@@ -203,6 +208,7 @@ fun ActiveTimerScreen(
                     state = state,
                     onKeepAsDaily = onKeepOneTimeAsDaily,
                     onSetSaveChangesChecked = onSetSaveChangesChecked,
+                    onSetParentAwardedStarOnCompletion = onSetParentAwardedStarOnCompletion,
                     onDone = onExitRoutine,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1752,11 +1758,14 @@ private fun RoutineCompleteCelebration(
     state: ActiveTimerUiState,
     onKeepAsDaily: () -> Unit,
     onSetSaveChangesChecked: (Boolean) -> Unit,
+    onSetParentAwardedStarOnCompletion: (Boolean) -> Unit = {},
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val sketch = LocalSketchbookColors.current
+    val accessible = AccessibleContrast.rememberUiColors()
     val showPromoteOption = state.routine?.oneTime == true || state.oneTimeKeptAsDaily
+    val showFlexibleStarOption = !state.finishedOnTime && state.routine?.oneTime == false
     val showSaveLiveChangesOption = state.hasLiveRoutineChanges &&
         state.routine?.oneTime == false &&
         state.routine.id.isNotBlank()
@@ -1780,7 +1789,7 @@ private fun RoutineCompleteCelebration(
                     .clip(RoundedCornerShape(34.dp))
                     .background(Color(0xFFFBF6E9))
                     .pencilBorder(
-                        color = if (state.finishedOnTime) sketch.starStroke else sketch.vineGreen,
+                        color = if (state.effectiveEarnedStar) sketch.starStroke else sketch.vineGreen,
                         cornerRadius = 34.dp,
                         strokeWidth = 3.5.dp
                     )
@@ -1822,21 +1831,29 @@ private fun RoutineCompleteCelebration(
 
             val hasCustomChild = state.childName.isNotBlank() && state.childName != "Kiddo"
             Text(
-                text = if (state.finishedOnTime) "On Time! Golden Star!" else "All Steps Done!",
+                text = when {
+                    state.finishedOnTime -> "On Time! Golden Star!"
+                    state.parentAwardedStarOnCompletion -> stringResource(id = R.string.flexible_star_headline)
+                    else -> "All Steps Done!"
+                },
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
 
             Text(
-                text = if (state.finishedOnTime) {
-                    if (hasCustomChild) {
+                text = when {
+                    state.finishedOnTime -> if (hasCustomChild) {
                         "Way to go, ${state.childName}! You finished ${state.routine?.title ?: "your routine"} right on time and helped ${state.childName}'s tree grow!"
                     } else {
                         "Way to go! You finished ${state.routine?.title ?: "your routine"} right on time and helped your tree grow!"
                     }
-                } else {
-                    if (hasCustomChild) {
+                    state.parentAwardedStarOnCompletion -> if (hasCustomChild) {
+                        "Way to stay flexible and finish ${state.routine?.title ?: "your routine"}, ${state.childName}! Your tree still grows today!"
+                    } else {
+                        "Way to stay flexible and finish ${state.routine?.title ?: "your routine"}! Your tree still grows today!"
+                    }
+                    else -> if (hasCustomChild) {
                         "Great job finishing every step of ${state.routine?.title ?: "your routine"}, ${state.childName}! Let's try to beat the clock next time!"
                     } else {
                         "Great job finishing every step of ${state.routine?.title ?: "your routine"}! Let's try to beat the clock next time!"
@@ -1962,6 +1979,67 @@ private fun RoutineCompleteCelebration(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+            }
+
+            if (showFlexibleStarOption) {
+                val checked = state.parentAwardedStarOnCompletion
+                val checkedSubtitle = if (hasCustomChild) {
+                    stringResource(id = R.string.award_flexible_star_checked_format, state.childName)
+                } else {
+                    stringResource(id = R.string.award_flexible_star_checked_default)
+                }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (checked) accessible.selectedChipFill else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .toggleable(
+                            value = checked,
+                            role = Role.Checkbox,
+                            onValueChange = debouncedValueChange(onValueChange = onSetParentAwardedStarOnCompletion)
+                        )
+                        .pencilBorder(
+                            color = if (checked) accessible.selectedChipBorder else accessible.cardBorder,
+                            cornerRadius = 22.dp,
+                            strokeWidth = 2.2.dp
+                        )
+                        .testTag("award_flexible_star_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // onCheckedChange = null so the full card owns merged Role.Checkbox semantics
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = null,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = accessible.primaryActionFill,
+                                checkmarkColor = accessible.onPrimaryAction
+                            )
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.award_flexible_star_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (checked) accessible.onSelectedChip else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (checked) checkedSubtitle else stringResource(id = R.string.award_flexible_star_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (checked) accessible.onSelectedChip else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
 
             if (showSaveLiveChangesOption) {

@@ -154,4 +154,15 @@
     <string name="notification_settings_cd">Notification settings</string>
     <string name="scheduled_days_title">Scheduled Days</string>
     <string name="start_reminder_title">Remind When to Start</string>
+    <string name="parents_corner_title">Parents</string>
+    <string name="parents_entry_title">Parents: Adjust Stars &amp; Tools</string>
+    <string name="parents_entry_subtitle">Adjust stars, manage kids &amp; parent settings</string>
+    <string name="parent_gate_title">Parents Only</string>
+    <string name="parent_gate_subtitle">Quick check to keep stars safe from little hands.</string>
+    <string name="parent_gate_try_again">Not quite — try this one!</string>
+    <string name="award_flexible_star_title">Award Golden Star anyway</string>
+    <string name="award_flexible_star_subtitle">Outside delay or late start? Celebrate staying flexible!</string>
+    <string name="award_flexible_star_checked_format">Golden star added to %1$s\'s tree!</string>
+    <string name="award_flexible_star_checked_default">Golden star added to your tree!</string>
+    <string name="flexible_star_headline">Flexible &amp; Focused! Golden Star!</string>
 </resources>

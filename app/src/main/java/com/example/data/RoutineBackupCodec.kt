@@ -100,6 +100,14 @@ interface RoutineStore {
     // Child profile management
     suspend fun createChild(userId: String, child: ChildProfile): Result<String>
     suspend fun updateChild(userId: String, child: ChildProfile): Result<Unit>
+    suspend fun adjustChildStars(
+        userId: String,
+        childId: String,
+        newOnTimeCompletions: Int,
+        newTotalCompletions: Int,
+        reasonKey: String,
+        actorName: String = "Parent"
+    ): Result<ChildProfile> = Result.failure(UnsupportedOperationException("Star adjustment not supported"))
     suspend fun deleteChild(userId: String, childId: String): Result<Unit>
 
     // Routine management
@@ -307,6 +315,15 @@ object RoutineBackupCodec {
             "totalCompletions",
             child.totalCompletions.coerceAtLeast(child.onTimeCompletions.coerceAtLeast(0))
         )
+        if (child.progressRevision > 0L) {
+            put("progressRevision", child.progressRevision.coerceIn(0L, 100_000_000L))
+        }
+        if (child.starAdjustmentHistory.isNotEmpty()) {
+            put("starAdjustmentHistory", JSONArray().apply {
+                com.example.domain.StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory)
+                    .forEach { put(it) }
+            })
+        }
     }
 
     private fun decodeChild(obj: JSONObject, fallbackOrder: Int): ChildProfile? {
@@ -320,6 +337,15 @@ object RoutineBackupCodec {
         }
         val onTime = obj.optInt("onTimeCompletions", 0).coerceIn(0, 100000)
         val total = obj.optInt("totalCompletions", onTime).coerceIn(onTime, 100000)
+        val progressRevision = obj.optLong("progressRevision", 0L).coerceIn(0L, 100_000_000L)
+        val history = mutableListOf<String>()
+        val historyArr = obj.optJSONArray("starAdjustmentHistory")
+        if (historyArr != null) {
+            for (i in 0 until minOf(historyArr.length(), com.example.domain.StarAdjustmentCodec.MAX_HISTORY_ENTRIES)) {
+                val raw = historyArr.optString(i, "").trim()
+                if (raw.isNotEmpty()) history.add(raw)
+            }
+        }
         return ChildProfile(
             id = id,
             name = name,
@@ -327,7 +353,9 @@ object RoutineBackupCodec {
             colorKey = obj.optString("colorKey", "mint").ifBlank { "mint" }.take(30),
             sortOrder = obj.optInt("sortOrder", fallbackOrder).coerceIn(0, 20),
             onTimeCompletions = onTime,
-            totalCompletions = total
+            totalCompletions = total,
+            progressRevision = progressRevision,
+            starAdjustmentHistory = com.example.domain.StarAdjustmentCodec.sanitizeHistoryList(history)
         )
     }
 

@@ -223,6 +223,8 @@ data class ChildProfile(
     val sortOrder: Int = 0,
     val onTimeCompletions: Int = 0,
     val totalCompletions: Int = 0,
+    val progressRevision: Long = 0L,
+    val starAdjustmentHistory: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

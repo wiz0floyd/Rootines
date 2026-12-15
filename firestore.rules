@@ -120,6 +120,8 @@ service cloud.firestore {
              data.onTimeCompletions is int && data.onTimeCompletions >= 0 && data.onTimeCompletions <= 100000 &&
              data.totalCompletions is int && data.totalCompletions >= 0 && data.totalCompletions <= 100000 &&
              data.totalCompletions >= data.onTimeCompletions &&
+             (!('progressRevision' in data) || (data.progressRevision is int && data.progressRevision >= 0 && data.progressRevision <= 100000000)) &&
+             (!('starAdjustmentHistory' in data) || (data.starAdjustmentHistory is list && data.starAdjustmentHistory.size() <= 10)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -450,7 +452,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'householdId', 'memberUids', 'name', 'avatarIconKey', 'colorKey',
-                         'sortOrder', 'onTimeCompletions', 'totalCompletions', 'createdAt', 'updatedAt'
+                         'sortOrder', 'onTimeCompletions', 'totalCompletions',
+                         'progressRevision', 'starAdjustmentHistory', 'createdAt', 'updatedAt'
                        ]) &&
                        request.auth.uid in incoming().memberUids &&
                        isValidChildProfile(incoming(), householdId) &&
@@ -485,6 +488,19 @@ service cloud.firestore {
                            incoming().onTimeCompletions >= existing().onTimeCompletions &&
                            (incoming().totalCompletions - existing().totalCompletions) >=
                              (incoming().onTimeCompletions - existing().onTimeCompletions)
+                         ) ||
+                         // Action 2b: Explicit parent manual star adjustment or tree reset (requires strictly increasing progressRevision)
+                         (
+                           isHouseholdMember(householdId) &&
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'avatarIconKey', 'colorKey', 'sortOrder',
+                             'onTimeCompletions', 'totalCompletions',
+                             'progressRevision', 'starAdjustmentHistory', 'updatedAt'
+                           ]) &&
+                           incoming().progressRevision is int &&
+                           incoming().progressRevision > (('progressRevision' in existing()) ? existing().progressRevision : 0)
                          ) ||
                          // Action 3: Sync household memberUids after join/leave
                          isSyncingHouseholdMembers(householdId)

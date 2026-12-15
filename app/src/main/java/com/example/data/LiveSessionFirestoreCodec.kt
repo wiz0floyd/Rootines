@@ -111,7 +111,7 @@ object FirestorePayloadCodec {
     ): Map<String, Any> {
         val onTime = child.onTimeCompletions.coerceIn(0, 100000)
         val total = child.totalCompletions.coerceIn(onTime, 100000)
-        return mapOf(
+        val payload = mutableMapOf<String, Any>(
             "householdId" to householdId,
             "memberUids" to memberUids.distinct().take(10),
             "name" to child.name.trim().ifBlank { "Kiddo" }.take(30),
@@ -123,6 +123,14 @@ object FirestorePayloadCodec {
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        if (child.progressRevision > 0L) {
+            payload["progressRevision"] = child.progressRevision.coerceIn(0L, 100_000_000L)
+        }
+        val cleanHistory = com.example.domain.StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory)
+        if (cleanHistory.isNotEmpty()) {
+            payload["starAdjustmentHistory"] = cleanHistory
+        }
+        return payload
     }
 
     fun buildChildUpdatePayload(child: ChildProfile): Map<String, Any> = mapOf(
@@ -143,6 +151,24 @@ object FirestorePayloadCodec {
             "sortOrder" to child.sortOrder.coerceIn(0, 20),
             "onTimeCompletions" to onTime,
             "totalCompletions" to total,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun buildChildAdjustmentPayload(child: ChildProfile): Map<String, Any> {
+        val onTime = child.onTimeCompletions.coerceIn(0, 100000)
+        val total = child.totalCompletions.coerceIn(onTime, 100000)
+        val rev = child.progressRevision.coerceIn(1L, 100_000_000L)
+        val cleanHistory = com.example.domain.StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory)
+        return mapOf(
+            "name" to child.name.trim().ifBlank { "Kiddo" }.take(30),
+            "avatarIconKey" to child.avatarIconKey.trim().ifBlank { "star" }.take(40),
+            "colorKey" to child.colorKey.trim().ifBlank { "mint" }.take(30),
+            "sortOrder" to child.sortOrder.coerceIn(0, 20),
+            "onTimeCompletions" to onTime,
+            "totalCompletions" to total,
+            "progressRevision" to rev,
+            "starAdjustmentHistory" to cleanHistory,
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }

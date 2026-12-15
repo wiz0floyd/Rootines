@@ -43,6 +43,7 @@ import com.example.auth.AuthScreen
 import com.example.auth.signOut
 import com.example.data.ChildProfile
 import com.example.data.LocalRoutineRepository
+import com.example.data.ParentSettingsStore
 import com.example.data.RoutineStore
 import com.example.data.RoutineStoreProvider
 import com.example.data.SyncDiagnosticsLogger
@@ -51,9 +52,14 @@ import com.example.timer.NotificationSettingsStore
 import com.example.timer.RoutineNotificationHelper
 import com.example.timer.RoutineReminderScheduler
 import com.example.ui.ActiveTimerScreen
+import com.example.ui.ChildProfileSheetContent
 import com.example.ui.DrawingSpaceScreen
+import com.example.ui.NotificationSettingsSheetContent
+import com.example.ui.ParentsCornerScreen
 import com.example.ui.RoutineEditorScreen
 import com.example.ui.RoutineHomeScreen
+import com.example.ui.SyncAndBackupSheetContent
+import com.example.ui.SyncDiagnosticsSheetContent
 import com.example.ui.theme.RootinesTheme
 import com.example.viewmodel.RoutineEditorViewModel
 import com.example.viewmodel.RoutineListViewModel
@@ -71,6 +77,7 @@ const val ROUTE_HOME = "home"
 const val ROUTE_TIMER = "timer"
 const val ROUTE_EDITOR = "editor"
 const val ROUTE_DRAWINGS = "drawings"
+const val ROUTE_PARENTS = "parents"
 
 private const val PREFS_NAME = "rootines_prefs"
 private const val KEY_LOCAL_ONLY = "use_local_only"
@@ -442,6 +449,9 @@ private fun RootinesWorkspace(
     val notificationSettings by remember(context) {
         NotificationSettingsStore.observe(context.applicationContext)
     }.collectAsStateWithLifecycle()
+    val parentSettings by remember(context) {
+        ParentSettingsStore.observe(context.applicationContext)
+    }.collectAsStateWithLifecycle()
     val treeState by listViewModel.treeGrowthState.collectAsStateWithLifecycle()
     val syncStatus by listViewModel.syncStatus.collectAsStateWithLifecycle()
     val isManualSyncing by listViewModel.isManualSyncing.collectAsStateWithLifecycle()
@@ -540,6 +550,12 @@ private fun RootinesWorkspace(
                 onOpenSystemNotificationSettings = ::openSystemNotificationSettings,
                 onOpenDrawingSpace = {
                     navController.navigate(ROUTE_DRAWINGS) {
+                        launchSingleTop = true
+                    }
+                },
+                requireParentGate = parentSettings.requireParentGate,
+                onOpenParentsCorner = {
+                    navController.navigate(ROUTE_PARENTS) {
                         launchSingleTop = true
                     }
                 },
@@ -644,6 +660,7 @@ private fun RootinesWorkspace(
                 onReorderLiveSegment = timerViewModel::reorderLiveSegment,
                 onAdjustSegmentDuration = timerViewModel::adjustSegmentDuration,
                 onSetSaveChangesChecked = timerViewModel::setSaveChangesChecked,
+                onSetParentAwardedStarOnCompletion = timerViewModel::setParentAwardedStarOnCompletion,
                 onPreviewChime = timerViewModel::previewChime,
                 onTogglePause = timerViewModel::togglePause,
                 onAddOneMinute = timerViewModel::addOneMinute,
@@ -753,6 +770,81 @@ private fun RootinesWorkspace(
                 onImportCustomIconsJson = listViewModel::importCustomIconsJson,
                 onExportCustomIconsJson = listViewModel::exportCustomIconsJson,
                 onShowMessage = listViewModel::showMessage
+            )
+        }
+
+        composable(ROUTE_PARENTS) {
+            com.example.ui.ParentsCornerRouteHost(
+                children = children,
+                selectedChildId = selectedChild?.id,
+                routines = (routinesState as? UiState.Success)?.data ?: emptyList(),
+                customIconsByKey = customIconsByKey,
+                household = household,
+                liveSyncEnabled = liveSyncEnabled,
+                isHouseholdBusy = isHouseholdBusy,
+                currentUserId = currentUserId,
+                isCloudMode = isCloudMode,
+                syncStatus = syncStatus,
+                isManualSyncing = isManualSyncing,
+                diagnosticLogs = diagnosticLogs,
+                syncCheckReport = syncCheckReport,
+                isRunningSyncCheck = isRunningSyncCheck,
+                userEmail = userEmail,
+                notificationSettings = notificationSettings,
+                hasNotificationPermission = hasNotificationPermission,
+                canScheduleExactAlarms = canScheduleExactAlarms,
+                requireParentGate = parentSettings.requireParentGate,
+                actionMessage = actionMessage,
+                onClearMessage = listViewModel::clearMessage,
+                onShowMessage = listViewModel::showMessage,
+                onBack = { navController.popBackStack() },
+                onSaveStarAdjustment = listViewModel::adjustChildStars,
+                onToggleRequireParentGate = { enabled ->
+                    ParentSettingsStore.setRequireParentGate(context.applicationContext, enabled)
+                },
+                onCreateChild = listViewModel::createChild,
+                onUpdateChild = listViewModel::updateChild,
+                onDeleteChild = listViewModel::deleteChild,
+                onUpdateNotificationSettings = { transform ->
+                    NotificationSettingsStore.update(context.applicationContext, transform)
+                    timerViewModel.onNotificationSettingsChanged()
+                    RoutineReminderScheduler.rescheduleFromPersisted(context.applicationContext)
+                },
+                onRequestNotificationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        openSystemNotificationSettings()
+                    }
+                },
+                onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                onOpenSystemNotificationSettings = ::openSystemNotificationSettings,
+                onSyncNow = listViewModel::syncNow,
+                onRunSyncCheck = listViewModel::runSyncCheck,
+                onRestartSyncListeners = listViewModel::restartSyncListeners,
+                onClearDiagnosticLogs = listViewModel::clearDiagnosticLogs,
+                onToggleLiveSync = listViewModel::toggleLiveSync,
+                onUpdateHouseholdName = listViewModel::updateHouseholdName,
+                onRegenerateJoinCode = listViewModel::regenerateJoinCode,
+                onJoinHouseholdByCode = { code, onJoined ->
+                    listViewModel.joinHouseholdByCode(code, onJoined)
+                },
+                onLeaveHousehold = listViewModel::leaveHousehold,
+                onExportBackupJson = listViewModel::exportBackupJson,
+                onImportBackupJson = listViewModel::importBackupJson,
+                onExportCustomIconsJson = listViewModel::exportCustomIconsJson,
+                onImportCustomIconsJson = listViewModel::importCustomIconsJson,
+                onOpenDrawingSpace = {
+                    navController.navigate(ROUTE_DRAWINGS) {
+                        launchSingleTop = true
+                    }
+                },
+                onSignedInFromLocal = onSignedInFromLocal,
+                onSignOut = {
+                    timerViewModel.stopAllRoutines(clearRemoteLiveSession = false)
+                    RoutineStoreProvider.clear()
+                    signOut(credentialManager.value, scope, onSignOutComplete = onSignedOutComplete)
+                }
             )
         }
     }

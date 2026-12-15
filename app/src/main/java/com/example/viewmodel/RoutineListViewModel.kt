@@ -294,6 +294,37 @@ class RoutineListViewModel(
         }
     }
 
+    fun adjustChildStars(
+        childId: String,
+        newOnTimeCompletions: Int,
+        newTotalCompletions: Int,
+        reasonKey: String
+    ) {
+        val childName = children.value.firstOrNull { it.id == childId }?.name?.ifBlank { "Child" } ?: "Child"
+        val actor = userDisplayName?.takeIf { it.isNotBlank() } ?: "Parent"
+        viewModelScope.launch {
+            val res = repository.adjustChildStars(
+                userId = currentUserId,
+                childId = childId,
+                newOnTimeCompletions = newOnTimeCompletions,
+                newTotalCompletions = newTotalCompletions,
+                reasonKey = reasonKey,
+                actorName = actor
+            )
+            if (res.isSuccess) {
+                val updated = res.getOrThrow()
+                _actionMessage.value = if (updated.onTimeCompletions == 0 && updated.totalCompletions == 0) {
+                    "Reset $childName's Growing Tree to 0 ★."
+                } else {
+                    "Updated $childName's tree to ${updated.onTimeCompletions} ★!"
+                }
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Could not save star adjustment right now."
+            }
+        }
+    }
+
     fun deleteChild(childId: String) {
         if (children.value.size <= 1) {
             _actionMessage.value = "Keep at least one child profile in your household."

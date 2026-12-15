@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,9 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CustomSketchIcon
@@ -39,6 +44,7 @@ import com.example.data.Routine
 import com.example.domain.TreeGrowthEngine
 import com.example.domain.TreeGrowthState
 import com.example.domain.TreeStage
+import com.example.ui.theme.AccessibleContrast
 import com.example.ui.theme.AsyncDrawableImage
 import com.example.ui.theme.LocalSketchbookColors
 import com.example.ui.theme.PencilBox
@@ -179,9 +185,11 @@ internal fun TreeGardenProgressSheet(
     routines: List<Routine>,
     childName: String? = null,
     childId: String? = null,
+    onOpenParentsCorner: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sketch = LocalSketchbookColors.current
+    val accessible = AccessibleContrast.rememberUiColors()
     val heading = if (!childName.isNullOrBlank() && childName != "Kiddo") {
         stringResource(id = R.string.child_tree_title_format, childName)
     } else {
@@ -323,6 +331,61 @@ internal fun TreeGardenProgressSheet(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (onOpenParentsCorner != null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .debouncedClickable(role = Role.Button, onClick = onOpenParentsCorner)
+                    .pencilBorder(
+                        color = accessible.cardBorder,
+                        cornerRadius = 20.dp,
+                        strokeWidth = 1.8.dp,
+                        seed = 4.7f
+                    )
+                    .testTag("tree_sheet_open_parents_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = accessible.accentIcon,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.parents_entry_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(id = R.string.parents_entry_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }

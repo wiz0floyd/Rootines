@@ -74,6 +74,7 @@ data class ActiveTimerUiState(
     val isMuted: Boolean = false,
     val isFinished: Boolean = false,
     val finishedOnTime: Boolean = false,
+    val parentAwardedStarOnCompletion: Boolean = false,
     val oneTimeKeptAsDaily: Boolean = false,
     val hasLiveRoutineChanges: Boolean = false,
     val saveChangesChecked: Boolean = false,
@@ -90,6 +91,9 @@ data class ActiveTimerUiState(
 ) {
     val currentSegment: RoutineSegment?
         get() = routine?.segments?.getOrNull(currentSegmentIndex)
+
+    val effectiveEarnedStar: Boolean
+        get() = finishedOnTime || parentAwardedStarOnCompletion
 
     val trimmedSegmentIds: Set<String>
         get() = flexSchedule.trimmedSegmentIds
@@ -329,6 +333,10 @@ class TimerViewModel(
 
     fun setSaveChangesChecked(checked: Boolean) {
         controller.setSaveChangesChecked(checked)
+    }
+
+    fun setParentAwardedStarOnCompletion(awarded: Boolean) {
+        controller.setParentAwardedStarOnCompletion(awarded)
     }
 
     fun previewChime(cueKey: String) {

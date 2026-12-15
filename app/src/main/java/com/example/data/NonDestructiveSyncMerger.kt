@@ -246,15 +246,8 @@ object NonDestructiveSyncMerger {
         val localTot = local.totalCompletions.coerceIn(localOn, 100000)
         val cloudOn = cloud.onTimeCompletions.coerceIn(0, 100000)
         val cloudTot = cloud.totalCompletions.coerceIn(cloudOn, 100000)
-
-        val mergedOn = maxOf(localOn, cloudOn)
-        val deltaOnFromCloud = (mergedOn - cloudOn).coerceAtLeast(0)
-        val deltaOnFromLocal = (mergedOn - localOn).coerceAtLeast(0)
-        val mergedTot = maxOf(
-            localTot + deltaOnFromLocal,
-            cloudTot + deltaOnFromCloud,
-            mergedOn
-        ).coerceIn(mergedOn, 100000)
+        val localRev = local.progressRevision.coerceIn(0L, 100_000_000L)
+        val cloudRev = cloud.progressRevision.coerceIn(0L, 100_000_000L)
 
         val base = if (useLocalMetadata) {
             cloud.copy(
@@ -267,9 +260,55 @@ object NonDestructiveSyncMerger {
             cloud
         }
 
+        // Explicit parent star adjustments carry a strictly higher progressRevision:
+        // - Higher local progressRevision wins (even if lower than cloud) and flags cloud push.
+        // - Higher cloud progressRevision wins (allowing partner decreases/resets to propagate).
+        // - Equal progressRevision keeps 100% existing monotonic maxOf protection against stale clouds!
+        if (localRev > cloudRev) {
+            val mergedHistory = com.example.domain.StarAdjustmentCodec.mergeHistories(
+                local = local.starAdjustmentHistory,
+                cloud = cloud.starAdjustmentHistory
+            )
+            val merged = base.copy(
+                onTimeCompletions = localOn,
+                totalCompletions = localTot,
+                progressRevision = localRev,
+                starAdjustmentHistory = mergedHistory
+            )
+            return merged to true
+        }
+        if (cloudRev > localRev) {
+            val mergedHistory = com.example.domain.StarAdjustmentCodec.mergeHistories(
+                local = cloud.starAdjustmentHistory,
+                cloud = local.starAdjustmentHistory
+            )
+            val merged = base.copy(
+                onTimeCompletions = cloudOn,
+                totalCompletions = cloudTot,
+                progressRevision = cloudRev,
+                starAdjustmentHistory = mergedHistory
+            )
+            return merged to false
+        }
+
+        val mergedOn = maxOf(localOn, cloudOn)
+        val deltaOnFromCloud = (mergedOn - cloudOn).coerceAtLeast(0)
+        val deltaOnFromLocal = (mergedOn - localOn).coerceAtLeast(0)
+        val mergedTot = maxOf(
+            localTot + deltaOnFromLocal,
+            cloudTot + deltaOnFromCloud,
+            mergedOn
+        ).coerceIn(mergedOn, 100000)
+        val mergedHistory = com.example.domain.StarAdjustmentCodec.mergeHistories(
+            local = local.starAdjustmentHistory,
+            cloud = cloud.starAdjustmentHistory
+        )
+
         val merged = base.copy(
             onTimeCompletions = mergedOn,
-            totalCompletions = mergedTot
+            totalCompletions = mergedTot,
+            progressRevision = localRev,
+            starAdjustmentHistory = mergedHistory
         )
         val cloudBehind = mergedOn > cloudOn || mergedTot > cloudTot
         return merged to cloudBehind

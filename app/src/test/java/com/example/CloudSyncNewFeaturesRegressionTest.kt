@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ChildProfile
 import com.example.data.CloudDeleteEntry
 import com.example.data.CloudLocalVault
 import com.example.data.CloudSnapshotBundle
@@ -17,6 +18,9 @@ import com.example.data.RoutineSegment
 import com.example.data.ScheduleDays
 import com.example.data.SketchPoint
 import com.example.data.SketchStrokeCodec
+import com.example.domain.StarAdjustmentCodec
+import com.example.domain.StarAdjustmentEntry
+import com.example.domain.StarAdjustmentReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -434,6 +438,163 @@ class CloudSyncNewFeaturesRegressionTest {
                     rulesText.contains("'$key'")
                 )
             }
+
+            // AC-PC7: Child create & parent star-adjustment payloads stay strictly within firestore.rules allowlists
+            val childWithAdjustment = ChildProfile(
+                id = "child_maya",
+                householdId = "hh_sync",
+                memberUids = listOf("uid_a"),
+                name = "Maya",
+                avatarIconKey = "star",
+                colorKey = "mint",
+                sortOrder = 0,
+                onTimeCompletions = 6,
+                totalCompletions = 6,
+                progressRevision = 2L,
+                starAdjustmentHistory = listOf(
+                    StarAdjustmentCodec.encode(
+                        StarAdjustmentEntry(
+                            timestampEpochMillis = 1_700_000_000_000L,
+                            deltaStars = 1,
+                            resultingStars = 6,
+                            reasonKey = StarAdjustmentReason.OUTSIDE_FACTOR.key,
+                            actorName = "Adam"
+                        )
+                    )
+                )
+            )
+            val childCreatePayload = FirestorePayloadCodec.buildChildCreatePayload(
+                householdId = "hh_sync",
+                memberUids = listOf("uid_a"),
+                child = childWithAdjustment
+            )
+            val childAdjustPayload = FirestorePayloadCodec.buildChildAdjustmentPayload(childWithAdjustment)
+            childCreatePayload.keys.forEach { key ->
+                assertTrue(
+                    "Child create payload key '$key' must be explicitly listed in firestore.rules",
+                    rulesText.contains("'$key'")
+                )
+            }
+            childAdjustPayload.keys.forEach { key ->
+                assertTrue(
+                    "Child adjustment payload key '$key' must be explicitly listed in firestore.rules",
+                    rulesText.contains("'$key'")
+                )
+            }
+        }
+    }
+
+    @Test
+    fun acPc7_explicitParentStarDecreaseAndResetPropagateViaProgressRevisionWithoutWeakeningStaleProtection() {
+        val historyEntry = StarAdjustmentCodec.encode(
+            StarAdjustmentEntry(
+                timestampEpochMillis = 1_700_000_050_000L,
+                deltaStars = -1,
+                resultingStars = 4,
+                reasonKey = StarAdjustmentReason.CORRECTION.key,
+                actorName = "Sara"
+            )
+        )
+        val localBefore = ChildProfile(
+            id = "child_maya",
+            householdId = "hh_sync",
+            name = "Maya",
+            onTimeCompletions = 5,
+            totalCompletions = 6,
+            progressRevision = 1L
+        )
+
+        // 1. Partner explicitly decreases stars (progressRevision 2 > 1) -> local adopts 4 / 6
+        val partnerAdjusted = localBefore.copy(
+            onTimeCompletions = 4,
+            totalCompletions = 6,
+            progressRevision = 2L,
+            starAdjustmentHistory = listOf(historyEntry)
+        )
+        val partnerMerge = NonDestructiveSyncMerger.merge(
+            localVault = CloudVaultSnapshot(householdId = "hh_sync", children = listOf(localBefore)),
+            cloudBundle = CloudSnapshotBundle(children = listOf(partnerAdjusted)),
+            householdId = "hh_sync"
+        )
+        val mergedAfterPartner = partnerMerge.mergedVault.children.single()
+        assertEquals(4, mergedAfterPartner.onTimeCompletions)
+        assertEquals(6, mergedAfterPartner.totalCompletions)
+        assertEquals(2L, mergedAfterPartner.progressRevision)
+        assertEquals(listOf(historyEntry), mergedAfterPartner.starAdjustmentHistory)
+        assertTrue(partnerMerge.childrenNeedingProgressPush.isEmpty())
+
+        // 2. Stale/reset cloud snapshot at SAME or LOWER progressRevision NEVER decreases local progress!
+        val staleResetCloud = localBefore.copy(
+            onTimeCompletions = 0,
+            totalCompletions = 0,
+            progressRevision = 1L
+        )
+        val staleMerge = NonDestructiveSyncMerger.merge(
+            localVault = CloudVaultSnapshot(householdId = "hh_sync", children = listOf(localBefore)),
+            cloudBundle = CloudSnapshotBundle(children = listOf(staleResetCloud)),
+            householdId = "hh_sync"
+        )
+        val mergedAfterStale = staleMerge.mergedVault.children.single()
+        assertEquals(5, mergedAfterStale.onTimeCompletions)
+        assertEquals(6, mergedAfterStale.totalCompletions)
+        assertEquals(1, staleMerge.childrenNeedingProgressPush.size)
+
+        // 3. Local explicit reset (progressRevision 3 > cloud 2) wins and flags cloud push!
+        val localReset = partnerAdjusted.copy(
+            onTimeCompletions = 0,
+            totalCompletions = 0,
+            progressRevision = 3L
+        )
+        val localResetMerge = NonDestructiveSyncMerger.merge(
+            localVault = CloudVaultSnapshot(
+                householdId = "hh_sync",
+                children = listOf(localReset),
+                pendingChildUpserts = setOf("child_maya")
+            ),
+            cloudBundle = CloudSnapshotBundle(children = listOf(partnerAdjusted)),
+            householdId = "hh_sync"
+        )
+        val mergedAfterReset = localResetMerge.mergedVault.children.single()
+        assertEquals(0, mergedAfterReset.onTimeCompletions)
+        assertEquals(0, mergedAfterReset.totalCompletions)
+        assertEquals(3L, mergedAfterReset.progressRevision)
+        assertEquals(1, localResetMerge.childrenNeedingProgressPush.size)
+    }
+
+    @Test
+    fun acPc7_cloudLocalVaultRoundTripsProgressRevisionAndStarAdjustmentHistory() {
+        val tempFile = File.createTempFile("cloud_vault_stars_", ".json")
+        tempFile.delete()
+        val vault = CloudLocalVault(storageFile = tempFile)
+        try {
+            val entry = StarAdjustmentCodec.encode(
+                StarAdjustmentEntry(
+                    timestampEpochMillis = 1_700_000_999_000L,
+                    deltaStars = 1,
+                    resultingStars = 6,
+                    reasonKey = StarAdjustmentReason.OUTSIDE_FACTOR.key,
+                    actorName = "Adam"
+                )
+            )
+            val child = ChildProfile(
+                id = "child_maya",
+                householdId = "hh_sync",
+                name = "Maya",
+                onTimeCompletions = 6,
+                totalCompletions = 6,
+                progressRevision = 4L,
+                starAdjustmentHistory = listOf(entry)
+            )
+            vault.save(CloudVaultSnapshot(householdId = "hh_sync", children = listOf(child)))
+
+            val loaded = vault.load("uid_a")
+            val loadedChild = loaded.children.single()
+            assertEquals(6, loadedChild.onTimeCompletions)
+            assertEquals(6, loadedChild.totalCompletions)
+            assertEquals(4L, loadedChild.progressRevision)
+            assertEquals(listOf(entry), loadedChild.starAdjustmentHistory)
+        } finally {
+            tempFile.delete()
         }
     }
 }

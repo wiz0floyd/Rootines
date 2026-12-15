@@ -1946,6 +1946,88 @@ class RoutineRepository(
         }
     }
 
+    override suspend fun adjustChildStars(
+        userId: String,
+        childId: String,
+        newOnTimeCompletions: Int,
+        newTotalCompletions: Int,
+        reasonKey: String,
+        actorName: String
+    ): Result<ChildProfile> {
+        var path = "households/children/$childId"
+        return try {
+            val uid = requireUserId(userId)
+            require(childId.isNotBlank()) { "Child ID is required" }
+            val (hhId, members) = requireHouseholdContext(uid)
+            val childRef = db.collection("households").document(hhId)
+                .collection("children").document(childId)
+            path = childRef.path
+
+            val safeOn = newOnTimeCompletions.coerceIn(0, 100_000)
+            val safeTot = newTotalCompletions.coerceIn(safeOn, 100_000)
+            var adjustedChild: ChildProfile? = null
+            val writeGen = writeGenCounter.incrementAndGet()
+            childWriteGenerations[childId] = writeGen
+
+            mutateVault(uid) { vault ->
+                val existing = vault.children.firstOrNull { it.id == childId }
+                    ?: ChildProfile.defaultChild(
+                        householdId = hhId,
+                        memberUids = members
+                    ).copy(id = childId)
+                val delta = safeOn - existing.onTimeCompletions
+                val nextRev = (existing.progressRevision + 1L).coerceIn(1L, 100_000_000L)
+                val entry = com.example.domain.StarAdjustmentEntry(
+                    timestampEpochMillis = System.currentTimeMillis(),
+                    deltaStars = delta,
+                    resultingStars = safeOn,
+                    reasonKey = reasonKey,
+                    actorName = actorName
+                )
+                val nextHistory = com.example.domain.StarAdjustmentCodec.prepend(
+                    existing = existing.starAdjustmentHistory,
+                    entry = entry
+                )
+                val updated = existing.copy(
+                    householdId = hhId,
+                    memberUids = existing.memberUids.ifEmpty { members },
+                    onTimeCompletions = safeOn,
+                    totalCompletions = safeTot,
+                    progressRevision = nextRev,
+                    starAdjustmentHistory = nextHistory
+                )
+                adjustedChild = updated
+                val nextChildren = (vault.children.filterNot { it.id == childId } + updated)
+                    .sortedWith(compareBy<ChildProfile> { it.sortOrder }.thenBy { it.name.lowercase() })
+                vault.copy(
+                    householdId = hhId,
+                    children = nextChildren,
+                    pendingChildUpserts = vault.pendingChildUpserts + childId
+                )
+            }
+
+            val finalChild = checkNotNull(adjustedChild)
+            val payload = FirestorePayloadCodec.buildChildAdjustmentPayload(finalChild)
+            trackBackgroundSync(
+                uid = uid,
+                task = childRef.update(payload),
+                operationType = OperationType.UPDATE,
+                path = path,
+                onSuccess = {
+                    if (childWriteGenerations[childId] == writeGen) {
+                        mutateVault(uid) { v -> v.copy(pendingChildUpserts = v.pendingChildUpserts - childId) }
+                    }
+                }
+            )
+            Result.success(finalChild)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun deleteChild(userId: String, childId: String): Result<Unit> {
         var path = "households/children/$childId"
         return try {

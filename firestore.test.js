@@ -1045,6 +1045,75 @@ test("Household routine allows valid targetDays and startReminder fields and rej
   );
 });
 
+test("ChildProfile allows explicit parent star adjustments only when progressRevision strictly increases", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await seedHouseholdWithData(alice);
+
+  const childRef = alice.collection("households").doc(HH_ID).collection("children").doc(CHILD_A);
+
+  // Normal monotonic increment (late morning: 0 onTime, 1 total)
+  await assertSucceeds(
+    childRef.update({
+      totalCompletions: 1,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Decreasing or excusing without incrementing progressRevision must FAIL
+  await assertFails(
+    childRef.update({
+      onTimeCompletions: 1,
+      totalCompletions: 1,
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Excusing the late run (+1 star without inflating totalCompletions) WITH progressRevision = 1 SUCCEEDS
+  await assertSucceeds(
+    childRef.update({
+      onTimeCompletions: 1,
+      totalCompletions: 1,
+      progressRevision: 1,
+      starAdjustmentHistory: ["1700000000000|1|1|outside_factor|Alice"],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Decreasing stars (1 -> 0) WITHOUT increasing progressRevision must FAIL
+  await assertFails(
+    childRef.update({
+      onTimeCompletions: 0,
+      totalCompletions: 1,
+      progressRevision: 1,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Decreasing stars (1 -> 0) or resetting tree (0 / 0) WITH progressRevision = 2 SUCCEEDS
+  await assertSucceeds(
+    childRef.update({
+      onTimeCompletions: 0,
+      totalCompletions: 0,
+      progressRevision: 2,
+      starAdjustmentHistory: [
+        "1700000005000|-1|0|tree_reset|Alice",
+        "1700000000000|1|1|outside_factor|Alice",
+      ],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid invariant (onTimeCompletions > totalCompletions) must FAIL even with higher progressRevision
+  await assertFails(
+    childRef.update({
+      onTimeCompletions: 5,
+      totalCompletions: 3,
+      progressRevision: 3,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
 
 
 

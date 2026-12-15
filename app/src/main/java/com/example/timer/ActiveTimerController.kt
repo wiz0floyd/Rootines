@@ -109,6 +109,8 @@ class ActiveTimerController private constructor(
     private var liveSyncRoutinesJob: Job? = null
     private var liveSyncHouseholdJob: Job? = null
     private var clockCalibrationJob: Job? = null
+    private var completionRecordJob: Job? = null
+    private var flexibleStarPersistJob: Job? = null
     private var lastObservedHouseholdId: String? = null
 
     @Volatile
@@ -1858,6 +1860,78 @@ class ActiveTimerController private constructor(
         persistCurrentSession()
     }
 
+    /**
+     * Real-time parent flexible star override on the late-completion Celebration screen.
+     * Immediately animates the golden star burst, celebration chime, and updated tree stage so
+     * the child sees adaptability rewarded live, while persisting cleanly via adjustChildStars
+     * after the initial completion record finishes (zero race condition).
+     */
+    fun setParentAwardedStarOnCompletion(awarded: Boolean) {
+        val state = _uiState.value
+        val routine = state.routine ?: return
+        if (!state.isFinished || state.finishedOnTime || routine.oneTime) return
+        if (state.parentAwardedStarOnCompletion == awarded) return
+
+        val priorTree = state.previousTreeState
+        val targetOnTime = priorTree.totalOnTimeCompletions + if (awarded) 1 else 0
+        val targetTotal = (priorTree.totalCompletions + 1).coerceAtLeast(targetOnTime)
+        val afterTree = TreeGrowthEngine.evaluate(targetOnTime, targetTotal)
+        val leveledUp = awarded && afterTree.stage != priorTree.stage
+
+        _uiState.update {
+            it.copy(
+                parentAwardedStarOnCompletion = awarded,
+                updatedTreeState = afterTree,
+                leveledUpTree = leveledUp,
+                starBurstCounter = if (awarded) it.starBurstCounter + 1 else it.starBurstCounter
+            )
+        }
+        saveFocusedIntoSlot()
+        refreshAllSessionsSnapshot()
+
+        if (awarded) {
+            audioEngine.playRoutineCelebration(onTime = true)
+        }
+
+        val repo = resolveStore()
+        val ownerId = activeOwnerId
+        val childId = state.childId
+        val actor = activeCaregiverName
+        val priorCompletionJob = completionRecordJob
+        val priorAdjustJob = flexibleStarPersistJob
+        val reasonKey = if (awarded) {
+            com.example.domain.StarAdjustmentReason.OUTSIDE_FACTOR.key
+        } else {
+            com.example.domain.StarAdjustmentReason.CORRECTION.key
+        }
+
+        flexibleStarPersistJob = scope.launch {
+            priorCompletionJob?.join()
+            priorAdjustJob?.join()
+            val result = repo.adjustChildStars(
+                userId = ownerId,
+                childId = childId,
+                newOnTimeCompletions = targetOnTime,
+                newTotalCompletions = targetTotal,
+                reasonKey = reasonKey,
+                actorName = actor
+            )
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(syncError = "Star adjustment saved locally — cloud sync will retry when online.")
+                }
+            }
+        }
+    }
+
+    internal fun hasPendingCompletionJobsForTest(): Boolean =
+        completionRecordJob?.isActive == true || flexibleStarPersistJob?.isActive == true
+
+    internal suspend fun awaitPendingCompletionJobsForTest() {
+        completionRecordJob?.join()
+        flexibleStarPersistJob?.join()
+    }
+
     fun keepOneTimeAsDaily() {
         val state = _uiState.value
         val routine = state.routine ?: return
@@ -2563,7 +2637,7 @@ class ActiveTimerController private constructor(
         if (routine.id.isNotBlank() && !routine.oneTime) {
             val repo = resolveStore()
             val ownerId = activeOwnerId
-            scope.launch {
+            completionRecordJob = scope.launch {
                 val result = repo.recordRoutineCompletion(
                     userId = ownerId,
                     routineId = routine.id,

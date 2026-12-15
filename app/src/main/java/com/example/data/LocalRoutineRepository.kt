@@ -140,6 +140,54 @@ class LocalRoutineRepository(
         }
     }
 
+    override suspend fun adjustChildStars(
+        userId: String,
+        childId: String,
+        newOnTimeCompletions: Int,
+        newTotalCompletions: Int,
+        reasonKey: String,
+        actorName: String
+    ): Result<ChildProfile> {
+        if (childId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Child ID is required."))
+        }
+        var updatedChild: ChildProfile? = null
+        val res = mutateState { children, routines, icons ->
+            val nextChildren = children.map { existing ->
+                if (existing.id == childId) {
+                    val safeOn = newOnTimeCompletions.coerceIn(0, 100_000)
+                    val safeTot = newTotalCompletions.coerceIn(safeOn, 100_000)
+                    val delta = safeOn - existing.onTimeCompletions
+                    val nextRev = (existing.progressRevision + 1L).coerceIn(1L, 100_000_000L)
+                    val entry = com.example.domain.StarAdjustmentEntry(
+                        timestampEpochMillis = System.currentTimeMillis(),
+                        deltaStars = delta,
+                        resultingStars = safeOn,
+                        reasonKey = reasonKey,
+                        actorName = actorName
+                    )
+                    val nextHistory = com.example.domain.StarAdjustmentCodec.prepend(
+                        existing = existing.starAdjustmentHistory,
+                        entry = entry
+                    )
+                    existing.copy(
+                        onTimeCompletions = safeOn,
+                        totalCompletions = safeTot,
+                        progressRevision = nextRev,
+                        starAdjustmentHistory = nextHistory
+                    ).also { updatedChild = it }
+                } else {
+                    existing
+                }
+            }
+            if (updatedChild == null) {
+                throw IllegalArgumentException("Child profile not found.")
+            }
+            Triple(nextChildren, routines, icons)
+        }
+        return res.map { checkNotNull(updatedChild) }
+    }
+
     override suspend fun deleteChild(userId: String, childId: String): Result<Unit> =
         mutateState { children, routines, icons ->
             if (children.size <= 1) {

@@ -180,6 +180,14 @@
           "type": "integer",
           "description": "Total routine completions for this child."
         },
+        "progressRevision": {
+          "type": "integer",
+          "description": "Optional strictly-increasing revision counter incremented on explicit parent star adjustments or tree resets."
+        },
+        "starAdjustmentHistory": {
+          "type": "array",
+          "description": "Optional bounded list (max 10) of compact pipe-delimited manual star adjustment audit entries."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -231,14 +231,21 @@ internal class CloudVaultReconciler(
             }
         }
 
+        val serverChildrenById = serverChildren.associateBy { it.id }
         val childProgressIds = mergeResult.childrenNeedingProgressPush.map { it.id }.toSet()
         val existingChildrenToPush = (childProgressIds + remainingPendingChildren)
             .filter { it in serverChildIds && it in childrenById }
         for (childId in existingChildrenToPush) {
             val child = childrenById.getValue(childId)
+            val serverRev = serverChildrenById[childId]?.progressRevision ?: 0L
+            val payload = if (child.progressRevision > serverRev) {
+                FirestorePayloadCodec.buildChildAdjustmentPayload(child)
+            } else {
+                FirestorePayloadCodec.buildChildRestorePayload(child)
+            }
             try {
                 hhRef.collection("children").document(childId)
-                    .update(FirestorePayloadCodec.buildChildRestorePayload(child))
+                    .update(payload)
                     .await()
                 remainingPendingChildren.remove(childId)
                 pushedProgressCount++
