@@ -28,6 +28,7 @@ Rootines is a storybook-inspired visual routine timer for Android (Kotlin + Jetp
 
 Full feature guides and specifications live under `docs/` (and will be published to the project docs site):
 
+- [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
 - [Live Routine Timer Sync & Epoch Watermark](docs/features/live-timer-sync.md)
 - [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)
 - [Notification Settings](docs/features/notification-settings.md)
