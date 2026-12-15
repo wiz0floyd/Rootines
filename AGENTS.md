@@ -33,7 +33,8 @@ Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/
 Follow `CONTRIBUTING.md`:
 1. Write failing automated tests for every Acceptance Criterion first and confirm they fail for the expected reason before implementing feature code.
 2. **Compose Robolectric Debouncer Gotcha**: UI controls use `LocalTapDebouncer` / `AppTapDebouncer` (500ms toddler cooldown). In Compose Robolectric tests, reset `AppTapDebouncer.reset()` in `@Before` and `@After` and provide an instant test `TapDebouncer` via `LocalTapDebouncer` so consecutive clicks are not swallowed and sibling test classes are not affected.
-3. Run the full suite before finishing:
+3. **Android 16 (API 36) Robolectric Compatibility**: Wrap API 36 minor-release framework calls (such as `Notification.Builder.setRequestPromotedOngoing`) in `try { ... } catch (_: Throwable)` with a `NotificationCompat` fallback so Robolectric SDK 36 tests and early/OEM builds never fail with `NoSuchMethodError`.
+4. Run the full suite before finishing:
    ```powershell
    .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
    ```
@@ -72,6 +73,6 @@ Whenever adding or modifying fields on `Routine`, `RoutineSegment`, `ChildProfil
 - **Tagged Dev Releases**:
   1. Bump `versionCode` and `versionName` in `app/build.gradle.kts` (e.g., `20 -> 21`, `"20.0" -> "21.0"`).
   2. Run `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` and ensure 100% pass.
-  3. Commit the version bump, push branch, create annotated tag `v<versionName>` (`git tag -a v21.0 -m "Rootines v21.0"`), and push the tag.
+  3. Commit the version bump on the target branch (keep `main` untouched when working on an `rc/*` branch unless explicitly asked to merge), push branch, create annotated tag `v<versionName>` (`git tag -a v21.0 -m "Rootines v21.0"`), and push the tag.
   4. Publish the GitHub Release named `Rootines v<versionName> (dev build)` with `rootines-v<versionName>-debug.apk` (copied from `app/build/outputs/apk/debug/app-debug.apk`) attached via `gh release create`.
 - Never commit untracked local folders/secrets (`.claude/`, `app/google-services.json`, `graphify-out/`).
