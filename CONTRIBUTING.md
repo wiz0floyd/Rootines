@@ -66,7 +66,34 @@ gradle :app:testDebugUnitTest
 
 ## 4. Feature Checklist
 
-- [ ] Acceptance criteria are clear, unambiguous, and testable.
+- [ ] User stories, behavioral docs, and testable Acceptance Criteria are documented in `docs/features/` before coding (Documentation-Driven Development).
+- [ ] All new/modified UI meets **WCAG 2.1 Level AA** (`docs/features/accessibility-wcag-aa.md`: contrast >= 4.5:1 text / 3.0:1 borders & icons across all 4 themes, >= 48dp touch targets, merged `Role.Switch` rows, non-color cues, 200% font-scale reflow).
 - [ ] Failing test(s) covering the AC were written, verified failing, and committed before feature code.
+- [ ] Any data model or sync change updates `RoutineModels`, `RoutineBackupCodec`, `LocalRoutineRepository`, `LiveSessionFirestoreCodec`, `NonDestructiveSyncMerger`, `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js`, and cloud sync regression tests.
 - [ ] Feature implementation passes all new AC tests.
-- [ ] Full test suite (`gradle :app:testDebugUnitTest`) passes with zero regressions.
+- [ ] Full test suite (`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`) passes with zero regressions.
+
+---
+
+## 5. Deploying Firestore Rules & Publishing Releases
+
+### Deploy Updated Firestore Rules
+Whenever `firestore.rules` changes, deploy rules before releasing to Cloud Sync users:
+
+```powershell
+$env:GOOGLE_APPLICATION_CREDENTIALS = "<path-to-firebase-adminsdk.json>"
+firebase deploy --only firestore:rules --project <firebase-project-id>
+```
+
+### Publish a Tagged Dev Release
+1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
+2. Run `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`.
+3. Commit and push the branch, then create and push an annotated tag:
+   ```powershell
+   git tag -a v<versionName> -m "Rootines v<versionName>"
+   git push origin v<versionName>
+   ```
+4. Copy `app/build/outputs/apk/debug/app-debug.apk` to `rootines-v<versionName>-debug.apk` (outside tracked paths) and publish via GitHub CLI:
+   ```powershell
+   gh release create v<versionName> rootines-v<versionName>-debug.apk --title "Rootines v<versionName> (dev build)" --notes "<release notes>"
+   ```
