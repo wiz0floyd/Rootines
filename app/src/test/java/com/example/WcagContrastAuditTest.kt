@@ -59,6 +59,18 @@ class WcagContrastAuditTest {
                 unselectedBorderRatio >= 3.0
             )
 
+            // Secondary button / card border against surface & background >= 3.0:1 (WCAG 1.4.11)
+            val cardBorderOnSurface = AccessibleContrast.contrastRatio(tokens.cardBorder, scheme.surface)
+            val cardBorderOnBg = AccessibleContrast.contrastRatio(tokens.cardBorder, scheme.background)
+            assertTrue(
+                "$themeName cardBorder on surface ($cardBorderOnSurface) must be >= 3.0:1",
+                cardBorderOnSurface >= 3.0
+            )
+            assertTrue(
+                "$themeName cardBorder on background ($cardBorderOnBg) must be >= 3.0:1",
+                cardBorderOnBg >= 3.0
+            )
+
             // Accent text on surface & background >= 4.5:1
             val accentTextOnSurface = AccessibleContrast.contrastRatio(tokens.accentText, scheme.surface)
             val accentTextOnBg = AccessibleContrast.contrastRatio(tokens.accentText, scheme.background)

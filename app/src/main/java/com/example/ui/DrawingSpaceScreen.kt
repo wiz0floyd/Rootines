@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -80,6 +84,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -255,21 +260,6 @@ fun DrawingSpaceScreen(
                         )
                     },
                     actions = {
-                        SketchIconButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            icon = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "Upload photo icon",
-                            tint = accessible.accentIcon,
-                            ringColor = accessible.cardBorder,
-                            buttonSize = 48.dp,
-                            ringSize = 42.dp,
-                            iconSize = 22.dp,
-                            modifier = Modifier.testTag("drawing_space_upload_photo")
-                        )
                         Box {
                             SketchIconButton(
                                 onClick = { showOverflowMenu = true },
@@ -322,28 +312,41 @@ fun DrawingSpaceScreen(
                     }
                 )
             },
-            floatingActionButton = {
-                SketchPrimaryButton(
-                    onClick = { showCreateSketchpad = true },
-                    fillColor = accessible.primaryActionFill,
-                    strokeColor = accessible.selectedChipBorder,
-                    contentColor = accessible.onPrimaryAction,
-                    cornerRadius = 24.dp,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
-                        .testTag("drawing_space_new_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "New Drawing",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+            bottomBar = {
+                if (customIcons.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drawing_space_bottom_dock")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            HorizontalDivider(
+                                thickness = 1.5.dp,
+                                color = accessible.unselectedChipBorder.copy(alpha = 0.7f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                DrawingSpaceCreationButtons(
+                                    onUploadPhoto = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onNewDrawing = { showCreateSketchpad = true }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -396,77 +399,151 @@ fun DrawingSpaceScreen(
                     }
 
                     if (customIcons.isEmpty()) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 24.dp)
-                                .pencilWashBackground(
-                                    paperBase = MaterialTheme.colorScheme.surface,
-                                    washColor = accessible.primaryActionFill,
-                                    cornerRadius = 26.dp,
-                                    hatchAlpha = 0.08f
-                                )
-                                .pencilBorder(
-                                    color = accessible.cardBorder,
-                                    cornerRadius = 26.dp,
-                                    strokeWidth = 2.dp,
-                                    dashed = true
-                                )
-                                .padding(28.dp),
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 20.dp, bottom = 24.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pencilWashBackground(
+                                        paperBase = MaterialTheme.colorScheme.surface,
+                                        washColor = accessible.primaryActionFill,
+                                        cornerRadius = 26.dp,
+                                        hatchAlpha = 0.08f
+                                    )
+                                    .pencilBorder(
+                                        color = accessible.cardBorder,
+                                        cornerRadius = 26.dp,
+                                        strokeWidth = 2.dp,
+                                        dashed = true
+                                    )
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Brush,
-                                    contentDescription = null,
-                                    tint = accessible.accentIcon,
-                                    modifier = Modifier.size(44.dp)
-                                )
-                                Text(
-                                    text = "Your Drawing Space is empty",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Sketch your own colored-pencil icons or upload a photo to personalize routines and steps.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                SketchPrimaryButton(
-                                    onClick = { showCreateSketchpad = true },
-                                    fillColor = accessible.primaryActionFill,
-                                    strokeColor = accessible.selectedChipBorder,
-                                    contentColor = accessible.onPrimaryAction,
-                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Brush, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Start Drawing", style = MaterialTheme.typography.titleMedium)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Brush,
+                                        contentDescription = null,
+                                        tint = accessible.accentIcon,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Text(
+                                        text = "Your Drawing Space is empty",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Sketch your own colored-pencil icons or upload a photo to personalize routines and steps.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    DrawingSpaceCreationButtons(
+                                        onUploadPhoto = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        onNewDrawing = { showCreateSketchpad = true }
+                                    )
                                 }
                             }
                         }
                     } else if (filteredIcons.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No matching drawings found.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (filter == DrawingSpaceFilter.PHOTOS && searchQuery.isBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .pencilWashBackground(
+                                        paperBase = MaterialTheme.colorScheme.surface,
+                                        washColor = accessible.cardBorder,
+                                        cornerRadius = 24.dp,
+                                        hatchAlpha = 0.07f
+                                    )
+                                    .pencilBorder(
+                                        color = accessible.cardBorder,
+                                        cornerRadius = 24.dp,
+                                        strokeWidth = 1.8.dp,
+                                        dashed = true
+                                    )
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                                        contentDescription = null,
+                                        tint = accessible.accentIcon,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                    Text(
+                                        text = "No photos uploaded yet",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Pick a photo from your device to use as a custom routine or step icon.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    SketchSecondaryButton(
+                                        onClick = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        tintColor = accessible.cardBorder,
+                                        strokeColor = accessible.cardBorder,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        cornerRadius = 20.dp,
+                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+                                            .testTag("drawing_space_photos_empty_upload")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                                            contentDescription = null,
+                                            tint = accessible.accentIcon,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Upload Photo",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No matching drawings found.",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 152.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(filteredIcons, key = { it.id }) { icon ->
@@ -646,6 +723,95 @@ fun DrawingSpaceScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun DrawingSpaceCreationButtons(
+    onUploadPhoto: () -> Unit,
+    onNewDrawing: () -> Unit
+) {
+    val accessible = AccessibleContrast.rememberUiColors()
+    val stackVertically = LocalDensity.current.fontScale >= 1.5f
+
+    @Composable
+    fun UploadPhotoButton(modifier: Modifier) {
+        SketchSecondaryButton(
+            onClick = onUploadPhoto,
+            tintColor = accessible.cardBorder,
+            strokeColor = accessible.cardBorder,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            cornerRadius = 20.dp,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
+                .testTag("drawing_space_upload_photo")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AddPhotoAlternate,
+                contentDescription = null,
+                tint = accessible.accentIcon,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Upload Photo",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    @Composable
+    fun NewDrawingButton(modifier: Modifier) {
+        SketchPrimaryButton(
+            onClick = onNewDrawing,
+            fillColor = accessible.primaryActionFill,
+            strokeColor = accessible.selectedChipBorder,
+            contentColor = accessible.onPrimaryAction,
+            cornerRadius = 20.dp,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
+                .testTag("drawing_space_new_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "New Drawing",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (stackVertically) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            UploadPhotoButton(modifier = Modifier.fillMaxWidth())
+            NewDrawingButton(modifier = Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            UploadPhotoButton(modifier = Modifier.weight(1f).fillMaxHeight())
+            NewDrawingButton(modifier = Modifier.weight(1f).fillMaxHeight())
+        }
     }
 }
 

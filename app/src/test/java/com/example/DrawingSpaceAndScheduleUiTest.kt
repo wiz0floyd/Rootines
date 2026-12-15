@@ -13,6 +13,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import com.example.data.CustomIconImageCodec
 import com.example.data.CustomSketchIcon
 import com.example.data.CustomSketchStroke
@@ -467,5 +470,193 @@ class DrawingSpaceAndScheduleUiTest {
         composeRule.waitForIdle()
         assertTrue(!settings.allNotificationsEnabled)
         composeRule.onNodeWithTag("notif_step_overtime_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun acDs9_drawingSpacePairsUploadPhotoBesideNewDrawingInBottomDock() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalTapDebouncer provides instantDebouncer()) {
+                RootinesTheme {
+                    DrawingSpaceScreen(
+                        customIcons = sampleIcons,
+                        usageCountsByIconKey = mapOf("sketch_drw_dino" to 2),
+                        onBack = {},
+                        onCreateCustomIcon = { _, _, _ -> },
+                        onUpdateCustomIcon = { _, _, _, _ -> },
+                        onDuplicateCustomIcon = {},
+                        onDeleteCustomIcon = {},
+                        onImportCustomIconsJson = {},
+                        onExportCustomIconsJson = { Result.success("{}") },
+                        onShowMessage = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Bottom creation dock renders both labeled actions side-by-side in thumb zone
+        composeRule.onNodeWithTag("drawing_space_bottom_dock").assertIsDisplayed()
+
+        val uploadNode = composeRule.onNodeWithTag("drawing_space_upload_photo")
+            .assertIsDisplayed()
+            .assert(hasText("Upload Photo"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        val newDrawingNode = composeRule.onNodeWithTag("drawing_space_new_fab")
+            .assertIsDisplayed()
+            .assert(hasText("New Drawing"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        val uploadBounds = uploadNode.getUnclippedBoundsInRoot()
+        val newBounds = newDrawingNode.getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Upload Photo must be in bottom dock (top=${uploadBounds.top}), not isolated in TopAppBar",
+            uploadBounds.top > 500.dp
+        )
+        assertTrue(
+            "Upload Photo (${uploadBounds.top}) and New Drawing (${newBounds.top}) must be aligned side-by-side",
+            abs(uploadBounds.top.value - newBounds.top.value) <= 8f
+        )
+        assertTrue(
+            "Upload Photo (right=${uploadBounds.right}) must sit to the left of New Drawing (left=${newBounds.left}) without overlapping",
+            uploadBounds.right <= newBounds.left
+        )
+    }
+
+    @Test
+    fun acDs9_drawingSpaceEmptyStateShowsBothActionsWithoutDuplicateDock() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalTapDebouncer provides instantDebouncer()) {
+                RootinesTheme {
+                    DrawingSpaceScreen(
+                        customIcons = emptyList(),
+                        usageCountsByIconKey = emptyMap(),
+                        onBack = {},
+                        onCreateCustomIcon = { _, _, _ -> },
+                        onUpdateCustomIcon = { _, _, _, _ -> },
+                        onDuplicateCustomIcon = {},
+                        onDeleteCustomIcon = {},
+                        onImportCustomIconsJson = {},
+                        onExportCustomIconsJson = { Result.success("{}") },
+                        onShowMessage = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Bottom dock must be hidden in empty state so creation actions are not duplicated
+        composeRule.onNodeWithTag("drawing_space_bottom_dock").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("drawing_space_upload_photo")
+            .assertIsDisplayed()
+            .assert(hasText("Upload Photo"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        composeRule.onNodeWithTag("drawing_space_new_fab")
+            .assertIsDisplayed()
+            .assert(hasText("New Drawing"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun acDs9_drawingSpacePhotosEmptyFilterShowsContextualUploadAction() {
+        val drawingsOnly = listOf(
+            CustomSketchIcon(id = "drw_dino", label = "Green Dino", strokesData = sampleVectorStrokes)
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalTapDebouncer provides instantDebouncer()) {
+                RootinesTheme {
+                    DrawingSpaceScreen(
+                        customIcons = drawingsOnly,
+                        usageCountsByIconKey = emptyMap(),
+                        onBack = {},
+                        onCreateCustomIcon = { _, _, _ -> },
+                        onUpdateCustomIcon = { _, _, _, _ -> },
+                        onDuplicateCustomIcon = {},
+                        onDeleteCustomIcon = {},
+                        onImportCustomIconsJson = {},
+                        onExportCustomIconsJson = { Result.success("{}") },
+                        onShowMessage = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("drawing_filter_photos").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("No photos uploaded yet").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawing_space_photos_empty_upload")
+            .assertIsDisplayed()
+            .assert(hasText("Upload Photo"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun acDs9_acA11y5_drawingSpaceBottomDockStacksCleanlyAt200PercentFontScale() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalTapDebouncer provides instantDebouncer(),
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f)
+            ) {
+                RootinesTheme {
+                    DrawingSpaceScreen(
+                        customIcons = sampleIcons,
+                        usageCountsByIconKey = emptyMap(),
+                        onBack = {},
+                        onCreateCustomIcon = { _, _, _ -> },
+                        onUpdateCustomIcon = { _, _, _, _ -> },
+                        onDuplicateCustomIcon = {},
+                        onDeleteCustomIcon = {},
+                        onImportCustomIconsJson = {},
+                        onExportCustomIconsJson = { Result.success("{}") },
+                        onShowMessage = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("drawing_space_bottom_dock").assertIsDisplayed()
+
+        val uploadBounds = composeRule.onNodeWithTag("drawing_space_upload_photo")
+            .assertIsDisplayed()
+            .assert(hasText("Upload Photo"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .getUnclippedBoundsInRoot()
+
+        val newBounds = composeRule.onNodeWithTag("drawing_space_new_fab")
+            .assertIsDisplayed()
+            .assert(hasText("New Drawing"))
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Upload Photo must stay inside the bottom dock at 200% font scale (top=${uploadBounds.top})",
+            uploadBounds.top > 400.dp
+        )
+        assertTrue(
+            "Upload Photo must fit within 360dp width at 200% font scale (right=${uploadBounds.right})",
+            uploadBounds.right <= 361.dp
+        )
+        assertTrue(
+            "New Drawing must fit within 360dp width at 200% font scale (right=${newBounds.right})",
+            newBounds.right <= 361.dp
+        )
+        assertTrue(
+            "At 200% font scale, Upload Photo (bottom=${uploadBounds.bottom}) must stack cleanly above New Drawing (top=${newBounds.top})",
+            uploadBounds.bottom <= newBounds.top + 1.dp
+        )
     }
 }
