@@ -7,26 +7,32 @@ The **Drawing Space** is a dedicated sketchbook gallery and editing studio for v
 ## User Stories
 
 - *As a parent or child, I want a dedicated Drawing Space where I can browse all of our saved drawings and uploaded photos, so that I can admire, organize, and manage them outside of editing a specific routine.*
+- *As a parent, I want **Upload Photo** clearly labeled and placed right beside **New Drawing** in both the main gallery and empty states, so that I can immediately spot how to add a photo icon without hunting through top-bar icons.*
 - *As a parent or child, I want tapping an existing drawing to open it straight in the full-screen sketchbook canvas so I can view it large or edit its strokes and name in a single tap without starting over.*
 - *As a parent, I want saving edits in place to automatically update everywhere that drawing is used—or saving as a separate copy—so fixing a drawing refreshes our routines and steps instantly.*
 
 ---
 
-## Behavior Guide
+## User Guide & Behavior
 
-1. **Access**: Open **Drawing Space** in 1 tap from the Drawing Space bar on the Home screen (or from Sync & Backup → Custom Icons).
-2. **Browsing & Filtering**: View all custom icons in an adaptive grid displaying artwork preview, label, type badge (*Drawing* vs. *Photo*), and usage count across routines/steps. Search by name or filter by *All*, *Drawings*, or *Photos*.
-3. **1-Tap Viewing & Editing**:
+1. **Opening Drawing Space**: Open **Drawing Space** in 1 tap from the Drawing Space card on the Home screen (or from **Sync & Backup → Custom Icons**). The top bar stays clean and uncluttered with **Back** on the left and **More (`⋮`)** on the right for importing or exporting `.json` icon packs.
+2. **Creating a Drawing or Uploading a Photo**:
+   - **Paired Bottom Creation Dock**: Whenever your gallery has at least one icon, a bottom sketchbook dock pairs **Upload Photo** (left, secondary button) right next to **New Drawing** (right, primary green button) in the thumb zone—never floating over gallery cards.
+   - **First-Time Empty State**: When your Drawing Space is empty, the bottom dock hides (preventing duplicate buttons) and the welcome card presents both **Upload Photo** and **New Drawing** side-by-side.
+   - **Empty Photos Filter**: If you have drawings but no uploaded photos yet and select the **Photos (0)** filter, Drawing Space shows *"No photos uploaded yet"* with an inline **Upload Photo** button.
+   - **Large-Text Reflow**: At `150%`–`200%` system font scaling on compact `360dp` phones, the paired **Upload Photo** and **New Drawing** buttons automatically stack vertically so labels never clip or overlap.
+3. **Browsing, Searching & Filtering**: View all custom icons in an adaptive grid displaying artwork preview, label, type badge (*Edit* for drawings vs. *Photo*), and usage count across routines/steps. Search by name or filter by *All*, *Drawings*, or *Photos*.
+4. **1-Tap Viewing & Editing**:
    - Tapping a **vector drawing** opens the full-screen sketchbook canvas directly with its existing strokes and label pre-loaded.
    - Tapping **Save** updates the drawing in place (preserving its `id` so every routine and step referencing `sketch_<id>` updates automatically).
    - Tapping **Save as Copy** saves a new drawing with a distinct `id` while leaving the original untouched.
    - Tapping **Close** without making edits exits immediately with no discard confirmation; making edits and tapping Close prompts to discard or keep drawing.
    - A spacious **Canvas Action Row** beneath the canvas provides **Undo**, **Redo**, **Clear** (undoable in 1 tap!), and **Copy** (when editing).
-4. **Uploaded Photos & Card Actions**:
+5. **Uploaded Photos & Card Actions**:
    - Tapping an **uploaded photo** opens a detail viewer with large preview, inline Rename, Export JSON, and Delete.
    - Every card has a `More (⋮)` overflow menu with **Rename**, **Duplicate**, **Export JSON**, and **Delete**.
    - Deleting an icon referenced by routines or steps displays a confirmation dialog showing how many places use it.
-5. **Inline Edit from Icon Picker**: Inside *My Icons* in the Routine/Step Icon Picker, each vector drawing tile includes a `48dp` **Edit** button to jump straight into the full-screen canvas and update in place.
+6. **Inline Edit from Icon Picker**: Inside *My Icons* in the Routine/Step Icon Picker, each vector drawing tile includes a `48dp` **Edit** button to jump straight into the full-screen canvas and update in place.
 
 ---
 
@@ -43,3 +49,8 @@ The **Drawing Space** is a dedicated sketchbook gallery and editing studio for v
 - **AC-DS6 (Photo Inspection & Quick Overflow Actions)**: Given any item in Drawing Space, tapping a Photo card opens a detail sheet with large preview, inline Rename, Export JSON, and Delete; tapping the card's `More (⋮)` menu on any Drawing or Photo exposes Rename, Duplicate, Export JSON, and Delete. Renaming persists across reloads while keeping the same `id` and `strokesData`.
 - **AC-DS7 (Delete with Usage Warning)**: Given a custom icon referenced by at least one routine or step, when the user taps Delete, a confirmation dialog warns how many routines/steps use it; confirming deletes the icon from the store.
 - **AC-DS8 (Inline Edit from Icon Picker)**: Given the user opens the Icon Picker's *My Icons* tab while editing a routine or step, when they tap the Edit button on a vector drawing tile, then the full-screen sketchpad opens pre-populated with that drawing and updates it in place on save.
+- **AC-DS9 (Paired Creation Actions — Upload Photo & New Drawing)**:
+  - Given saved custom icons exist in Drawing Space, **Upload Photo** (labeled secondary button) and **New Drawing** (labeled primary button) render side-by-side in an anchored bottom creation dock (not isolated as an unlabeled TopAppBar icon), both with `>= 48dp` touch height/width and WCAG 2.1 AA contrast across all 4 themes.
+  - Given Drawing Space is empty, the bottom dock is hidden (no duplicate CTAs) and the empty-state card displays both labeled **Upload Photo** and **New Drawing** buttons.
+  - Given saved drawings exist with zero uploaded photos and the user selects the **Photos** filter, a contextual *"No photos uploaded yet"* empty state renders with an inline **Upload Photo** action.
+  - Given a `360dp`-wide viewport at `fontScale = 2.0f`, the paired **Upload Photo** and **New Drawing** buttons stack vertically and remain fully legible, clickable (`>= 48dp`), and unclipped.
