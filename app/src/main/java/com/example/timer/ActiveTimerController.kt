@@ -601,16 +601,8 @@ class ActiveTimerController private constructor(
             } else {
                 existing?.watermarkEpochMillis ?: 0L
             },
-            serverSegmentEndEpochMillis = if (currentServerSegmentEndEpochMillis > 0L) {
-                currentServerSegmentEndEpochMillis
-            } else {
-                existing?.serverSegmentEndEpochMillis ?: 0L
-            },
-            serverEffectiveTargetEpochMillis = if (currentServerEffectiveTargetEpochMillis > 0L) {
-                currentServerEffectiveTargetEpochMillis
-            } else {
-                existing?.serverEffectiveTargetEpochMillis ?: 0L
-            },
+            serverSegmentEndEpochMillis = currentServerSegmentEndEpochMillis,
+            serverEffectiveTargetEpochMillis = currentServerEffectiveTargetEpochMillis,
             isServerClockAnchored = currentIsServerClockAnchored
         )
         childSlots[focusedId] = slot
@@ -2666,6 +2658,15 @@ class ActiveTimerController private constructor(
     }
 
     private fun persistCurrentSession(publishLive: Boolean = true) {
+        if (publishLive) {
+            // A local mutation (pause, resume, step switch, advance, time edit) rewrote
+            // segmentEndEpochMillis. The old server anchor describes the previous timing and
+            // would be re-applied on the next clock calibration, so drop it. Publishing
+            // re-establishes a fresh anchor when the clock is calibrated and the timer runs.
+            currentServerSegmentEndEpochMillis = 0L
+            currentServerEffectiveTargetEpochMillis = 0L
+            currentIsServerClockAnchored = false
+        }
         saveFocusedIntoSlot()
         refreshAllSessionsSnapshot()
         persistAllSlotsToDisk()

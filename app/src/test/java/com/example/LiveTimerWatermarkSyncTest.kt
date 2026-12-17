@@ -549,6 +549,60 @@ class LiveTimerWatermarkSyncTest {
     }
 
     @Test
+    fun acLts1_localStepSwitchInvalidatesStaleServerAnchorSoLateCalibrationDoesNotJumpTimer() {
+        val controller = ActiveTimerController.getInstance(context)
+        val routine = sampleRoutine()
+        val nowLocal = System.currentTimeMillis()
+        val trueServerNow = nowLocal + 30_000L
+
+        // s1 arrives server-anchored (ends 100s from true server now).
+        controller.applyRemoteLiveSessionsForTest(
+            listOf(
+                LiveRoutineSession(
+                    id = "child_1",
+                    childId = "child_1",
+                    childName = "Maya",
+                    routine = routine,
+                    status = LiveRoutineSession.STATUS_RUNNING,
+                    currentSegmentIndex = 0,
+                    totalMillisInSegment = 180_000L,
+                    segmentEndEpochMillis = trueServerNow + 100_000L,
+                    routineStartEpochMillis = trueServerNow - 60_000L,
+                    runId = "run_stale_anchor",
+                    watermarkEpochMillis = trueServerNow,
+                    serverClockCalibrated = true,
+                    updatedByDeviceId = "dev_phone_a",
+                    updatedByName = "Adam",
+                    revision = 3L,
+                    serverUpdatedAtMillis = trueServerNow
+                )
+            ),
+            snapshotFromCache = false
+        )
+
+        val s1BeforeSwitchSec = controller.uiState.value.remainingSecondsInSegment
+
+        // Locally switch to s2: s1 is paused in the background, s2 starts fresh (300s).
+        controller.switchToSegment("s2")
+        assertEquals(1, controller.uiState.value.currentSegmentIndex)
+
+        // A later calibration (offset differs from any prior one by >=250ms, so it re-anchors)
+        // must not re-apply s1's stale server end to s2. With s1's stale anchor s2 would drop to
+        // ~40s; a fresh s2 anchor may legitimately shift it by the offset change (<= 90s).
+        controller.applyServerClockOffsetForTest(+90_000L)
+        val s2RemSec = controller.uiState.value.remainingSecondsInSegment
+        assertTrue("s2 must not inherit s1's stale server end, got $s2RemSec", s2RemSec in 205..300)
+
+        // Returning to the paused s1 restores the time it had when it was paused.
+        controller.switchToSegment("s1")
+        val s1RemSec = controller.uiState.value.remainingSecondsInSegment
+        assertTrue(
+            "s1 should resume at ~${s1BeforeSwitchSec}s saved time, got $s1RemSec",
+            s1RemSec in (s1BeforeSwitchSec - 2)..s1BeforeSwitchSec
+        )
+    }
+
+    @Test
     fun acLts4_and_acLts6_remotePauseRefreshesNotificationAndSupersedingConflictAdoptsServerState() = runBlocking {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancelAll()
