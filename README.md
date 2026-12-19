@@ -30,6 +30,7 @@ Full feature guides and specifications live under `docs/` (and will be published
 
 - [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
 - [Live Routine Timer Sync & Epoch Watermark](docs/features/live-timer-sync.md)
+- [Drag-to-Reorder Stability](docs/features/drag-reorder.md)
 - [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)
 - [Notification Settings](docs/features/notification-settings.md)
 - [Drawing Space & Custom Icons](docs/features/drawing-space.md)
