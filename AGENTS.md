@@ -32,11 +32,15 @@ Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/
 
 Follow `CONTRIBUTING.md`:
 1. Write failing automated tests for every Acceptance Criterion first and confirm they fail for the expected reason before implementing feature code.
-2. **Compose Robolectric Debouncer Gotcha**: UI controls use `LocalTapDebouncer` / `AppTapDebouncer` (500ms toddler cooldown). In Compose Robolectric tests, reset `AppTapDebouncer.reset()` in `@Before` and `@After` and provide an instant test `TapDebouncer` via `LocalTapDebouncer` so consecutive clicks are not swallowed and sibling test classes are not affected.
-3. **Android 16 (API 36) Robolectric Compatibility**: Wrap API 36 minor-release framework calls (such as `Notification.Builder.setRequestPromotedOngoing`) in `try { ... } catch (_: Throwable)` with a `NotificationCompat` fallback so Robolectric SDK 36 tests and early/OEM builds never fail with `NoSuchMethodError`.
-4. Run the full suite before finishing:
+2. **TDD Includes Automated UI Testing for UI Changes**: Every new or modified UI surface MUST include failing-first automated UI tests covering both:
+   - **JVM Compose / Robolectric UI & WCAG tests** in `app/src/test/` (touch targets, semantics, 200% `fontScale` on `360dp`, contrast), AND
+   - **Real Android Emulator instrumented UI tests** in `app/src/androidTest/` verifying real rendering, navigation, and end-to-end flows on both standard (`Pixel 6`) and compact `360dp` (`Small Phone`) API 36 emulators (`RootinesTestStateRule` + `performTestClick()`).
+3. **Compose Debouncer Gotcha**: UI controls use `LocalTapDebouncer` / `AppTapDebouncer` (500ms toddler cooldown). In Compose Robolectric tests, reset `AppTapDebouncer.reset()` in `@Before` and `@After` and provide an instant test `TapDebouncer` via `LocalTapDebouncer`; in emulator instrumented tests, use `RootinesTestStateRule` and `performTestClick()` so consecutive clicks are not swallowed.
+4. **Android 16 (API 36) Robolectric Compatibility**: Wrap API 36 minor-release framework calls (such as `Notification.Builder.setRequestPromotedOngoing`) in `try { ... } catch (_: Throwable)` with a `NotificationCompat` fallback so Robolectric SDK 36 tests and early/OEM builds never fail with `NoSuchMethodError`.
+5. Run the full verification suite before finishing (including emulator UI tests whenever UI changes are made):
    ```powershell
-   .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+   .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+   .\gradlew.bat :app:phoneSuiteDebugAndroidTest
    ```
 
 ---

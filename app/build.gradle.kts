@@ -63,7 +63,32 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    animationsDisabled = true
+    unitTests { isIncludeAndroidResources = true }
+    managedDevices {
+      localDevices {
+        create("pixel6Api36Atd") {
+          device = "Pixel 6"
+          apiLevel = 36
+          systemImageSource = "google-atd"
+          testedAbi = "x86_64"
+        }
+        create("smallPhoneApi36Atd") {
+          device = "Small Phone"
+          apiLevel = 36
+          systemImageSource = "google-atd"
+          testedAbi = "x86_64"
+        }
+      }
+      groups {
+        create("phoneSuite") {
+          targetDevices.add(localDevices.getByName("pixel6Api36Atd"))
+          targetDevices.add(localDevices.getByName("smallPhoneApi36Atd"))
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -132,6 +157,7 @@ dependencies {
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(libs.androidx.junit)
+  androidTestImplementation(libs.androidx.rules)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)

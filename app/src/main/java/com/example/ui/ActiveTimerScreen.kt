@@ -1371,200 +1371,254 @@ private fun GiantActivityCard(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly
-            ) {
-                // Step counter badge
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-                ) {
-                    val badgeSuffix = buildString {
-                        if (state.hasEarlierUnfinishedStep) {
-                            append(" · ")
-                            append(stringResource(id = R.string.doing_early_badge))
-                        }
-                        if (activeSeg.flexible) {
-                            append(" · Bonus Step")
-                        }
-                    }
-                    Text(
-                        text = "Step ${state.completedStepsCount + 1} of ${state.activeTotalStepsCount}$badgeSuffix",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = activeSwatch.stroke,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isUltraCompactHeight = maxHeight < 250.dp
+                val isCompactHeight = maxHeight < 340.dp
+                val outerMedallionSize = when {
+                    isUltraCompactHeight -> 64.dp
+                    isCompactHeight -> (maxHeight * 0.30f).coerceIn(84.dp, 128.dp)
+                    else -> 164.dp
+                }
+                val innerMedallionSize = outerMedallionSize * 0.82f
+                val iconArtworkSize = outerMedallionSize * if (isCustomDrawing) 0.70f else 0.56f
+                val verticalPadding = when {
+                    isUltraCompactHeight -> 10.dp
+                    isCompactHeight -> 14.dp
+                    else -> 20.dp
+                }
+                val titleStyle = when {
+                    isUltraCompactHeight -> MaterialTheme.typography.headlineSmall
+                    isCompactHeight -> MaterialTheme.typography.headlineMedium
+                    else -> MaterialTheme.typography.displayMedium
+                }
+                val timerDigitsStyle = when {
+                    isUltraCompactHeight -> MaterialTheme.typography.headlineLarge
+                    isCompactHeight -> MaterialTheme.typography.displayMedium
+                    else -> MaterialTheme.typography.displayLarge
                 }
 
-                // Giant colored-pencil medallion (tap to customize icon/color!)
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(164.dp)
-                        .clip(CircleShape)
-                        .background(if (isCustomDrawing) Color(0xFFFFFDF7) else MaterialTheme.colorScheme.surface)
-                        .debouncedClickable { onCustomizeCurrentCard(activeSeg.segmentId) }
-                        .pencilBorder(
-                            color = activeSwatch.fill,
-                            cornerRadius = 82.dp,
-                            strokeWidth = 4.dp
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = maxHeight)
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = if (isUltraCompactHeight) 16.dp else 24.dp,
+                            vertical = verticalPadding
                         ),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = if (isUltraCompactHeight) {
+                        Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                    } else {
+                        Arrangement.SpaceEvenly
+                    }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(134.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isCustomDrawing) Color(0xFFFFFDF7) else activeSwatch.fill.copy(alpha = 0.18f)
-                            ),
-                        contentAlignment = Alignment.Center
+                    // Step counter badge
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                     ) {
-                        StepIconArtwork(
-                            iconKey = activeSeg.iconKey,
-                            customIconsByKey = customIconsByKey,
-                            tint = activeSwatch.stroke,
-                            contentDescription = activeSeg.title,
-                            modifier = Modifier.size(if (isCustomDrawing) 114.dp else 92.dp)
+                        val badgeSuffix = buildString {
+                            if (state.hasEarlierUnfinishedStep) {
+                                append(" · ")
+                                append(stringResource(id = R.string.doing_early_badge))
+                            }
+                            if (activeSeg.flexible) {
+                                append(" · Bonus Step")
+                            }
+                        }
+                        Text(
+                            text = "Step ${state.completedStepsCount + 1} of ${state.activeTotalStepsCount}$badgeSuffix",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = activeSwatch.stroke,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
-                }
 
-                // Huge toddler-friendly activity title, counted flex pips & countdown clock
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = activeSeg.title,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (activeSeg.isCountedFlex) {
-                        val isShortened = activeCount < activeSeg.flexUnitCount
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isShortened) {
-                                PencilBox.Tangerine.fill.copy(alpha = 0.22f)
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                            },
-                            modifier = Modifier.testTag("counted_flex_badge")
+                    val medallion: @Composable () -> Unit = {
+                        // Colored-pencil medallion (tap to customize icon/color!)
+                        Box(
+                            modifier = Modifier
+                                .size(outerMedallionSize)
+                                .clip(CircleShape)
+                                .background(if (isCustomDrawing) Color(0xFFFFFDF7) else MaterialTheme.colorScheme.surface)
+                                .debouncedClickable { onCustomizeCurrentCard(activeSeg.segmentId) }
+                                .pencilBorder(
+                                    color = activeSwatch.fill,
+                                    cornerRadius = outerMedallionSize / 2f,
+                                    strokeWidth = if (isUltraCompactHeight) 2.6.dp else 4.dp
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(innerMedallionSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isCustomDrawing) Color(0xFFFFFDF7) else activeSwatch.fill.copy(alpha = 0.18f)
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = if (isShortened) {
-                                        "$activeCount of ${activeSeg.flexUnitCount}"
-                                    } else {
-                                        "${activeSeg.flexUnitCount} × ${TreeGrowthEngine.formatDurationHuman(activeSeg.flexUnitSeconds)}"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (isShortened) PencilBox.Tangerine.stroke else activeSwatch.stroke
+                                StepIconArtwork(
+                                    iconKey = activeSeg.iconKey,
+                                    customIconsByKey = customIconsByKey,
+                                    tint = activeSwatch.stroke,
+                                    contentDescription = activeSeg.title,
+                                    modifier = Modifier.size(iconArtworkSize)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    repeat(activeSeg.flexUnitCount.coerceAtMost(10)) { idx ->
-                                        val earned = idx < activeCount
-                                        Box(
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (earned) activeSwatch.fill else Color.Transparent
+                            }
+                        }
+                    }
+
+                    val titleAndClock: @Composable () -> Unit = {
+                        // Toddler-friendly activity title, counted flex pips & countdown clock
+                        Column(
+                            horizontalAlignment = if (isUltraCompactHeight) Alignment.Start else Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(if (isUltraCompactHeight) 2.dp else 4.dp)
+                        ) {
+                            Text(
+                                text = activeSeg.title,
+                                style = titleStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = if (isUltraCompactHeight) TextAlign.Start else TextAlign.Center,
+                                maxLines = if (isUltraCompactHeight) 1 else 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (activeSeg.isCountedFlex) {
+                                val isShortened = activeCount < activeSeg.flexUnitCount
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isShortened) {
+                                        PencilBox.Tangerine.fill.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                    },
+                                    modifier = Modifier.testTag("counted_flex_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isShortened) {
+                                                "$activeCount of ${activeSeg.flexUnitCount}"
+                                            } else {
+                                                "${activeSeg.flexUnitCount} × ${TreeGrowthEngine.formatDurationHuman(activeSeg.flexUnitSeconds)}"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (isShortened) PencilBox.Tangerine.stroke else activeSwatch.stroke
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            repeat(activeSeg.flexUnitCount.coerceAtMost(10)) { idx ->
+                                                val earned = idx < activeCount
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (earned) activeSwatch.fill else Color.Transparent
+                                                        )
+                                                        .pencilBorder(
+                                                            color = if (earned) activeSwatch.stroke else activeSwatch.stroke.copy(alpha = 0.35f),
+                                                            cornerRadius = 7.dp,
+                                                            strokeWidth = 1.6.dp,
+                                                            dashed = !earned
+                                                        )
                                                 )
-                                                .pencilBorder(
-                                                    color = if (earned) activeSwatch.stroke else activeSwatch.stroke.copy(alpha = 0.35f),
-                                                    cornerRadius = 7.dp,
-                                                    strokeWidth = 1.6.dp,
-                                                    dashed = !earned
-                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = if (state.isOvertime) {
+                                    TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)
+                                } else {
+                                    TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)
+                                },
+                                style = timerDigitsStyle,
+                                color = if (state.isOvertime || state.isFinalWarning) PencilBox.Coral.stroke else activeSwatch.stroke,
+                                modifier = Modifier.testTag("timer_countdown_digits")
+                            )
+                            AnimatedVisibility(
+                                visible = state.isOvertime,
+                                enter = fadeIn(spring()) + scaleIn(initialScale = 0.92f),
+                                exit = fadeOut()
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = PencilBox.Coral.fill.copy(alpha = 0.20f),
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .pencilBorder(
+                                            color = PencilBox.Coral.stroke.copy(alpha = 0.72f),
+                                            cornerRadius = 14.dp,
+                                            strokeWidth = 1.6.dp
+                                        )
+                                        .testTag("overtime_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Schedule,
+                                            contentDescription = null,
+                                            tint = PencilBox.Coral.stroke,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (state.isRunning) {
+                                                stringResource(id = R.string.overtime_tap_done_hint)
+                                            } else {
+                                                "${stringResource(id = R.string.overtime_label)} · Paused"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = PencilBox.Coral.stroke
                                         )
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    Text(
-                        text = if (state.isOvertime) {
-                            TreeGrowthEngine.formatOvertimeMinutesSeconds(state.overtimeSecondsInSegment)
-                        } else {
-                            TreeGrowthEngine.formatDurationMinutesSeconds(state.remainingSecondsInSegment)
-                        },
-                        style = MaterialTheme.typography.displayLarge,
-                        color = if (state.isOvertime || state.isFinalWarning) PencilBox.Coral.stroke else activeSwatch.stroke,
-                        modifier = Modifier.testTag("timer_countdown_digits")
-                    )
-                    AnimatedVisibility(
-                        visible = state.isOvertime,
-                        enter = fadeIn(spring()) + scaleIn(initialScale = 0.92f),
-                        exit = fadeOut()
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = PencilBox.Coral.fill.copy(alpha = 0.20f),
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .pencilBorder(
-                                    color = PencilBox.Coral.stroke.copy(alpha = 0.72f),
-                                    cornerRadius = 14.dp,
-                                    strokeWidth = 1.6.dp
-                                )
-                                .testTag("overtime_badge")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = PencilBox.Coral.stroke,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            if (!state.isRunning && !state.isOvertime) {
                                 Text(
-                                    text = if (state.isRunning) {
-                                        stringResource(id = R.string.overtime_tap_done_hint)
-                                    } else {
-                                        "${stringResource(id = R.string.overtime_label)} · Paused"
-                                    },
+                                    text = "Paused",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = PencilBox.Coral.stroke
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
-                    if (!state.isRunning && !state.isOvertime) {
-                        Text(
-                            text = "Paused",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
 
-                // Wide colorful colored-pencil countdown bar (with divider notches for counted flex!)
-                ColoredPencilCountdownBar(
-                    progress = state.segmentProgress,
-                    fillColor = activeSwatch.fill,
-                    strokeColor = activeSwatch.stroke,
-                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    isFinalWarning = state.isFinalWarning,
-                    isOvertime = state.isOvertime,
-                    notchCount = if (activeSeg.isCountedFlex) activeCount else 1,
-                    modifier = Modifier.testTag("wide_countdown_bar")
-                )
+                    if (isUltraCompactHeight) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)
+                        ) {
+                            medallion()
+                            titleAndClock()
+                        }
+                    } else {
+                        medallion()
+                        titleAndClock()
+                    }
+
+                    // Wide colorful colored-pencil countdown bar (with divider notches for counted flex!)
+                    ColoredPencilCountdownBar(
+                        progress = state.segmentProgress,
+                        fillColor = activeSwatch.fill,
+                        strokeColor = activeSwatch.stroke,
+                        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        isFinalWarning = state.isFinalWarning,
+                        isOvertime = state.isOvertime,
+                        notchCount = if (activeSeg.isCountedFlex) activeCount else 1,
+                        modifier = Modifier.testTag("wide_countdown_bar")
+                    )
+                }
             }
         }
     }

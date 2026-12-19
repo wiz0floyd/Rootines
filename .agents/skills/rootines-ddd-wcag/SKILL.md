@@ -28,15 +28,16 @@ Audit every planned screen/sheet against a compact `360dp`-wide phone:
 - **Non-color cues & 200% font scale**: Pair color with checkmarks/border weight/labels (`AccessibleChoicePill`) and use `defaultMinSize(minHeight = 48.dp)` instead of fixed `height(...)`.
 
 ## 3. Red-First TDD & Cloud Sync Regressions
-1. Write failing unit, Robolectric, Compose UI, WCAG (`assertWidthIsAtLeast(48.dp)`, `Role.Switch`, `fontScale = 2.0f`), and Cloud Sync regression tests first.
-2. In Compose Robolectric tests, always reset `AppTapDebouncer.reset()` in `@Before`/`@After` and provide an instant `TapDebouncer` via `LocalTapDebouncer`.
+1. Write failing unit, Robolectric, Compose UI, WCAG (`assertWidthIsAtLeast(48.dp)`, `Role.Switch`, `fontScale = 2.0f`), **emulator instrumented UI tests (`app/src/androidTest/`)**, and Cloud Sync regression tests first. **TDD always includes automated UI testing (both Robolectric and real Android Emulator E2E tests) for UI changes.**
+2. In Compose Robolectric tests, always reset `AppTapDebouncer.reset()` in `@Before`/`@After` and provide an instant `TapDebouncer` via `LocalTapDebouncer`. In emulator instrumented tests, use `RootinesTestStateRule` and `performTestClick()`.
 3. Whenever touching synced models (`Routine`, `RoutineSegment`, `ChildProfile`, `CustomSketchIcon`, `LiveRoutineSession`), update ALL layers and assert strict key-allowlist parity between `FirestorePayloadCodec` and `firestore.rules` in `CloudSyncNewFeaturesRegressionTest`.
 4. Confirm tests fail for the expected missing behavior before implementing feature code.
 
 ## 4. Green Implementation & Verification
 1. Implement minimal clean code to pass all ACs.
-2. Run full verification:
+2. Run full verification (including emulator UI tests across Pixel 6 and compact 360dp Small Phone profiles for any UI change):
    ```powershell
-   .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+   .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+   .\gradlew.bat :app:phoneSuiteDebugAndroidTest
    ```
 3. Confirm 100% pass with zero regressions before committing.

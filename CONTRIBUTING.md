@@ -31,6 +31,7 @@ Every feature or behavioral bug fix must follow this exact sequence:
 
 1. **Red — Write & Commit/Snapshot Failing AC Tests First**
    - Write automated test(s) in `app/src/test/` that directly verify each Acceptance Criterion.
+   - **For any UI change**, TDD **must** also include automated UI tests: Compose Robolectric UI/WCAG tests in `app/src/test/` AND real Android Emulator instrumented UI tests in `app/src/androidTest/` covering the new/changed user journey on standard (`Pixel 6`) and compact `360dp` (`Small Phone`) profiles.
    - Run the test suite to confirm the new test(s) **fail for the expected reason** (missing behavior, not a syntax or unrelated setup error).
    - **Commit locally or finish the turn to create a workspace snapshot** (no remote push required) with the failing test(s) before writing any feature implementation code.
      ```text
@@ -53,14 +54,47 @@ Every feature or behavioral bug fix must follow this exact sequence:
 ## 3. Testing Stack & Commands
 
 - **Domain, ViewModel & Codec Unit Tests**: JUnit 4 + `kotlinx-coroutines-test` under `app/src/test/java/com/example/`.
-- **Android & Compose UI Tests (CUJs)**: Robolectric (`@RunWith(RobolectricTestRunner::class)`, `@Config(sdk = [36])`) with Compose UI testing (`waitForIdle()` and `Modifier.testTag(...)`).
+- **Android & Compose UI Tests (CUJs — JVM)**: Robolectric (`@RunWith(RobolectricTestRunner::class)`, `@Config(sdk = [36])`) with Compose UI testing (`waitForIdle()` and `Modifier.testTag(...)`).
+- **Emulator Instrumented E2E UI Tests (Android 16 / API 36)**: Compose UI tests under `app/src/androidTest/java/com/example/` running on Gradle Managed Devices (`google-atd` API 36) or persistent local AVDs (`google_apis` API 36).
 - **Firestore Security Rules**: `firestore.test.js` whenever `firestore.rules` changes.
 
-Run the local unit and Robolectric test suite:
+### Local JVM Unit & Robolectric Tests
 
-```bash
-gradle :app:testDebugUnitTest
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
+
+### Automated Emulator UI Tests (Gradle Managed Devices)
+
+Run headless Automated Test Device (`google-atd`, API 36) instrumented tests via Gradle with zero manual emulator lifecycle management:
+
+```powershell
+# Standard phone (Pixel 6, API 36 ATD)
+.\gradlew.bat :app:pixel6Api36AtdDebugAndroidTest
+
+# Compact 360dp phone (Small Phone, API 36 ATD — WCAG compact layout check)
+.\gradlew.bat :app:smallPhoneApi36AtdDebugAndroidTest
+
+# Both phone profiles together
+.\gradlew.bat :app:phoneSuiteDebugAndroidTest
+```
+
+### Persistent Local AVD Workflow (`connectedDebugAndroidTest`)
+
+For warm repeat runs or interactive visual debugging against persistent AVDs (`Rootines_Pixel6_API36`, `Rootines_SmallPhone_API36`), use the helper script:
+
+```powershell
+# Headless automated run (boots AVD, disables animations, runs tests, shuts down)
+.\scripts\run-emulator-ui-tests.ps1 -AvdName Rootines_Pixel6_API36 -Headless
+
+# Compact 360dp phone headless run
+.\scripts\run-emulator-ui-tests.ps1 -AvdName Rootines_SmallPhone_API36 -Headless
+
+# Windowed interactive run, keeping emulator open for rapid re-runs
+.\scripts\run-emulator-ui-tests.ps1 -AvdName Rootines_Pixel6_API36 -TestClass com.example.RootinesEmulatorSmokeTest -KeepAlive
+```
+
+> **Windows 11 Hyper-V Prerequisite:** When Hyper-V / Virtual Machine Platform is enabled on Windows 11, hardware-accelerated Android Emulation requires **Windows Hypervisor Platform (`HypervisorPlatform` / WHPX)** enabled (`Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, followed by a reboot). Verify with `emulator -accel-check`.
 
 ---
 
@@ -68,10 +102,10 @@ gradle :app:testDebugUnitTest
 
 - [ ] User stories, behavioral docs, and testable Acceptance Criteria are documented in `docs/features/` before coding (Documentation-Driven Development).
 - [ ] All new/modified UI meets **WCAG 2.1 Level AA** (`docs/features/accessibility-wcag-aa.md`: contrast >= 4.5:1 text / 3.0:1 borders & icons across all 4 themes, >= 48dp touch targets, merged `Role.Switch` rows, non-color cues, 200% font-scale reflow).
-- [ ] Failing test(s) covering the AC were written, verified failing, and committed before feature code.
+- [ ] Failing test(s) covering the AC (including Robolectric & emulator instrumented UI tests for any UI change) were written, verified failing, and committed before feature code.
 - [ ] Any data model or sync change updates `RoutineModels`, `RoutineBackupCodec`, `LocalRoutineRepository`, `LiveSessionFirestoreCodec`, `NonDestructiveSyncMerger`, `firestore.rules`, `firebase-blueprint.json`, `firestore.test.js`, and cloud sync regression tests.
 - [ ] Feature implementation passes all new AC tests.
-- [ ] Full test suite (`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`) passes with zero regressions.
+- [ ] Full test suite (`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`, plus `.\gradlew.bat :app:phoneSuiteDebugAndroidTest` for UI changes) passes with zero regressions.
 
 ---
 
