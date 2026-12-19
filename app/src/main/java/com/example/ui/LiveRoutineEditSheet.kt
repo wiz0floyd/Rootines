@@ -3,7 +3,6 @@ package com.example.ui
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +42,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -142,9 +140,12 @@ fun LiveRoutineEditSheetContent(
         // Scrollable + draggable list of steps
         LazyColumn(
             state = listState,
+            userScrollEnabled = dragDropState.draggingKey == null,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 420.dp),
+                .heightIn(max = 420.dp)
+                .dragDropContainer(dragDropState)
+                .testTag("live_edit_list"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 4.dp)
         ) {
@@ -187,37 +188,27 @@ fun LiveRoutineEditSheetContent(
                         .then(if (!isDragging) Modifier.animateItem() else Modifier)
                         .zIndex(if (isDragging) 10f else 0f)
                         .graphicsLayer {
-                            translationY = if (isDragging) dragDropState.draggingOffsetY else 0f
+                            translationY = dragDropState.itemOffsetY(itemKey)
                             scaleX = scale
                             scaleY = scale
                             shadowElevation = elevation.toPx()
                         },
-                    dragHandleModifier = Modifier.pointerInput(itemKey) {
-                        detectDragGestures(
-                            onDragStart = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                dragDropState.startDrag(itemKey)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val swapped = dragDropState.dragBy(dragAmount.y)
-                                if (swapped) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                            onDragEnd = { dragDropState.endDrag() },
-                            onDragCancel = { dragDropState.endDrag() }
-                        )
-                    },
+                    dragHandleModifier = Modifier.dragDropHandle(
+                        state = dragDropState,
+                        itemKey = itemKey,
+                        enabled = segments.size > 1
+                    ),
                     onMoveUp = {
                         if (index > 0) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            dragDropState.preserveFirstVisibleAnchorForMove(index, index - 1)
                             onMoveSegment(index, index - 1)
                         }
                     },
                     onMoveDown = {
                         if (index < segments.lastIndex) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            dragDropState.preserveFirstVisibleAnchorForMove(index, index + 1)
                             onMoveSegment(index, index + 1)
                         }
                     },

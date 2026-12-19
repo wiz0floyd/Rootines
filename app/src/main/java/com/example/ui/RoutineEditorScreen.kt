@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -71,9 +70,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,7 +143,6 @@ fun RoutineEditorScreen(
 ) {
     val sketch = LocalSketchbookColors.current
     val accessible = AccessibleContrast.rememberUiColors()
-    val haptics = LocalHapticFeedback.current
     val selectedPalette = RoutinePalettes.fromKey(state.themeKey)
     val selectedRoutineSwatch = PencilBox.fromKey(selectedPalette.defaultSegmentColorKey)
     val listState = rememberLazyListState()
@@ -313,9 +308,12 @@ fun RoutineEditorScreen(
             ) {
                 LazyColumn(
                     state = listState,
+                    userScrollEnabled = dragDropState.draggingKey == null,
                     modifier = Modifier
                         .widthIn(max = 680.dp)
-                        .fillMaxSize(),
+                        .fillMaxSize()
+                        .dragDropContainer(dragDropState)
+                        .testTag("routine_editor_list"),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -860,29 +858,16 @@ fun RoutineEditorScreen(
                                 .then(if (!isDragging) Modifier.animateItem() else Modifier)
                                 .zIndex(if (isDragging) 10f else 0f)
                                 .graphicsLayer {
-                                    translationY = if (isDragging) dragDropState.draggingOffsetY else 0f
+                                    translationY = dragDropState.itemOffsetY(itemKey)
                                     scaleX = scale
                                     scaleY = scale
                                     shadowElevation = elevation.toPx()
                                 },
-                            dragHandleModifier = Modifier
-                                .pointerInput(itemKey) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            dragDropState.startDrag(itemKey)
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val swapped = dragDropState.dragBy(dragAmount.y)
-                                            if (swapped) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        },
-                                        onDragEnd = { dragDropState.endDrag() },
-                                        onDragCancel = { dragDropState.endDrag() }
-                                    )
-                                },
+                            dragHandleModifier = Modifier.dragDropHandle(
+                                state = dragDropState,
+                                itemKey = itemKey,
+                                enabled = state.segments.size > 1
+                            ),
                             onEdit = {
                                 editingSegmentIndex = index
                                 showSegmentSheet = true

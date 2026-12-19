@@ -591,8 +591,15 @@ class RoutineListViewModel(
         }
     }
 
+    private fun currentOrderedRoutines(): List<Routine>? {
+        val baseList = (routinesState.value as? UiState.Success)?.data ?: return null
+        val pendingOrder = _pendingOrderIds.value ?: return baseList
+        val byId = baseList.associateBy { it.id }
+        return pendingOrder.mapNotNull { byId[it] } + baseList.filter { it.id !in pendingOrder }
+    }
+
     fun moveRoutineLocally(fromIndex: Int, toIndex: Int) {
-        val currentList = (routinesState.value as? UiState.Success)?.data ?: return
+        val currentList = currentOrderedRoutines() ?: return
         val activeChildId = selectedChild.value?.id
         val visibleDaily = currentList.filter { !it.oneTime && it.isAssignedTo(activeChildId) }
         if (fromIndex == toIndex) return
@@ -612,15 +619,17 @@ class RoutineListViewModel(
     }
 
     fun commitRoutineOrder() {
-        val orderedList = (routinesState.value as? UiState.Success)?.data ?: run {
+        val pendingOrderSnapshot = _pendingOrderIds.value ?: return
+        val orderedList = currentOrderedRoutines() ?: run {
             _pendingOrderIds.value = null
             return
         }
-        if (_pendingOrderIds.value == null) return
 
         viewModelScope.launch {
             val res = repository.updateRoutineOrder(currentUserId, orderedList)
-            _pendingOrderIds.value = null
+            if (_pendingOrderIds.value == pendingOrderSnapshot) {
+                _pendingOrderIds.value = null
+            }
             if (res.isFailure) {
                 _actionMessage.value = "Could not save new routine order."
             }

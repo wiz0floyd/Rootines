@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,11 +86,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -204,7 +200,6 @@ fun RoutineHomeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     val sketch = LocalSketchbookColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -598,9 +593,12 @@ fun RoutineHomeScreen(
                     is UiState.Success -> {
                         LazyColumn(
                             state = listState,
+                            userScrollEnabled = dragDropState.draggingKey == null,
                             modifier = Modifier
                                 .widthIn(max = 680.dp)
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .dragDropContainer(dragDropState)
+                                .testTag("routine_home_list"),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
@@ -801,28 +799,16 @@ fun RoutineHomeScreen(
                                             .then(if (!isDragging) Modifier.animateItem() else Modifier)
                                             .zIndex(if (isDragging) 10f else 0f)
                                             .graphicsLayer {
-                                                translationY = if (isDragging) dragDropState.draggingOffsetY else 0f
+                                                translationY = dragDropState.itemOffsetY(itemKey)
                                                 scaleX = scale
                                                 scaleY = scale
                                                 shadowElevation = elevation.toPx()
                                             },
-                                        dragHandleModifier = Modifier.pointerInput(itemKey) {
-                                            detectDragGestures(
-                                                onDragStart = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    dragDropState.startDrag(itemKey)
-                                                },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    val swapped = dragDropState.dragBy(dragAmount.y)
-                                                    if (swapped) {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
-                                                },
-                                                onDragEnd = { dragDropState.endDrag() },
-                                                onDragCancel = { dragDropState.endDrag() }
-                                            )
-                                        },
+                                        dragHandleModifier = Modifier.dragDropHandle(
+                                            state = dragDropState,
+                                            itemKey = itemKey,
+                                            enabled = dailyRoutines.size > 1
+                                        ),
                                         onStart = {
                                             if (!routine.targetTimeEnabled) {
                                                 onStartRoutine(routine, null)
@@ -1635,14 +1621,14 @@ private fun RoutineCard(
                 if (showDragHandle) {
                     Box(
                         modifier = dragHandleModifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("drag_routine_${routine.id}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DragIndicator,
                             contentDescription = "Drag to reorder ${routine.title}",
-                            tint = palette.stroke.copy(alpha = 0.72f),
+                            tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                     }
