@@ -1,0 +1,223 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  SAMPLE_RATE,
+  SOUND_CUE_OPTIONS,
+  playCue,
+  resetAudioContextForTests,
+  synthesizeCuePcm,
+  unlockAudioContext,
+  type SoundCueKey
+} from "../chimeAudioEngine";
+
+const ALL_CUES: readonly SoundCueKey[] = [
+  "chime",
+  "bubbles",
+  "twinkle",
+  "fanfare",
+  "starPop",
+  "overtime",
+  "celebration"
+];
+
+function rms(samples: Float32Array): number {
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] ?? 0;
+    sumSq += v * v;
+  }
+  return Math.sqrt(sumSq / Math.max(samples.length, 1));
+}
+
+function samplesEqual(a: Float32Array, b: Float32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs((a[i] ?? 0) - (b[i] ?? 0)) > 1e-6) return false;
+  }
+  return true;
+}
+
+describe("chimeAudioEngine", () => {
+  const originalAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+  const originalWebkitAudioContext = (globalThis as { webkitAudioContext?: unknown })
+    .webkitAudioContext;
+
+  afterEach(() => {
+    resetAudioContextForTests();
+    if (originalAudioContext === undefined) {
+      delete (globalThis as { AudioContext?: unknown }).AudioContext;
+    } else {
+      (globalThis as { AudioContext?: unknown }).AudioContext = originalAudioContext;
+    }
+    if (originalWebkitAudioContext === undefined) {
+      delete (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext;
+    } else {
+      (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext =
+        originalWebkitAudioContext;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("exposes SAMPLE_RATE = 22050 and core sound cue options", () => {
+    expect(SAMPLE_RATE).toBe(22050);
+    const keys = SOUND_CUE_OPTIONS.map((opt) => opt.key);
+    expect(keys).toEqual(expect.arrayContaining(["chime", "bubbles", "twinkle", "fanfare"]));
+    for (const opt of SOUND_CUE_OPTIONS) {
+      expect(opt.label.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("synthesizes bounded, non-silent, distinct PCM waveforms for every cue", () => {
+    const rendered = new Map<string, Float32Array>();
+
+    for (const cue of ALL_CUES) {
+      const pcm = synthesizeCuePcm(cue, false);
+      expect(pcm).toBeInstanceOf(Float32Array);
+      expect(pcm.length).toBeGreaterThan(SAMPLE_RATE * 0.25);
+
+      let maxAbs = 0;
+      let allFinite = true;
+      for (let i = 0; i < pcm.length; i++) {
+        const sample = pcm[i] ?? 0;
+        if (!Number.isFinite(sample)) {
+          allFinite = false;
+          break;
+        }
+        const abs = Math.abs(sample);
+        if (abs > maxAbs) maxAbs = abs;
+      }
+
+      expect(allFinite).toBe(true);
+      expect(maxAbs).toBeLessThanOrEqual(1);
+      expect(maxAbs).toBeGreaterThan(0.05);
+      expect(rms(pcm)).toBeGreaterThan(0.01);
+      rendered.set(cue, pcm);
+    }
+
+    // Ensure every cue has a distinct acoustic signature
+    for (let i = 0; i < ALL_CUES.length; i++) {
+      for (let j = i + 1; j < ALL_CUES.length; j++) {
+        const a = rendered.get(ALL_CUES[i]!)!;
+        const b = rendered.get(ALL_CUES[j]!)!;
+        expect(samplesEqual(a, b)).toBe(false);
+      }
+    }
+  });
+
+  it("falls back cleanly for unknown cues and keeps lullaby calm without sleigh bells", () => {
+    const fallback = synthesizeCuePcm("unknown_cue", false);
+    const chime = synthesizeCuePcm("chime", false);
+    expect(samplesEqual(fallback, chime)).toBe(true);
+
+    const lullabyPlain = synthesizeCuePcm("lullaby", false);
+    const lullabyXmas = synthesizeCuePcm("lullaby", true);
+    expect(rms(lullabyPlain)).toBeGreaterThan(0.01);
+    expect(samplesEqual(lullabyPlain, lullabyXmas)).toBe(true);
+  });
+
+  it("adds distinct Christmas sleigh-bell overtones when isChristmas is true", () => {
+    for (const cue of ALL_CUES) {
+      const regular = synthesizeCuePcm(cue, false);
+      const christmas = synthesizeCuePcm(cue, true);
+      expect(samplesEqual(regular, christmas)).toBe(false);
+
+      // Verify bounded output with sleigh bells layered
+      let maxAbs = 0;
+      let allFinite = true;
+      for (let i = 0; i < christmas.length; i++) {
+        const sample = christmas[i] ?? 0;
+        if (!Number.isFinite(sample)) {
+          allFinite = false;
+          break;
+        }
+        const abs = Math.abs(sample);
+        if (abs > maxAbs) maxAbs = abs;
+      }
+      expect(allFinite).toBe(true);
+      expect(maxAbs).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("returns false silently when AudioContext is unavailable or blocked", async () => {
+    delete (globalThis as { AudioContext?: unknown }).AudioContext;
+    delete (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext;
+
+    await expect(unlockAudioContext()).resolves.toBe(false);
+    await expect(playCue("chime")).resolves.toBe(false);
+  });
+
+  it("skips playback when enabled is false without creating an AudioContext", async () => {
+    const ctorSpy = vi.fn();
+    (globalThis as { AudioContext?: unknown }).AudioContext = ctorSpy;
+
+    const played = await playCue("fanfare", { enabled: false, isChristmas: true });
+    expect(played).toBe(false);
+    expect(ctorSpy).not.toHaveBeenCalled();
+  });
+
+  it("resumes suspended AudioContext, copies PCM into AudioBuffer, and plays via BufferSource", async () => {
+    const copiedChannels: Float32Array[] = [];
+    const startSpy = vi.fn();
+    const connectSpy = vi.fn();
+    const resumeSpy = vi.fn().mockImplementation(async function (this: { state: string }) {
+      this.state = "running";
+    });
+
+    class FakeAudioContext {
+      state = "suspended";
+      sampleRate = 44100;
+      destination = { id: "dest" };
+      resume = resumeSpy;
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        expect(sampleRate).toBe(SAMPLE_RATE);
+        const channelData = new Float32Array(length);
+        copiedChannels.push(channelData);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData,
+          copyToChannel: (src: Float32Array) => {
+            channelData.set(src);
+          }
+        };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          connect: connectSpy,
+          start: startSpy,
+          onended: null as (() => void) | null
+        };
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+
+    const played = await playCue("chime", { isChristmas: true, enabled: true });
+    expect(played).toBe(true);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(copiedChannels.length).toBe(1);
+    expect(samplesEqual(copiedChannels[0]!, synthesizeCuePcm("chime", true))).toBe(true);
+  });
+
+  it("never throws when AudioContext resume or playback throws", async () => {
+    class ThrowingAudioContext {
+      state = "suspended";
+      destination = {};
+      resume = vi.fn().mockRejectedValue(new Error("Autoplay blocked"));
+      createBuffer() {
+        throw new Error("boom");
+      }
+      createBufferSource() {
+        throw new Error("boom");
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = ThrowingAudioContext;
+
+    await expect(unlockAudioContext()).resolves.toBe(false);
+    await expect(playCue("bubbles")).resolves.toBe(false);
+  });
+});

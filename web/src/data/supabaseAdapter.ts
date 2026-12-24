@@ -1,0 +1,1047 @@
+import { createClient, type Session, type SupabaseClient, type User } from "@supabase/supabase-js";
+import {
+  LiveTimerSyncPolicy,
+  ScheduleDays,
+  StarAdjustmentCodec,
+  StarAdjustmentMath,
+  USE_DEFAULT_REMINDER_MINUTES,
+  type ChildProfile,
+  type CloudDeleteEntityType,
+  type CloudDeleteEntry,
+  type CustomSketchIcon,
+  type Household,
+  type LiveRoutineSession,
+  type LiveSavedStepProgress,
+  type LiveSessionStatus,
+  type Routine,
+  type RoutineSegment,
+  type RoutineThemeKey
+} from "@rootines/domain";
+
+export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+const ALLOWED_THEMES: ReadonlySet<string> = new Set([
+  "sunrise",
+  "twilight",
+  "meadow",
+  "ocean",
+  "berry",
+  "sunshine"
+]);
+
+const SYNC_TABLES = [
+  "children",
+  "routines",
+  "custom_icons",
+  "delete_register",
+  "active_sessions"
+] as const;
+
+export type SyncTableName = (typeof SYNC_TABLES)[number];
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  displayName: string;
+}
+
+export interface SyncProbeStep {
+  id: string;
+  title: string;
+  status: "pass" | "warn" | "fail";
+  summary: string;
+}
+
+export interface SyncCheckReport {
+  checkedAtMillis: number;
+  overallStatus: "pass" | "warn" | "fail";
+  mode: string;
+  steps: SyncProbeStep[];
+}
+
+export interface LiveSessionPublishResult {
+  applied: boolean;
+  serverSession: LiveRoutineSession | null;
+  error?: string;
+}
+
+export interface HouseholdSnapshotPayload {
+  children: ChildProfile[];
+  routines: Routine[];
+  customIcons: CustomSketchIcon[];
+  deleteRegister: CloudDeleteEntry[];
+  liveSessions: LiveRoutineSession[];
+}
+
+export interface HouseholdRow {
+  id: string;
+  owner_id: string;
+  name: string;
+  join_code: string;
+  pro_live_sync: boolean;
+}
+
+export interface ChildRow {
+  id: string;
+  household_id: string;
+  name: string;
+  avatar_icon_key: string;
+  color_key: string;
+  sort_order: number;
+  on_time_completions: number;
+  total_completions: number;
+  progress_revision: number;
+  star_adjustment_history: string[];
+}
+
+export interface RoutineRow {
+  id: string;
+  household_id: string;
+  created_by_user_id: string;
+  title: string;
+  icon_key: string;
+  theme_key: RoutineThemeKey;
+  target_time_enabled: boolean;
+  target_hour: number;
+  target_minute: number;
+  target_days: number[];
+  start_reminder_enabled: boolean;
+  start_reminder_minutes_before: number;
+  sort_order: number;
+  one_time: boolean;
+  assigned_child_ids: string[];
+  on_time_completions: number;
+  total_completions: number;
+  last_completed_on_time: boolean;
+  child_on_time_counts: Record<string, number>;
+  child_total_counts: Record<string, number>;
+  segments: RoutineSegment[];
+}
+
+export interface CustomIconRow {
+  id: string;
+  household_id: string;
+  created_by_user_id: string;
+  label: string;
+  icon_type: "vector" | "photo";
+  strokes_data: string | null;
+  storage_path: string | null;
+}
+
+export interface DeleteRegisterRow {
+  household_id: string;
+  entity_type: string;
+  entity_id: string;
+  deleted_by_uid: string;
+  deleted_at_epoch_millis: number;
+}
+
+export interface ActiveSessionRow {
+  household_id: string;
+  child_id: string;
+  child_name: string;
+  routine_snapshot: Routine;
+  status: LiveSessionStatus;
+  current_segment_index: number;
+  current_segment_active_items: number;
+  total_millis_in_segment: number;
+  segment_end_epoch_millis: number;
+  paused_remaining_millis: number;
+  paused_overtime_millis: number;
+  routine_start_epoch_millis: number;
+  total_paused_millis: number;
+  effective_target_epoch_millis: number;
+  completed_segment_ids: string[];
+  skipped_segment_ids: string[];
+  saved_progress_by_segment: Record<string, LiveSavedStepProgress>;
+  segment_overtime_millis_by_id: Record<string, number>;
+  finished_on_time: boolean;
+  has_live_routine_changes: boolean;
+  updated_by_device_id: string;
+  updated_by_name: string;
+  revision: number;
+  run_id: string;
+  watermark_epoch_millis: number;
+  server_clock_calibrated: boolean;
+  published_at_client_epoch_millis: number;
+  updated_at?: string | number | null;
+}
+
+function clampInt(value: number, minVal: number, maxVal: number): number {
+  const num = Number(value);
+  const truncated = Number.isFinite(num) ? Math.trunc(num) : minVal;
+  return Math.min(Math.max(truncated, minVal), maxVal);
+}
+
+function toCountRecord(raw: unknown): Record<string, number> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) {
+      out[k] = clampInt(n, 0, StarAdjustmentMath.MAX_STARS);
+    }
+  }
+  return out;
+}
+
+function toSavedProgressRecord(raw: unknown): Record<string, LiveSavedStepProgress> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, LiveSavedStepProgress> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+    const item = v as Record<string, unknown>;
+    out[k] = {
+      remainingMillis: clampInt(Number(item.remainingMillis ?? 0), 0, 14_400_000),
+      overtimeMillis: clampInt(Number(item.overtimeMillis ?? 0), 0, 14_400_000),
+      totalMillis: clampInt(Number(item.totalMillis ?? 0), 0, 14_400_000)
+    };
+  }
+  return out;
+}
+
+function toOvertimeRecord(raw: unknown): Record<string, number> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) {
+      out[k] = Math.max(0, Math.trunc(n));
+    }
+  }
+  return out;
+}
+
+function parseTimestampMillis(raw: string | number | null | undefined): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return Math.trunc(raw);
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+function sanitizeTheme(raw: string): RoutineThemeKey {
+  return (ALLOWED_THEMES.has(raw) ? raw : "meadow") as RoutineThemeKey;
+}
+
+function generateId(prefix: string): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return `${prefix}_${cryptoObj.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  }
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    const bytes = new Uint8Array(8);
+    cryptoObj.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${prefix}_${hex}`;
+  }
+  return `${prefix}_${Math.random().toString(16).slice(2, 18)}`;
+}
+
+/**
+ * Generates a 6-character household join code strictly from the unambiguous
+ * alphabet matching PostgreSQL CHECK `join_code ~ '^[A-HJ-NP-Z2-9]{6}$'`.
+ */
+export function generateJoinCode(rng?: () => number): string {
+  const len = JOIN_CODE_ALPHABET.length; // 32 (divides 256 evenly)
+  if (!rng && globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => JOIN_CODE_ALPHABET[b % len] ?? "A").join("");
+  }
+  const sample = rng ?? Math.random;
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    const raw = sample();
+    const clamped = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999999) : 0;
+    const idx = Math.floor(clamped * len);
+    code += JOIN_CODE_ALPHABET[idx] ?? "A";
+  }
+  return code;
+}
+
+function mapSupabaseUser(user: User | null | undefined): AuthUser | null {
+  if (!user) return null;
+  const meta = user.user_metadata as Record<string, unknown> | undefined;
+  const rawDisplay =
+    typeof meta?.display_name === "string" && meta.display_name.trim().length > 0
+      ? meta.display_name.trim()
+      : typeof meta?.full_name === "string" && meta.full_name.trim().length > 0
+        ? meta.full_name.trim()
+        : user.email?.split("@")[0] ?? "Parent";
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    displayName: rawDisplay.slice(0, 40)
+  };
+}
+
+// ============================================================================
+// Pure SQL Row Mappers (1:1 parity with 20261224000001 + 20261224000002)
+// ============================================================================
+
+export function rowToHousehold(row: HouseholdRow): Household {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    name: row.name,
+    joinCode: row.join_code,
+    proLiveSync: Boolean(row.pro_live_sync)
+  };
+}
+
+export function childToRow(child: ChildProfile): ChildRow {
+  const safeOnTime = clampInt(child.onTimeCompletions, 0, StarAdjustmentMath.MAX_STARS);
+  const safeTotal = clampInt(child.totalCompletions, safeOnTime, StarAdjustmentMath.MAX_STARS);
+  return {
+    id: child.id,
+    household_id: child.householdId,
+    name: child.name.trim().slice(0, 30) || "Kiddo",
+    avatar_icon_key: (child.avatarIconKey.trim() || "star").slice(0, 80),
+    color_key: (child.colorKey.trim() || "mint").slice(0, 30),
+    sort_order: clampInt(child.sortOrder, 0, 20),
+    on_time_completions: safeOnTime,
+    total_completions: safeTotal,
+    progress_revision: clampInt(child.progressRevision, 0, 100_000_000),
+    star_adjustment_history: StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory)
+  };
+}
+
+export function rowToChild(row: ChildRow): ChildProfile {
+  const safeOnTime = clampInt(row.on_time_completions, 0, StarAdjustmentMath.MAX_STARS);
+  const safeTotal = clampInt(row.total_completions, safeOnTime, StarAdjustmentMath.MAX_STARS);
+  const rawHistory = Array.isArray(row.star_adjustment_history)
+    ? row.star_adjustment_history.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  return {
+    id: row.id,
+    householdId: row.household_id,
+    name: row.name,
+    avatarIconKey: row.avatar_icon_key || "star",
+    colorKey: row.color_key || "mint",
+    sortOrder: clampInt(row.sort_order, 0, 20),
+    onTimeCompletions: safeOnTime,
+    totalCompletions: safeTotal,
+    progressRevision: clampInt(row.progress_revision, 0, 100_000_000),
+    starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory)
+  };
+}
+
+export function routineToRow(routine: Routine): RoutineRow {
+  const safeOnTime = clampInt(routine.onTimeCompletions, 0, StarAdjustmentMath.MAX_STARS);
+  const safeTotal = clampInt(routine.totalCompletions, safeOnTime, StarAdjustmentMath.MAX_STARS);
+  return {
+    id: routine.id,
+    household_id: routine.householdId,
+    created_by_user_id: routine.createdByUserId,
+    title: routine.title.trim().slice(0, 60) || "Routine",
+    icon_key: routine.iconKey.trim().slice(0, 80),
+    theme_key: sanitizeTheme(routine.themeKey),
+    target_time_enabled: Boolean(routine.targetTimeEnabled),
+    target_hour: clampInt(routine.targetHour, 0, 23),
+    target_minute: clampInt(routine.targetMinute, 0, 59),
+    target_days: ScheduleDays.normalize(routine.targetDays),
+    start_reminder_enabled: Boolean(routine.startReminderEnabled),
+    start_reminder_minutes_before: clampInt(
+      routine.startReminderMinutesBefore,
+      USE_DEFAULT_REMINDER_MINUTES,
+      120
+    ),
+    sort_order: clampInt(routine.sortOrder, 0, 1000),
+    one_time: Boolean(routine.oneTime),
+    assigned_child_ids: routine.assignedChildIds.slice(0, 20),
+    on_time_completions: safeOnTime,
+    total_completions: safeTotal,
+    last_completed_on_time: Boolean(routine.lastCompletedOnTime),
+    child_on_time_counts: toCountRecord(routine.childOnTimeCounts),
+    child_total_counts: toCountRecord(routine.childTotalCounts),
+    segments: routine.segments.slice(0, 25)
+  };
+}
+
+export function rowToRoutine(row: RoutineRow): Routine {
+  const safeOnTime = clampInt(row.on_time_completions, 0, StarAdjustmentMath.MAX_STARS);
+  const safeTotal = clampInt(row.total_completions, safeOnTime, StarAdjustmentMath.MAX_STARS);
+  return {
+    id: row.id,
+    householdId: row.household_id,
+    createdByUserId: row.created_by_user_id,
+    title: row.title,
+    iconKey: row.icon_key ?? "",
+    themeKey: sanitizeTheme(row.theme_key),
+    targetTimeEnabled: Boolean(row.target_time_enabled),
+    targetHour: clampInt(row.target_hour, 0, 23),
+    targetMinute: clampInt(row.target_minute, 0, 59),
+    targetDays: ScheduleDays.normalize(Array.isArray(row.target_days) ? row.target_days : []),
+    startReminderEnabled: Boolean(row.start_reminder_enabled),
+    startReminderMinutesBefore: clampInt(
+      row.start_reminder_minutes_before,
+      USE_DEFAULT_REMINDER_MINUTES,
+      120
+    ),
+    sortOrder: clampInt(row.sort_order, 0, 1000),
+    oneTime: Boolean(row.one_time),
+    assignedChildIds: Array.isArray(row.assigned_child_ids) ? row.assigned_child_ids : [],
+    onTimeCompletions: safeOnTime,
+    totalCompletions: safeTotal,
+    lastCompletedOnTime: Boolean(row.last_completed_on_time),
+    childOnTimeCounts: toCountRecord(row.child_on_time_counts),
+    childTotalCounts: toCountRecord(row.child_total_counts),
+    segments: Array.isArray(row.segments) ? row.segments : []
+  };
+}
+
+export function iconToRow(icon: CustomSketchIcon): CustomIconRow {
+  const trimmedStrokes = (icon.strokesData ?? "").trim().slice(0, 16_000);
+  const trimmedStoragePath = (icon.storagePath ?? "").trim().slice(0, 512);
+  return {
+    id: icon.id,
+    household_id: icon.householdId,
+    created_by_user_id: icon.createdByUserId,
+    label: icon.label.trim().slice(0, 30) || "My Drawing",
+    icon_type: icon.iconType === "photo" ? "photo" : "vector",
+    strokes_data: trimmedStrokes.length > 0 ? trimmedStrokes : null,
+    storage_path: trimmedStoragePath.length > 0 ? trimmedStoragePath : null
+  };
+}
+
+export function rowToIcon(row: CustomIconRow): CustomSketchIcon {
+  const icon: CustomSketchIcon = {
+    id: row.id,
+    householdId: row.household_id,
+    createdByUserId: row.created_by_user_id,
+    label: row.label,
+    iconType: row.icon_type === "photo" ? "photo" : "vector"
+  };
+  if (typeof row.strokes_data === "string" && row.strokes_data.trim().length > 0) {
+    icon.strokesData = row.strokes_data;
+  }
+  if (typeof row.storage_path === "string" && row.storage_path.trim().length > 0) {
+    icon.storagePath = row.storage_path;
+  }
+  return icon;
+}
+
+export function deleteEntryToRow(householdId: string, entry: CloudDeleteEntry): DeleteRegisterRow {
+  return {
+    household_id: householdId,
+    entity_type: entry.entityType,
+    entity_id: entry.entityId,
+    deleted_by_uid: entry.deletedByUid ?? "",
+    deleted_at_epoch_millis: Math.max(0, Math.trunc(entry.deletedAtEpochMillis))
+  };
+}
+
+export function rowToDeleteEntry(row: DeleteRegisterRow): CloudDeleteEntry {
+  return {
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    deletedAtEpochMillis: Math.max(0, Math.trunc(Number(row.deleted_at_epoch_millis))),
+    deletedByUid: row.deleted_by_uid || undefined
+  };
+}
+
+export function liveSessionToRow(session: LiveRoutineSession): Omit<ActiveSessionRow, "updated_at"> {
+  return {
+    household_id: session.householdId,
+    child_id: session.childId,
+    child_name: session.childName.trim().slice(0, 30) || "Kiddo",
+    routine_snapshot: session.routineSnapshot,
+    status: session.status,
+    current_segment_index: clampInt(session.currentSegmentIndex, 0, 24),
+    current_segment_active_items: clampInt(session.currentSegmentActiveItems, 1, 12),
+    total_millis_in_segment: clampInt(session.totalMillisInSegment, 1_000, 14_400_000),
+    segment_end_epoch_millis: Math.max(0, Math.trunc(session.segmentEndEpochMillis)),
+    paused_remaining_millis: Math.max(0, Math.trunc(session.pausedRemainingMillis)),
+    paused_overtime_millis: Math.max(0, Math.trunc(session.pausedOvertimeMillis)),
+    routine_start_epoch_millis: Math.max(0, Math.trunc(session.routineStartEpochMillis)),
+    total_paused_millis: Math.max(0, Math.trunc(session.totalPausedMillis)),
+    effective_target_epoch_millis: Math.max(0, Math.trunc(session.effectiveTargetEpochMillis)),
+    completed_segment_ids: session.completedSegmentIds.slice(0, 25),
+    skipped_segment_ids: session.skippedSegmentIds.slice(0, 25),
+    saved_progress_by_segment: session.savedProgressBySegment,
+    segment_overtime_millis_by_id: session.segmentOvertimeMillisById,
+    finished_on_time: Boolean(session.finishedOnTime),
+    has_live_routine_changes: Boolean(session.hasLiveRoutineChanges),
+    updated_by_device_id: (session.updatedByDeviceId.trim() || "web_device").slice(0, 64),
+    updated_by_name: (session.updatedByName.trim() || "Parent").slice(0, 40),
+    revision: clampInt(session.revision, 1, 100_000_000),
+    run_id: (session.runId.trim() || LiveTimerSyncPolicy.createRunId()).slice(0, 64),
+    watermark_epoch_millis: Math.max(0, Math.trunc(session.watermarkEpochMillis)),
+    server_clock_calibrated: Boolean(session.serverClockCalibrated),
+    published_at_client_epoch_millis: Math.max(
+      0,
+      Math.trunc(session.publishedAtClientEpochMillis ?? 0)
+    )
+  };
+}
+
+export function rowToLiveSession(row: ActiveSessionRow): LiveRoutineSession {
+  const status: LiveSessionStatus =
+    row.status === "paused" || row.status === "finished" ? row.status : "running";
+  return {
+    householdId: row.household_id,
+    childId: row.child_id,
+    childName: row.child_name,
+    routineSnapshot: row.routine_snapshot,
+    status,
+    currentSegmentIndex: clampInt(row.current_segment_index, 0, 24),
+    currentSegmentActiveItems: clampInt(row.current_segment_active_items, 1, 12),
+    totalMillisInSegment: clampInt(row.total_millis_in_segment, 1_000, 14_400_000),
+    segmentEndEpochMillis: Math.max(0, Math.trunc(Number(row.segment_end_epoch_millis))),
+    pausedRemainingMillis: Math.max(0, Math.trunc(Number(row.paused_remaining_millis))),
+    pausedOvertimeMillis: Math.max(0, Math.trunc(Number(row.paused_overtime_millis))),
+    routineStartEpochMillis: Math.max(0, Math.trunc(Number(row.routine_start_epoch_millis))),
+    totalPausedMillis: Math.max(0, Math.trunc(Number(row.total_paused_millis))),
+    effectiveTargetEpochMillis: Math.max(0, Math.trunc(Number(row.effective_target_epoch_millis))),
+    completedSegmentIds: Array.isArray(row.completed_segment_ids) ? row.completed_segment_ids : [],
+    skippedSegmentIds: Array.isArray(row.skipped_segment_ids) ? row.skipped_segment_ids : [],
+    savedProgressBySegment: toSavedProgressRecord(row.saved_progress_by_segment),
+    segmentOvertimeMillisById: toOvertimeRecord(row.segment_overtime_millis_by_id),
+    finishedOnTime: Boolean(row.finished_on_time),
+    hasLiveRoutineChanges: Boolean(row.has_live_routine_changes),
+    updatedByDeviceId: row.updated_by_device_id,
+    updatedByName: row.updated_by_name,
+    revision: clampInt(row.revision, 1, 100_000_000),
+    runId: row.run_id,
+    watermarkEpochMillis: Math.max(0, Math.trunc(Number(row.watermark_epoch_millis))),
+    serverClockCalibrated: Boolean(row.server_clock_calibrated),
+    publishedAtClientEpochMillis: Math.max(
+      0,
+      Math.trunc(Number(row.published_at_client_epoch_millis ?? 0))
+    ),
+    serverUpdatedAtMillis: parseTimestampMillis(row.updated_at)
+  };
+}
+
+// ============================================================================
+// Adapter Interface & Factory
+// ============================================================================
+
+export interface SupabaseAdapterOptions {
+  client?: SupabaseClient;
+}
+
+export interface SupabaseAdapter {
+  readonly isConfigured: boolean;
+  getSession(): Promise<{ user: AuthUser; session: Session } | null>;
+  signInWithPassword(email: string, password: string): Promise<AuthUser>;
+  signUpWithPassword(email: string, password: string, displayName?: string): Promise<AuthUser | null>;
+  signInWithMagicLink(email: string): Promise<void>;
+  signOut(): Promise<void>;
+  onAuthStateChange(cb: (user: AuthUser | null) => void): () => void;
+
+  ensureHousehold(user: AuthUser): Promise<Household>;
+  createHousehold(user: AuthUser, name: string): Promise<Household>;
+  joinHouseholdByCode(user: AuthUser, joinCode: string, displayName?: string): Promise<Household>;
+  regenerateJoinCode(householdId: string): Promise<string>;
+  leaveHousehold(householdId: string): Promise<void>;
+  deleteMyAccountData(): Promise<void>;
+  calibrateServerClockOffset(): Promise<number | null>;
+
+  pullHouseholdSnapshot(householdId: string): Promise<HouseholdSnapshotPayload>;
+  upsertChild(child: ChildProfile): Promise<ChildProfile>;
+  upsertRoutine(routine: Routine): Promise<Routine>;
+  upsertCustomIcon(icon: CustomSketchIcon): Promise<CustomSketchIcon>;
+  deleteEntityWithTombstone(
+    householdId: string,
+    entityType: CloudDeleteEntityType,
+    entityId: string
+  ): Promise<void>;
+  publishLiveSessionConflictAware(session: LiveRoutineSession): Promise<LiveSessionPublishResult>;
+  clearLiveSession(householdId: string, childId: string): Promise<void>;
+  subscribeHouseholdRealtime(
+    householdId: string,
+    onChange: (table: SyncTableName) => void
+  ): () => void;
+  runDiagnostics(user: AuthUser | null, householdId: string | null): Promise<SyncCheckReport>;
+}
+
+const DEFAULT_SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL ?? "").trim();
+const DEFAULT_SUPABASE_ANON_KEY = (import.meta.env?.VITE_SUPABASE_ANON_KEY ?? "").trim();
+
+export function createSupabaseAdapter(
+  url: string = DEFAULT_SUPABASE_URL,
+  anonKey: string = DEFAULT_SUPABASE_ANON_KEY,
+  options: SupabaseAdapterOptions = {}
+): SupabaseAdapter {
+  const cleanUrl = url.trim();
+  const cleanKey = anonKey.trim();
+  const isConfigured = options.client ? true : cleanUrl.length > 0 && cleanKey.length > 0;
+  const client: SupabaseClient | null = !isConfigured
+    ? null
+    : options.client ??
+      createClient(cleanUrl, cleanKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      });
+
+  const requireClient = (): SupabaseClient => {
+    if (!client) {
+      throw new Error("Cloud sync is not configured for this build.");
+    }
+    return client;
+  };
+
+  async function fetchHouseholdById(householdId: string): Promise<Household | null> {
+    const c = requireClient();
+    const { data, error } = await c
+      .from("households")
+      .select("id,owner_id,name,join_code,pro_live_sync")
+      .eq("id", householdId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? rowToHousehold(data as HouseholdRow) : null;
+  }
+
+  async function createHousehold(user: AuthUser, name: string): Promise<Household> {
+    const c = requireClient();
+    const cleanName = name.trim().slice(0, 40) || "Our Family";
+    const displayName = user.displayName.trim().slice(0, 40) || "Parent";
+    const householdId = generateId("hh");
+
+    let lastError: string | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const joinCode = generateJoinCode();
+      const { data, error } = await c.rpc("create_household", {
+        p_household_id: householdId,
+        p_name: cleanName,
+        p_join_code: joinCode,
+        p_display_name: displayName
+      });
+      if (!error && data) {
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row) return rowToHousehold(row as HouseholdRow);
+      }
+      lastError = error?.message ?? "Could not create household.";
+      if (error?.code !== "23505") {
+        break;
+      }
+    }
+    throw new Error(lastError ?? "Could not create household.");
+  }
+
+  async function calibrateServerClockOffset(): Promise<number | null> {
+    if (!client) return null;
+    try {
+      const before = Date.now();
+      const { data, error } = await client.rpc("server_now_epoch_millis");
+      const after = Date.now();
+      if (error || data === null || data === undefined) return null;
+      const serverMs = Number(data);
+      if (!Number.isFinite(serverMs)) return null;
+      return LiveTimerSyncPolicy.computeClockOffsetFromRtt(before, after, serverMs, after - before);
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    isConfigured,
+
+    async getSession() {
+      if (!client) return null;
+      const { data, error } = await client.auth.getSession();
+      if (error || !data.session) return null;
+      const user = mapSupabaseUser(data.session.user);
+      if (!user) return null;
+      return { user, session: data.session };
+    },
+
+    async signInWithPassword(email, password) {
+      const c = requireClient();
+      const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw new Error(error.message);
+      const user = mapSupabaseUser(data.user);
+      if (!user) throw new Error("Sign-in succeeded but no user profile was returned.");
+      return user;
+    },
+
+    async signUpWithPassword(email, password, displayName) {
+      const c = requireClient();
+      const { data, error } = await c.auth.signUp({
+        email: email.trim(),
+        password,
+        options: displayName
+          ? { data: { display_name: displayName.trim().slice(0, 40) } }
+          : undefined
+      });
+      if (error) throw new Error(error.message);
+      return mapSupabaseUser(data.user);
+    },
+
+    async signInWithMagicLink(email) {
+      const c = requireClient();
+      const redirectTo =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : undefined;
+      const { error } = await c.auth.signInWithOtp({
+        email: email.trim(),
+        options: redirectTo ? { emailRedirectTo: redirectTo } : undefined
+      });
+      if (error) throw new Error(error.message);
+    },
+
+    async signOut() {
+      if (!client) return;
+      const { error } = await client.auth.signOut();
+      if (error) throw new Error(error.message);
+    },
+
+    onAuthStateChange(cb) {
+      if (!client) {
+        return () => {};
+      }
+      const { data } = client.auth.onAuthStateChange((_event, session) => {
+        cb(mapSupabaseUser(session?.user));
+      });
+      return () => {
+        data.subscription.unsubscribe();
+      };
+    },
+
+    async ensureHousehold(user) {
+      const c = requireClient();
+      const { data: profile, error: profileErr } = await c
+        .from("user_profiles")
+        .select("active_household_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (profileErr) throw new Error(profileErr.message);
+
+      const activeId =
+        typeof profile?.active_household_id === "string"
+          ? profile.active_household_id.trim()
+          : "";
+      if (activeId.length > 0) {
+        const existing = await fetchHouseholdById(activeId);
+        if (existing) return existing;
+      }
+      return createHousehold(user, "Our Family");
+    },
+
+    createHousehold,
+
+    async joinHouseholdByCode(user, joinCode, displayName) {
+      const c = requireClient();
+      const cleanCode = joinCode.trim().toUpperCase();
+      const safeName = (displayName ?? user.displayName).trim().slice(0, 40) || "Parent";
+      const { data, error } = await c.rpc("join_household_by_code", {
+        p_join_code: cleanCode,
+        p_display_name: safeName
+      });
+      if (error || typeof data !== "string") {
+        throw new Error(error?.message ?? "Could not join household.");
+      }
+      const hh = await fetchHouseholdById(data);
+      if (!hh) throw new Error("Joined household could not be loaded.");
+      return hh;
+    },
+
+    async regenerateJoinCode(householdId) {
+      const c = requireClient();
+      const nextCode = generateJoinCode();
+      const { data, error } = await c.rpc("regenerate_household_join_code", {
+        p_household_id: householdId,
+        p_new_join_code: nextCode
+      });
+      if (error) throw new Error(error.message);
+      return typeof data === "string" && data.trim().length > 0 ? data.trim() : nextCode;
+    },
+
+    async leaveHousehold(householdId) {
+      const c = requireClient();
+      const { error } = await c.rpc("leave_household", { p_household_id: householdId });
+      if (error) throw new Error(error.message);
+    },
+
+    async deleteMyAccountData() {
+      const c = requireClient();
+      const { error } = await c.rpc("delete_my_account_data");
+      if (error) throw new Error(error.message);
+    },
+
+    calibrateServerClockOffset,
+
+    async pullHouseholdSnapshot(householdId) {
+      const c = requireClient();
+      const [childrenRes, routinesRes, iconsRes, deletesRes, sessionsRes] = await Promise.all([
+        c.from("children").select("*").eq("household_id", householdId),
+        c.from("routines").select("*").eq("household_id", householdId),
+        c.from("custom_icons").select("*").eq("household_id", householdId),
+        c.from("delete_register").select("*").eq("household_id", householdId),
+        c.from("active_sessions").select("*").eq("household_id", householdId)
+      ]);
+
+      if (childrenRes.error) throw new Error(childrenRes.error.message);
+      if (routinesRes.error) throw new Error(routinesRes.error.message);
+      if (iconsRes.error) throw new Error(iconsRes.error.message);
+      if (deletesRes.error) throw new Error(deletesRes.error.message);
+      if (sessionsRes.error) throw new Error(sessionsRes.error.message);
+
+      return {
+        children: ((childrenRes.data ?? []) as ChildRow[]).map(rowToChild),
+        routines: ((routinesRes.data ?? []) as RoutineRow[]).map(rowToRoutine),
+        customIcons: ((iconsRes.data ?? []) as CustomIconRow[]).map(rowToIcon),
+        deleteRegister: ((deletesRes.data ?? []) as DeleteRegisterRow[]).map(rowToDeleteEntry),
+        liveSessions: ((sessionsRes.data ?? []) as ActiveSessionRow[]).map(rowToLiveSession)
+      };
+    },
+
+    async upsertChild(child) {
+      const c = requireClient();
+      const { data, error } = await c
+        .from("children")
+        .upsert(childToRow(child), { onConflict: "household_id,id" })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      return rowToChild(data as ChildRow);
+    },
+
+    async upsertRoutine(routine) {
+      const c = requireClient();
+      const { data, error } = await c
+        .from("routines")
+        .upsert(routineToRow(routine), { onConflict: "household_id,id" })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      return rowToRoutine(data as RoutineRow);
+    },
+
+    async upsertCustomIcon(icon) {
+      const c = requireClient();
+      const { data, error } = await c
+        .from("custom_icons")
+        .upsert(iconToRow(icon), { onConflict: "household_id,id" })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      return rowToIcon(data as CustomIconRow);
+    },
+
+    async deleteEntityWithTombstone(householdId, entityType, entityId) {
+      const c = requireClient();
+      const { error } = await c.rpc("delete_entity_with_tombstone", {
+        p_household_id: householdId,
+        p_entity_type: entityType,
+        p_entity_id: entityId
+      });
+      if (error) throw new Error(error.message);
+    },
+
+    async publishLiveSessionConflictAware(session) {
+      if (!client) {
+        return {
+          applied: false,
+          serverSession: null,
+          error: "Cloud sync is not configured."
+        };
+      }
+
+      const payload = liveSessionToRow(session);
+      const { data, error } = await client
+        .from("active_sessions")
+        .upsert(payload, { onConflict: "household_id,child_id" })
+        .select("*")
+        .single();
+
+      if (!error && data) {
+        return {
+          applied: true,
+          serverSession: rowToLiveSession(data as ActiveSessionRow)
+        };
+      }
+
+      // Fetch authoritative row on conflict/watermark rejection instead of clobbering
+      try {
+        const { data: authoritative, error: fetchError } = await client
+          .from("active_sessions")
+          .select("*")
+          .eq("household_id", session.householdId)
+          .eq("child_id", session.childId)
+          .maybeSingle();
+
+        if (!fetchError && authoritative) {
+          return {
+            applied: false,
+            serverSession: rowToLiveSession(authoritative as ActiveSessionRow),
+            error: error?.message
+          };
+        }
+      } catch {
+        // Ignore secondary fetch error and surface original conflict message
+      }
+
+      return {
+        applied: false,
+        serverSession: null,
+        error: error?.message ?? "Could not publish live session."
+      };
+    },
+
+    async clearLiveSession(householdId, childId) {
+      if (!client) return;
+      const { error } = await client
+        .from("active_sessions")
+        .delete()
+        .eq("household_id", householdId)
+        .eq("child_id", childId);
+      if (error) throw new Error(error.message);
+    },
+
+    subscribeHouseholdRealtime(householdId, onChange) {
+      if (!client || !householdId.trim()) {
+        return () => {};
+      }
+      const channel = client.channel(`household:${householdId}`);
+      for (const table of SYNC_TABLES) {
+        channel.on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table,
+            filter: `household_id=eq.${householdId}`
+          },
+          () => onChange(table)
+        );
+      }
+      channel.subscribe();
+
+      return () => {
+        void client.removeChannel(channel);
+      };
+    },
+
+    async runDiagnostics(user, householdId) {
+      const checkedAtMillis = Date.now();
+      const steps: SyncProbeStep[] = [];
+
+      if (!isConfigured || !client) {
+        steps.push({
+          id: "config",
+          title: "Cloud configuration",
+          status: "warn",
+          summary: "Running in local-only mode (VITE_SUPABASE_URL / ANON_KEY not set)."
+        });
+        return {
+          checkedAtMillis,
+          overallStatus: "warn",
+          mode: "local",
+          steps
+        };
+      }
+
+      steps.push({
+        id: "config",
+        title: "Cloud configuration",
+        status: "pass",
+        summary: "Supabase connection is configured."
+      });
+
+      if (!user) {
+        steps.push({
+          id: "auth",
+          title: "Caregiver sign-in",
+          status: "warn",
+          summary: "Not signed in. Routines remain safely stored on this device."
+        });
+        return {
+          checkedAtMillis,
+          overallStatus: "warn",
+          mode: "local",
+          steps
+        };
+      }
+
+      steps.push({
+        id: "auth",
+        title: "Caregiver sign-in",
+        status: "pass",
+        summary: `Signed in as ${user.displayName}.`
+      });
+
+      const offset = await calibrateServerClockOffset();
+      steps.push(
+        offset !== null
+          ? {
+              id: "clock",
+              title: "Server clock calibration",
+              status: "pass",
+              summary: `Calibrated offset ${offset >= 0 ? "+" : ""}${offset} ms.`
+            }
+          : {
+              id: "clock",
+              title: "Server clock calibration",
+              status: "warn",
+              summary: "Could not measure server clock offset within acceptable RTT."
+            }
+      );
+
+      if (!householdId) {
+        steps.push({
+          id: "household",
+          title: "Household access",
+          status: "warn",
+          summary: "No active household selected."
+        });
+      } else {
+        try {
+          const { error } = await client
+            .from("routines")
+            .select("id")
+            .eq("household_id", householdId)
+            .limit(1);
+          if (error) {
+            steps.push({
+              id: "household",
+              title: "Household access",
+              status: "fail",
+              summary: error.message
+            });
+          } else {
+            steps.push({
+              id: "household",
+              title: "Household access",
+              status: "pass",
+              summary: "Household read probe succeeded."
+            });
+          }
+        } catch (err) {
+          steps.push({
+            id: "household",
+            title: "Household access",
+            status: "fail",
+            summary: err instanceof Error ? err.message : "Household probe failed."
+          });
+        }
+      }
+
+      const overallStatus = steps.some((s) => s.status === "fail")
+        ? "fail"
+        : steps.some((s) => s.status === "warn")
+          ? "warn"
+          : "pass";
+
+      return {
+        checkedAtMillis,
+        overallStatus,
+        mode: "cloud",
+        steps
+      };
+    }
+  };
+}
+
+export const supabaseAdapter = createSupabaseAdapter();
