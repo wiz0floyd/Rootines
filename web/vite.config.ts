@@ -2,8 +2,12 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { APP_IDENTITY, THEME_TOKENS } from "@rootines/domain";
+import { SPIKE_S1_DENYLIST_REGEX, resolvePwaPaths } from "./pwaBasePath";
+
+const pwa = resolvePwaPaths(process.env.VITE_BASE_PATH);
 
 export default defineConfig({
+  base: pwa.base,
   plugins: [
     react(),
     VitePWA({
@@ -21,21 +25,21 @@ export default defineConfig({
         name: APP_IDENTITY.appName,
         short_name: APP_IDENTITY.shortName,
         description: APP_IDENTITY.tagline,
-        start_url: "/",
-        scope: "/",
+        start_url: pwa.startUrl,
+        scope: pwa.scope,
         display: "standalone",
         orientation: "any",
         background_color: THEME_TOKENS.daylight.paper,
         theme_color: THEME_TOKENS.daylight.themeColor,
         icons: [
           {
-            src: "/icons/icon-192.png",
+            src: pwa.icon192,
             sizes: "192x192",
             type: "image/png",
             purpose: "any maskable"
           },
           {
-            src: "/icons/icon-512.png",
+            src: pwa.icon512,
             sizes: "512x512",
             type: "image/png",
             purpose: "any maskable"
@@ -44,7 +48,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-        navigateFallback: "/index.html"
+        navigateFallback: pwa.navigateFallback,
+        navigateFallbackDenylist: [SPIKE_S1_DENYLIST_REGEX]
       }
     })
   ]

@@ -8,7 +8,7 @@
   - `main` — Frozen Android POC + living specs (`docs/features/`) + project tracker (`docs/STATUS.md`) *(untouched until Phase 1 migration cutover)*
   - `phase1/integration` — **Default branch & active Phase 1 migration integration branch** (pnpm monorepo `packages/domain`, `web/`, `supabase/`, WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`)
   - `spike/phase0-pwa-supabase` — Phase 0 spikes (`spikes/phase0-safari-pwa/`, `spikes/phase0-supabase-schema/`)
-  - `gh-pages` — Live HTTPS deployment of Spike S1: https://wiz0floyd.github.io/Rootines/
+  - `gh-pages` — Live HTTPS deployment of Phase 1 PWA dev site (https://wiz0floyd.github.io/Rootines/, auto-deployed from `phase1/integration` via `pwa-ci.yml`); Spike S1 preserved at https://wiz0floyd.github.io/Rootines/spike-s1/
 
 ---
 
@@ -28,7 +28,7 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 ## Active Work & Waiting Items
 
 ### Waiting on Human (Parallel / Non-Blocking)
-- [ ] **#4** — Run Spike S1 (https://wiz0floyd.github.io/Rootines/) on physical **iPhone / iPad Safari** (after **Share → Add to Home Screen**) and comment with the Card 6 JSON report.
+- [ ] **#4** — Run Spike S1 (https://wiz0floyd.github.io/Rootines/spike-s1/) on physical **iPhone / iPad Safari** (after **Share → Add to Home Screen**) and comment with the Card 6 JSON report.
 
 ### Active Phase 1 Work (#5, #6 / Milestone #2 → `phase1/integration`)
 - [x] Scaffold clean PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), living spec (`docs/features/pwa-phase1-scaffold.md`), and CI (`pwa-ci.yml`) on `phase1/integration`
@@ -40,6 +40,7 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 
 ## Recent Checkpoints
 
+- **2026-12-24** — Added subpath-aware PWA base path (`VITE_BASE_PATH`) and automated `gh-pages` deployment in `pwa-ci.yml` (dev site at `/Rootines/`, Spike S1 preserved at `/Rootines/spike-s1/`).
 - **2026-12-24** — Switched GitHub default branch to `phase1/integration` and completed Phase 1 MVP (`#5`, `#6` ready for review; `main` untouched): `51/51` `@rootines/domain` Vitest, `106/106` `@rootines/web` Vitest, `65/65` Playwright + `axe-core` WCAG 2.1 AA E2E (all 5 screens × 4 themes × `360×800`, `375×812`, `360×800@200%` + 4 end-to-end flows), `15/15` PostgreSQL 16 invariants, and production PWA build (`manifest.webmanifest` + `sw.js`). Fixed 2 SC 2.5.3 label mismatches and `ParentGateModal` open-transition stale-question race.
 - **2026-12-24** — Established `phase1/integration` as the Phase 1 migration integration branch, landed verified Phase 1 PWA + Supabase scaffold (17/17 Vitest, 13/13 Playwright + `axe-core` WCAG 2.1 AA, 11/11 PostgreSQL 16 invariants), and codified DDD product-doc format + mandatory unit/regression tests in `AGENTS.md`.
 - **2026-12-24** — Configured project tracker (`docs/STATUS.md`, `AGENTS.md` Rule 0, GitHub Milestones `#1–#3`, Issues `#3–#5`, Discussions, mobile Issue Templates).

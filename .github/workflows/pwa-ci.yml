@@ -68,3 +68,80 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/rootines_test
         run: bash scripts/run-db-tests.sh
+
+  deploy-pages:
+    name: Deploy Phase 1 PWA to GitHub Pages
+    needs: [pwa-verify, supabase-db-invariants]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/phase1/integration') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Phase 1 PWA for GitHub Pages
+        env:
+          VITE_BASE_PATH: /Rootines/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: pnpm build
+
+      - name: Deploy web/dist to gh-pages (preserving /spike-s1/)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          DEPLOY_DIR="/tmp/gh-pages-deploy"
+          rm -rf "${DEPLOY_DIR}"
+          git clone --branch gh-pages --single-branch "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${DEPLOY_DIR}"
+
+          cd "${DEPLOY_DIR}"
+          if [ ! -d spike-s1 ] && [ -f app.js ]; then
+            mkdir -p spike-s1
+            for item in README.md app.js icons index.html manifest.webmanifest styles.css sw.js; do
+              if [ -e "${item}" ]; then
+                mv "${item}" "spike-s1/${item}"
+              fi
+            done
+          fi
+
+          shopt -s dotglob nullglob
+          for entry in *; do
+            if [ "${entry}" = "." ] || [ "${entry}" = ".." ] || [ "${entry}" = ".git" ] || [ "${entry}" = "spike-s1" ]; then
+              continue
+            fi
+            rm -rf "${entry}"
+          done
+          shopt -u dotglob nullglob
+
+          cp -a "${GITHUB_WORKSPACE}/web/dist/." "${DEPLOY_DIR}/"
+          touch "${DEPLOY_DIR}/.nojekyll"
+
+          for required in index.html manifest.webmanifest sw.js spike-s1/index.html; do
+            if [ ! -f "${required}" ]; then
+              echo "Missing required deployed artifact: ${required}" >&2
+              exit 1
+            fi
+          done
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if [ -n "$(git status --porcelain)" ]; then
+            git commit -m "chore(pages): deploy Phase 1 PWA from ${SOURCE_SHA:0:7}"
+            git push origin HEAD:gh-pages
+          else
+            echo "No changes to deploy to gh-pages."
+          fi
