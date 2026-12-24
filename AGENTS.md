@@ -4,6 +4,15 @@ This repository follows **Documentation-Driven Development**, **WCAG 2.1 Level A
 
 ---
 
+## 0. Session Bootstrap & Project Tracker (Read First, Update Last)
+
+To prevent sessions from re-discovering project state from scratch:
+1. **At the start of every session**, read [`docs/STATUS.md`](docs/STATUS.md) first (and when `gh` is available, check open GitHub Issues / active Milestone / recent Discussions via `gh issue list --state open`) before exploring source files.
+2. **Keep `docs/STATUS.md` compact (`<= 100` lines)**: it is the live executive snapshot (active phase, branches, locked decisions, open issue pointers, and recent checkpoints). Deeper backlog, bug reports, and feature ideas live in **GitHub Issues**, **Milestones**, and **Discussions**.
+3. **At the end of every milestone, spike, or PR**, update `docs/STATUS.md` in the same commit (and reference/close related GitHub issues with `Closes #N`) so repo state and tracker state stay in lockstep.
+
+---
+
 ## 1. Documentation-Driven Development (Docs First)
 
 Before writing tests or production code for any feature:

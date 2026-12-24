@@ -1,0 +1,30 @@
+name: Bug Report
+description: Report a bug on iOS Safari, Android Chrome/Firefox, or Desktop
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      placeholder: Short description of the bug and what you expected instead
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device & Browser
+      options:
+        - iPhone — Safari (Home Screen PWA)
+        - iPad — Safari (Home Screen PWA)
+        - Android — Chrome (PWA)
+        - Android — Firefox
+        - Android — Legacy POC APK
+        - Desktop Browser
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / Diagnostic JSON (Optional)
+      placeholder: "1. Open...\n2. Tap..."

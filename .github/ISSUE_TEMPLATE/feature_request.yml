@@ -1,0 +1,30 @@
+name: Feature Request
+description: Draft a new Rootines feature or improvement (mobile-friendly)
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User Story / Idea
+      description: Who is this for (parent, caregiver, child) and what problem does it solve?
+      placeholder: "As a parent, I want ... so that ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Active Timer & Chimes
+        - Home & Growing Tree
+        - Routine Editor & Schedules
+        - Drawing Space & Custom Icons
+        - Parents Corner & Stars
+        - Cloud Sync & Households (Supabase)
+        - Accessibility (WCAG 2.1 AA)
+        - Other
+  - type: textarea
+    id: notes
+    attributes:
+      label: Acceptance Criteria / Notes (Optional)
+      description: Quick bullet points or rough UX thoughts — we can formalize into docs/features/ before coding.
