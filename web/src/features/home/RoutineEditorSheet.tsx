@@ -589,11 +589,10 @@ export function RoutineEditorSheet({
               <button
                 type="button"
                 className="secondary-button editor-icon-button"
-                aria-label="Choose routine icon"
                 onClick={() => setPickerTarget({ kind: "routine" })}
               >
                 <IconPreview iconKey={iconKey} customIcons={customIcons} size={32} decorative />
-                <span>Change icon</span>
+                <span>Choose routine icon</span>
               </button>
             </div>
 
@@ -932,7 +931,7 @@ export function RoutineEditorSheet({
                       <button
                         type="button"
                         className="secondary-button"
-                        aria-label={`Preview ${resolveCueLabel(seg.soundCue)} chime for ${stepLabel}`}
+                        aria-label={`Preview Chime (${resolveCueLabel(seg.soundCue)}) for ${stepLabel}`}
                         onClick={() => {
                           void playCue(seg.soundCue, {
                             isChristmas,

@@ -30,15 +30,17 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 ### Waiting on Human (Parallel / Non-Blocking)
 - [ ] **#4** — Run Spike S1 (https://wiz0floyd.github.io/Rootines/) on physical **iPhone / iPad Safari** (after **Share → Add to Home Screen**) and comment with the Card 6 JSON report.
 
-### Active Phase 1 Work (#5 / Milestone #2 → `phase1/integration`)
+### Active Phase 1 Work (#5, #6 / Milestone #2 → `phase1/integration`)
 - [x] Scaffold clean PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), living spec (`docs/features/pwa-phase1-scaffold.md`), and CI (`pwa-ci.yml`) on `phase1/integration`
-- [ ] Port offline-first `IndexedDB` Local Vault + `NonDestructiveSyncMerger` + Supabase client adapter
-- [ ] Build Home + Growing Tree, Active Foreground Timer, Drawing Space (vector-state + `ResizeObserver`), and Parents Corner
+- [x] Port offline-first `IndexedDB` Local Vault + `NonDestructiveSyncMerger` + Supabase client adapter + Phase 1 SQL migration (`20261224000002`)
+- [x] Build Home + Growing Tree + Routine Editor, Active Foreground Timer, Drawing Space (vector-state + `ResizeObserver`), and Parents Corner
+- [x] Implement Android `RoutineBackupCodec` v3 JSON import/export with RFC 4122 UUID remapping (**#6** ready for review)
 
 ---
 
 ## Recent Checkpoints
 
+- **2026-12-24** — Switched GitHub default branch to `phase1/integration` and completed Phase 1 MVP (`#5`, `#6` ready for review; `main` untouched): `51/51` `@rootines/domain` Vitest, `106/106` `@rootines/web` Vitest, `65/65` Playwright + `axe-core` WCAG 2.1 AA E2E (all 5 screens × 4 themes × `360×800`, `375×812`, `360×800@200%` + 4 end-to-end flows), `15/15` PostgreSQL 16 invariants, and production PWA build (`manifest.webmanifest` + `sw.js`). Fixed 2 SC 2.5.3 label mismatches and `ParentGateModal` open-transition stale-question race.
 - **2026-12-24** — Established `phase1/integration` as the Phase 1 migration integration branch, landed verified Phase 1 PWA + Supabase scaffold (17/17 Vitest, 13/13 Playwright + `axe-core` WCAG 2.1 AA, 11/11 PostgreSQL 16 invariants), and codified DDD product-doc format + mandatory unit/regression tests in `AGENTS.md`.
 - **2026-12-24** — Configured project tracker (`docs/STATUS.md`, `AGENTS.md` Rule 0, GitHub Milestones `#1–#3`, Issues `#3–#5`, Discussions, mobile Issue Templates).
 - **2026-12-24** — Locked `D8` (`do.wiz0floyd.rootines` / `wiz0floyd.do`) on `spike/phase0-pwa-supabase` (`f798917`).

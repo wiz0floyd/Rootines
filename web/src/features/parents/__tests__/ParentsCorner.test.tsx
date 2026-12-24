@@ -313,6 +313,17 @@ describe("ParentGateModal (AC-P1PC1)", () => {
     await user.click(screen.getByRole("button", { name: /cancel/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("generates a fresh challenge synchronously on open without flashing a stale question", () => {
+    const generateSpy = vi.spyOn(ParentGateChallenge, "generate");
+    const { rerender } = render(
+      <ParentGateModal isOpen={false} onClose={vi.fn()} onPassed={vi.fn()} />
+    );
+    expect(generateSpy).not.toHaveBeenCalled();
+
+    rerender(<ParentGateModal isOpen={true} onClose={vi.fn()} onPassed={vi.fn()} />);
+    expect(generateSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ParentsCornerScreen", () => {

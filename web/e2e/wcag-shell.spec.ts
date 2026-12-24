@@ -2,13 +2,18 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { ALL_THEME_KEYS, APP_IDENTITY, type ThemeKey } from "@rootines/domain";
 
-async function assertTouchTargetsAndNoOverlap(page: Page) {
-  const results = await page.evaluate(() => {
-    const interactive = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        'button, a[href], [role="switch"], input, select, textarea'
-      )
-    ).filter((el) => {
+const INTERACTIVE_SELECTOR =
+  'button, a[href], [role="switch"], [role="checkbox"], input:not([type="hidden"]), select, textarea';
+
+async function assertTouchTargetsAndNoOverlap(page: Page, scopeLabel: string) {
+  const results = await page.evaluate((selector) => {
+    // When a modal dialog (e.g., Routine Editor) is open, inspect controls inside
+    // the topmost dialog rather than inert elements rendered behind its backdrop.
+    const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+    const scope: ParentNode =
+      openDialogs.length > 0 ? openDialogs[openDialogs.length - 1]! : document;
+
+    const interactive = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter((el) => {
       const style = window.getComputedStyle(el);
       if (style.display === "none" || style.visibility === "hidden") return false;
       // Skip sr-only skip links when unfocused
@@ -22,7 +27,8 @@ async function assertTouchTargetsAndNoOverlap(page: Page) {
       const r = el.getBoundingClientRect();
       const label =
         el.getAttribute("aria-label") ||
-        el.textContent?.trim().slice(0, 40) ||
+        el.textContent?.trim().slice(0, 48) ||
+        el.getAttribute("name") ||
         el.tagName;
       if (r.width < 47.5 || r.height < 47.5) {
         tooSmall.push({
@@ -49,22 +55,124 @@ async function assertTouchTargetsAndNoOverlap(page: Page) {
     }
 
     const overflowX = document.documentElement.scrollWidth - window.innerWidth;
-    return { count: rects.length, tooSmall, overlaps, overflowX };
-  });
+    return {
+      count: rects.length,
+      tooSmall,
+      overlaps,
+      overflowX,
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    };
+  }, INTERACTIVE_SELECTOR);
 
-  expect(results.count).toBeGreaterThan(0);
-  expect(results.tooSmall, "All interactive controls must be >= 48x48px").toEqual([]);
-  expect(results.overlaps, "No interactive controls may overlap").toEqual([]);
-  expect(results.overflowX, "No horizontal overflow allowed").toBeLessThanOrEqual(0);
+  expect.soft(results.count, `[${scopeLabel}] expected interactive controls`).toBeGreaterThan(0);
+  expect.soft(results.tooSmall, `[${scopeLabel}] all interactive controls must be >= 48x48px`).toEqual(
+    []
+  );
+  expect.soft(results.overlaps, `[${scopeLabel}] no interactive controls may overlap`).toEqual([]);
+  expect.soft(
+    results.overflowX,
+    `[${scopeLabel}] no horizontal overflow allowed (scrollWidth=${results.scrollWidth}, innerWidth=${results.innerWidth})`
+  ).toBeLessThanOrEqual(0);
 }
 
-async function selectTheme(page: Page, theme: ThemeKey) {
+async function assertWcagAndTargets(page: Page, contextLabel: string) {
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+
+  const compactViolations = axeResults.violations.map((v) => ({
+    id: v.id,
+    impact: v.impact,
+    help: v.help,
+    nodes: v.nodes.map((n) => ({
+      target: n.target,
+      failureSummary: n.failureSummary
+    }))
+  }));
+
+  expect.soft(compactViolations, `[${contextLabel}] axe-core WCAG 2.1 AA violations`).toEqual([]);
+  await assertTouchTargetsAndNoOverlap(page, contextLabel);
+}
+
+async function waitForHomeHydrated(page: Page) {
+  await expect(page.getByRole("button", { name: /tiny sprout/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /start morning preschool/i })).toBeVisible();
+}
+
+async function selectTheme(page: Page, theme: ThemeKey, fontScalePercent: number) {
   await page.evaluate((t) => {
     window.localStorage.setItem("rootines.theme", t);
   }, theme);
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  if (fontScalePercent !== 100) {
+    await page.evaluate((pct) => {
+      document.documentElement.style.fontSize = `${pct}%`;
+    }, fontScalePercent);
+  }
+  await waitForHomeHydrated(page);
 }
+
+async function solveParentGate(page: Page) {
+  const modal = page.getByTestId("parent-gate-modal");
+  await expect(modal).toBeVisible();
+  const questionText = (await page.getByTestId("parent-gate-question").textContent())?.trim() ?? "";
+  const match = /^What is (\d+) \+ (\d+)\?$/.exec(questionText);
+  if (!match) {
+    throw new Error(`Unexpected Parent Gate question: "${questionText}"`);
+  }
+  const answer = Number(match[1]) + Number(match[2]);
+  await modal.getByRole("button", { name: String(answer), exact: true }).click();
+}
+
+type SurfaceId = "home" | "routine-editor" | "active-timer" | "drawing-space" | "parents-corner";
+
+const SURFACES: readonly { id: SurfaceId; label: string; open: (page: Page) => Promise<void> }[] = [
+  {
+    id: "home",
+    label: "Home",
+    async open() {
+      // Already on hydrated Home view.
+    }
+  },
+  {
+    id: "routine-editor",
+    label: "Routine Editor",
+    async open(page) {
+      await page.getByRole("button", { name: /\+ new routine/i }).click();
+      await expect(page.getByTestId("routine-editor-sheet")).toBeVisible();
+    }
+  },
+  {
+    id: "active-timer",
+    label: "Active Timer",
+    async open(page) {
+      await page.getByRole("button", { name: /start morning preschool/i }).click();
+      await expect(page.getByTestId("timer-clock")).toBeVisible();
+    }
+  },
+  {
+    id: "drawing-space",
+    label: "Drawing Space",
+    async open(page) {
+      await page.getByRole("button", { name: /drawing space/i }).click();
+      await expect(page.getByRole("heading", { level: 1, name: /drawing space/i })).toBeVisible();
+    }
+  },
+  {
+    id: "parents-corner",
+    label: "Parents Corner",
+    async open(page) {
+      await page.getByRole("button", { name: /tiny sprout/i }).click();
+      const progressSheet = page.getByTestId("tree-garden-progress-sheet");
+      await expect(progressSheet).toBeVisible();
+      await progressSheet.getByRole("button", { name: /parents: adjust stars & tools/i }).click();
+      await solveParentGate(page);
+      await expect(page.getByRole("heading", { level: 1, name: /parents corner/i })).toBeVisible();
+    }
+  }
+];
 
 test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
   test("serves valid Web App Manifest for do.wiz0floyd.rootines and Workbox sw.js", async ({
@@ -83,7 +191,7 @@ test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
   });
 });
 
-test.describe("Phase 1 WCAG 2.1 Level AA Shell Audits (AC-P1S4, AC-P1S5)", () => {
+test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", () => {
   const viewports = [
     { name: "compact-360px", width: 360, height: 800, fontScalePercent: 100 },
     { name: "iphone-375px", width: 375, height: 812, fontScalePercent: 100 },
@@ -92,26 +200,17 @@ test.describe("Phase 1 WCAG 2.1 Level AA Shell Audits (AC-P1S4, AC-P1S5)", () =>
 
   for (const vp of viewports) {
     for (const theme of ALL_THEME_KEYS) {
-      test(`${vp.name} / ${theme}: zero axe-core WCAG 2.1 AA violations, >=48px targets, zero overflow`, async ({
-        page
-      }) => {
-        await page.setViewportSize({ width: vp.width, height: vp.height });
-        await page.goto("/");
-        await selectTheme(page, theme);
-
-        if (vp.fontScalePercent !== 100) {
-          await page.evaluate((pct) => {
-            document.documentElement.style.fontSize = `${pct}%`;
-          }, vp.fontScalePercent);
-        }
-
-        const axeResults = await new AxeBuilder({ page })
-          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-          .analyze();
-
-        expect(axeResults.violations).toEqual([]);
-        await assertTouchTargetsAndNoOverlap(page);
-      });
+      for (const surface of SURFACES) {
+        test(`${vp.name} / ${theme} / ${surface.label}: zero axe-core WCAG 2.1 AA violations, >=48px targets, zero overflow`, async ({
+          page
+        }) => {
+          await page.setViewportSize({ width: vp.width, height: vp.height });
+          await page.goto("/");
+          await selectTheme(page, theme, vp.fontScalePercent);
+          await surface.open(page);
+          await assertWcagAndTargets(page, `${vp.name} / ${theme} / ${surface.label}`);
+        });
+      }
     }
   }
 });

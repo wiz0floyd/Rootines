@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ParentGateChallenge, type ParentGateChallengeResult } from "@rootines/domain";
 import { ModalSheet } from "../../components/ModalSheet";
 import "../../components/shared.css";
@@ -10,27 +10,14 @@ export interface ParentGateModalProps {
   onPassed: () => void;
 }
 
-/**
- * Accessible arithmetic Parent Gate modal (AC-P1PC1):
- * - Generates a fresh ParentGateChallenge when opened
- * - Displays 4 large >= 48px answer buttons in a wrapping grid
- * - Wrong tap displays gentle role="alert" feedback and generates a fresh challenge
- * - Correct tap calls onPassed()
- */
-export function ParentGateModal({ isOpen, onClose, onPassed }: ParentGateModalProps) {
+function ParentGateDialog({
+  onClose,
+  onPassed
+}: Omit<ParentGateModalProps, "isOpen">) {
   const [challenge, setChallenge] = useState<ParentGateChallengeResult>(() =>
     ParentGateChallenge.generate()
   );
   const [feedback, setFeedback] = useState<string | null>(null);
-  const wasOpenRef = useRef(isOpen);
-
-  useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      setChallenge(ParentGateChallenge.generate());
-      setFeedback(null);
-    }
-    wasOpenRef.current = isOpen;
-  }, [isOpen]);
 
   const handleSelectOption = (value: number) => {
     if (challenge.isCorrect(value)) {
@@ -44,7 +31,7 @@ export function ParentGateModal({ isOpen, onClose, onPassed }: ParentGateModalPr
 
   return (
     <ModalSheet
-      isOpen={isOpen}
+      isOpen={true}
       title="Parent Check"
       onClose={onClose}
       testId="parent-gate-modal"
@@ -83,4 +70,17 @@ export function ParentGateModal({ isOpen, onClose, onPassed }: ParentGateModalPr
       </div>
     </ModalSheet>
   );
+}
+
+/**
+ * Accessible arithmetic Parent Gate modal (AC-P1PC1):
+ * - Mounts fresh content only while open so a single challenge is generated
+ *   synchronously with zero stale-question flash
+ * - Displays 4 large >= 48px answer buttons in a wrapping grid
+ * - Wrong tap displays gentle role="alert" feedback and generates a fresh challenge
+ * - Correct tap calls onPassed()
+ */
+export function ParentGateModal({ isOpen, onClose, onPassed }: ParentGateModalProps) {
+  if (!isOpen) return null;
+  return <ParentGateDialog onClose={onClose} onPassed={onPassed} />;
 }

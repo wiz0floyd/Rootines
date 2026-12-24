@@ -52,11 +52,11 @@ const CHILD_COLOR_OPTIONS = [
 ] as const;
 
 const REMINDER_LEAD_OPTIONS = [
-  { minutes: 0, label: "At start", ariaLabel: "Default reminder at start time" },
-  { minutes: 5, label: "5m", ariaLabel: "Default reminder 5 minutes before start" },
-  { minutes: 10, label: "10m", ariaLabel: "Default reminder 10 minutes before start" },
-  { minutes: 15, label: "15m", ariaLabel: "Default reminder 15 minutes before start" },
-  { minutes: 30, label: "30m", ariaLabel: "Default reminder 30 minutes before start" }
+  { minutes: 0, label: "At start", ariaLabel: "At start — default reminder" },
+  { minutes: 5, label: "5 min", ariaLabel: "5 min — default reminder 5 minutes before start" },
+  { minutes: 10, label: "10 min", ariaLabel: "10 min — default reminder 10 minutes before start" },
+  { minutes: 15, label: "15 min", ariaLabel: "15 min — default reminder 15 minutes before start" },
+  { minutes: 30, label: "30 min", ariaLabel: "30 min — default reminder 30 minutes before start" }
 ] as const;
 
 function formatIsoDate(date: Date = new Date()): string {

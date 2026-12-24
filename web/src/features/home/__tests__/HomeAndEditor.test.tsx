@@ -437,7 +437,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
 
     // Preview Chime plays cue through audio engine
     const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
-    await user.click(within(editor).getByRole("button", { name: /Preview .* chime/i }));
+    await user.click(within(editor).getByRole("button", { name: /Preview Chime/i }));
     expect(playCueSpy).toHaveBeenCalledWith("chime", { isChristmas: false, enabled: true });
 
     // Enable Flexible Step and configure counted items (3 × 2m = 6 min -> Start by 7:54 AM)
