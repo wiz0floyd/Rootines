@@ -107,6 +107,45 @@ export interface LiveRoutineSession {
   revision: number;
   runId: string;
   watermarkEpochMillis: number;
+  serverClockCalibrated?: boolean;
+  publishedAtClientEpochMillis?: number;
+  serverUpdatedAtMillis?: number;
+}
+
+export const DEFAULT_CHILD_ID = "child_primary";
+export const CUSTOM_ICON_KEY_PREFIX = "sketch_";
+export const LEGACY_CUSTOM_ICON_PREFIX = "custom:";
+export const USE_DEFAULT_REMINDER_MINUTES = -1;
+export const IMAGE_ICON_PREFIXES = ["img_webp:", "img_png:", "img_jpeg:"] as const;
+
+export function isPhotoIconData(data?: string | null): boolean {
+  if (!data) return false;
+  const trimmed = data.trim();
+  return IMAGE_ICON_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function extractCustomIconId(iconKey: string): string | null {
+  const trimmed = iconKey.trim();
+  if (trimmed.startsWith(CUSTOM_ICON_KEY_PREFIX)) {
+    const id = trimmed.slice(CUSTOM_ICON_KEY_PREFIX.length).trim();
+    return id.length > 0 ? id : null;
+  }
+  if (trimmed.startsWith(LEGACY_CUSTOM_ICON_PREFIX)) {
+    const id = trimmed.slice(LEGACY_CUSTOM_ICON_PREFIX.length).trim();
+    return id.length > 0 ? id : null;
+  }
+  return null;
+}
+
+export function formatCustomIconKey(iconId: string): string {
+  return `${CUSTOM_ICON_KEY_PREFIX}${iconId.trim()}`;
+}
+
+export function resolvedRoutineIconKey(routine: Routine): string {
+  const explicit = routine.iconKey.trim();
+  if (explicit.length > 0) return explicit;
+  const firstStepIcon = routine.segments[0]?.iconKey.trim() ?? "";
+  return firstStepIcon.length > 0 ? firstStepIcon : "star";
 }
 
 export function isCountedFlexSegment(segment: RoutineSegment): boolean {

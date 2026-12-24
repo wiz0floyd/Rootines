@@ -8,10 +8,16 @@ DECLARE
   parent_a uuid := '11111111-1111-1111-1111-111111111111';
   parent_b uuid := '22222222-2222-2222-2222-222222222222';
   outsider uuid := '99999999-9999-9999-9999-999999999999';
-  v_hh_id  text;
-  v_count  int;
-  v_now    bigint;
-  v_failed boolean;
+  v_hh_id        text;
+  v_count        int;
+  v_now          bigint;
+  v_failed       boolean;
+  v_sketch_key   text := 'sketch_12345678-1234-1234-1234-1234567890ab';
+  v_join_code    text;
+  v_active_hh    text;
+  v_owner_id     uuid;
+  v_calibrated   boolean;
+  v_published_at bigint;
 BEGIN
   -- Switch to Supabase 'authenticated' role so RLS is strictly enforced!
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -116,7 +122,150 @@ BEGIN
   SET status = 'running', run_id = 'run_002', revision = 3, watermark_epoch_millis = v_now + 3000
   WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
 
+  -- Run invariants 12-15 BEFORE invariant 11 (which deletes hh_family_1)
+
+  -- 12. Extended icon key length (sketch_<uuid>, 43 chars) succeeds; 81 chars still rejected
+  ASSERT char_length(v_sketch_key) = 43, 'Expected sketch_<uuid> key length to be 43';
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+
+  INSERT INTO public.routines (
+    id, household_id, created_by_user_id, title, icon_key, segments
+  ) VALUES (
+    'rt_sketch_1', 'hh_family_1', parent_a, 'Morning Sketch', v_sketch_key,
+    '[{"id":"seg_1","label":"Brush","durationSeconds":120}]'::jsonb
+  );
+
+  INSERT INTO public.children (
+    id, household_id, name, avatar_icon_key
+  ) VALUES (
+    'child_sketch_1', 'hh_family_1', 'Zoe', v_sketch_key
+  );
+
+  v_failed := false;
+  BEGIN
+    INSERT INTO public.routines (
+      id, household_id, created_by_user_id, title, icon_key, segments
+    ) VALUES (
+      'rt_sketch_too_long', 'hh_family_1', parent_a, 'Too Long', repeat('x', 81),
+      '[{"id":"seg_1","label":"Brush","durationSeconds":120}]'::jsonb
+    );
+  EXCEPTION WHEN check_violation THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, '81-char routines.icon_key MUST be rejected';
+
+  v_failed := false;
+  BEGIN
+    INSERT INTO public.children (
+      id, household_id, name, avatar_icon_key
+    ) VALUES (
+      'child_sketch_too_long', 'hh_family_1', 'Max', repeat('x', 81)
+    );
+  EXCEPTION WHEN check_violation THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, '81-char children.avatar_icon_key MUST be rejected';
+
+  -- 13. regenerate_household_join_code RPC succeeds for member (normalizing uppercase), fails for outsider
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  v_join_code := public.regenerate_household_join_code('hh_family_1', ' k9m4p7 ');
+  ASSERT v_join_code = 'K9M4P7', 'Regenerated join code must be trimmed and uppercased';
+  SELECT join_code INTO v_join_code FROM public.households WHERE id = 'hh_family_1';
+  ASSERT v_join_code = 'K9M4P7', 'Stored join_code must match regenerated uppercase code';
+
+  PERFORM set_config('request.jwt.claim.sub', outsider::text, true);
+  v_failed := false;
+  BEGIN
+    PERFORM public.regenerate_household_join_code('hh_family_1', 'Z8X9W2');
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Outsider MUST NOT regenerate household join code';
+
+  -- 14. leave_household RPC keeps multi-member household intact, cascades sole-member, rejects outsider
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  PERFORM public.create_household('hh_leave_test', 'Leave Test', 'M7P8R2', 'Mom');
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  v_hh_id := public.join_household_by_code('M7P8R2', 'Dad');
+  ASSERT v_hh_id = 'hh_leave_test', 'Parent B should join hh_leave_test';
+
+  PERFORM set_config('request.jwt.claim.sub', outsider::text, true);
+  v_failed := false;
+  BEGIN
+    PERFORM public.leave_household('hh_leave_test');
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Outsider MUST NOT leave a household they do not belong to';
+
+  -- Owner (Parent A) leaves while Parent B remains -> household stays intact, ownership transfers, active_household_id cleared
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  PERFORM public.leave_household('hh_leave_test');
+  SELECT active_household_id INTO v_active_hh FROM public.user_profiles WHERE user_id = parent_a;
+  ASSERT v_active_hh IS NULL, 'Caller active_household_id must be cleared after leaving household';
+
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_leave_test';
+  ASSERT v_count = 1, 'Household must remain intact when > 1 members existed';
+  SELECT count(*) INTO v_count FROM public.household_members WHERE household_id = 'hh_leave_test';
+  ASSERT v_count = 1, 'Only remaining member row should stay after caller leaves';
+  SELECT owner_id INTO v_owner_id FROM public.households WHERE id = 'hh_leave_test';
+  ASSERT v_owner_id = parent_b, 'Household owner_id must transfer to remaining member when owner leaves';
+
+  -- Sole remaining member (Parent B) leaves -> household cascades/deletes cleanly and active_household_id cleared
+  PERFORM public.leave_household('hh_leave_test');
+  SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_leave_test';
+  ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly when last member leaves';
+  SELECT active_household_id INTO v_active_hh FROM public.user_profiles WHERE user_id = parent_b;
+  ASSERT v_active_hh IS NULL, 'Sole member active_household_id must be cleared after leaving household';
+
+  -- 15. active_sessions calibration columns, non-negative check, and preserved monotonic watermark
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis,
+    server_clock_calibrated, published_at_client_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'child_3', 'Nora', '{"title":"Morning"}'::jsonb, 'running',
+    0, 60000, v_now + 60000, v_now, 'dev_web_1', 'Mom',
+    1, 'run_cal_1', v_now,
+    true, v_now
+  );
+
+  SELECT server_clock_calibrated, published_at_client_epoch_millis
+  INTO v_calibrated, v_published_at
+  FROM public.active_sessions
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_3';
+  ASSERT v_calibrated = true, 'server_clock_calibrated must persist true';
+  ASSERT v_published_at = v_now, 'published_at_client_epoch_millis must persist exact value';
+
+  v_failed := false;
+  BEGIN
+    UPDATE public.active_sessions
+    SET published_at_client_epoch_millis = -1
+    WHERE household_id = 'hh_family_1' AND child_id = 'child_3';
+  EXCEPTION WHEN check_violation THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Negative published_at_client_epoch_millis MUST be rejected';
+
+  v_failed := false;
+  BEGIN
+    UPDATE public.active_sessions
+    SET revision = 2,
+        watermark_epoch_millis = v_now - 1000,
+        server_clock_calibrated = true,
+        published_at_client_epoch_millis = v_now + 1000
+    WHERE household_id = 'hh_family_1' AND child_id = 'child_3';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Regressing watermark_epoch_millis MUST still be rejected with calibration columns present';
+
   -- 11. Account deletion: Parent B leaves multi-member household without wiping Parent A's household
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
   PERFORM public.delete_my_account_data();
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
@@ -127,5 +276,5 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 11 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 15 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
 END $$;
