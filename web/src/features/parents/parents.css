@@ -1,0 +1,467 @@
+/* Parents Corner & Parent Gate styles.
+ * Strictly consumes CSS custom properties from web/src/styles/tokens.css
+ * and composes with shared WCAG 2.1 Level AA primitives from shared.css.
+ */
+
+.parents-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.parents-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.parents-title {
+  margin: 0;
+  font-size: clamp(1.375rem, 4vw, 1.875rem);
+  line-height: 1.2;
+  color: var(--color-ink);
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.parents-subtitle {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+/* Parent Gate modal */
+.parents-gate-question {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--color-ink);
+  padding: 0.75rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper-warm);
+  border: 2px solid var(--color-card-border);
+  overflow-wrap: anywhere;
+}
+
+.parents-gate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(min(100%, 5.5rem), 1fr));
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+.parents-gate-option {
+  min-height: 56px;
+  min-width: 48px;
+  max-width: 100%;
+  padding: 0.75rem 1rem;
+  font-size: 1.25rem;
+  font-weight: 800;
+  border-radius: 1rem;
+  border: 2px solid var(--color-chip-border-selected);
+  background-color: var(--color-card);
+  color: var(--color-ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.parents-gate-option:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+/* Manual Star Adjustments */
+.parents-tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper-warm);
+  border: 2px solid var(--color-card-border);
+  min-width: 0;
+}
+
+.parents-tree-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+.parents-tree-stage {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 800;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.parents-tree-counts {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.parents-stepper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper);
+  border: 2px solid var(--color-chip-border-unselected);
+}
+
+.parents-stepper-btn {
+  min-height: 48px;
+  min-width: 48px;
+  max-width: 100%;
+  padding: 0.625rem 1rem;
+  font-weight: 800;
+}
+
+.parents-stepper-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 5.5rem;
+  max-width: 100%;
+  text-align: center;
+}
+
+.parents-stepper-value {
+  font-size: 1.375rem;
+  font-weight: 800;
+  color: var(--color-ink);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.parents-reason-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.parents-disclosure-toggle {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+}
+
+.parents-disclosure-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper-warm);
+  border: 2px solid var(--color-card-border);
+  min-width: 0;
+}
+
+.parents-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.parents-inline-form > .form-field {
+  flex: 1 1 10rem;
+}
+
+.parents-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background-color: var(--color-card);
+  border: 2px solid var(--color-destructive-text);
+  min-width: 0;
+}
+
+.parents-confirm-copy {
+  margin: 0;
+  color: var(--color-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Recent Adjustments */
+.parents-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.parents-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  background-color: var(--color-paper);
+  border: 2px solid var(--color-chip-border-unselected);
+  min-width: 0;
+}
+
+.parents-history-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-history-meta {
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Child Profiles */
+.parents-child-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.parents-child-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper);
+  border: 2px solid var(--color-chip-border-unselected);
+  min-width: 0;
+}
+
+.parents-child-card--active {
+  border-color: var(--color-chip-border-selected);
+  border-width: 3px;
+}
+
+.parents-child-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.parents-child-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.parents-child-name {
+  font-weight: 800;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.parents-child-stats {
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.parents-child-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper-warm);
+  border: 2px solid var(--color-card-border);
+  min-width: 0;
+}
+
+.parents-avatar-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-avatar-pill {
+  min-height: 48px;
+  min-width: 48px;
+  max-width: 100%;
+  padding: 0.375rem 0.625rem;
+}
+
+/* Settings & Audio */
+.parents-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.parents-subheading {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Cloud Sync & Household */
+.parents-sync-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-sync-meta {
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.parents-join-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.75rem;
+  border: 2px solid var(--color-chip-border-selected);
+  background-color: var(--color-chip-fill);
+  color: var(--color-on-chip);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.parents-diagnostics-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.parents-diagnostics-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.875rem;
+  background-color: var(--color-paper);
+  border: 2px solid var(--color-card-border);
+  min-width: 0;
+}
+
+.parents-cloud-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper-warm);
+  border: 2px solid var(--color-card-border);
+  min-width: 0;
+}
+
+.parents-household-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: 0.875rem;
+  background-color: var(--color-card);
+  border: 2px solid var(--color-chip-border-unselected);
+  min-width: 0;
+}
+
+/* Backup & Restore */
+.parents-file-input {
+  display: none;
+}
+
+.parents-backup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  background-color: var(--color-paper);
+  border: 2px solid var(--color-chip-border-unselected);
+  min-width: 0;
+}
+
+.parents-backup-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Ensure all interactive buttons/inputs inside Parents Corner satisfy >=48px & wrap safely */
+.parents-screen button,
+.parents-screen input[type="text"],
+.parents-screen input[type="number"],
+.parents-screen input[type="email"],
+.parents-screen input[type="password"] {
+  min-height: 48px;
+  min-width: 48px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

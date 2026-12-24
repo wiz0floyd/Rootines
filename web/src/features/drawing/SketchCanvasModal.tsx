@@ -1,0 +1,641 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent
+} from "react";
+import {
+  SketchStrokeCodec,
+  isPhotoIconData,
+  type CustomSketchIcon,
+  type CustomSketchStroke,
+  type SketchPoint,
+  type SketchStrokeWidthCode
+} from "@rootines/domain";
+import { SKETCH_COLOR_HEX } from "../../components/IconPreview";
+import { ModalSheet } from "../../components/ModalSheet";
+import "../../components/shared.css";
+import "./drawing.css";
+
+export interface SketchCanvasModalProps {
+  isOpen: boolean;
+  editingIcon: CustomSketchIcon | null;
+  householdId: string;
+  userId: string;
+  onClose: () => void;
+  onSave: (icon: CustomSketchIcon, asCopy: boolean) => Promise<void>;
+}
+
+const PALETTE_ORDER: ReadonlyArray<{ key: string; label: string; ariaLabel: string }> = [
+  { key: "coral", label: "Coral", ariaLabel: "Coral color" },
+  { key: "tangerine", label: "Tangerine", ariaLabel: "Tangerine color" },
+  { key: "gold", label: "Gold", ariaLabel: "Gold color" },
+  { key: "mint", label: "Mint", ariaLabel: "Mint color" },
+  { key: "sky", label: "Sky", ariaLabel: "Sky color" },
+  { key: "periwinkle", label: "Periwinkle", ariaLabel: "Periwinkle color" },
+  { key: "berry", label: "Berry", ariaLabel: "Berry color" },
+  { key: "lavender", label: "Lavender", ariaLabel: "Lavender color" },
+  { key: "ink", label: "Ink", ariaLabel: "Ink color" },
+  { key: "eraser", label: "Eraser", ariaLabel: "Eraser tool" }
+];
+
+const BRUSH_SIZES: ReadonlyArray<{
+  code: SketchStrokeWidthCode;
+  label: string;
+  ariaLabel: string;
+  fractionOfSize: number;
+}> = [
+  { code: "s", label: "Small", ariaLabel: "Small brush", fractionOfSize: 0.04 },
+  { code: "m", label: "Medium", ariaLabel: "Medium brush", fractionOfSize: 0.07 },
+  { code: "l", label: "Large", ariaLabel: "Large brush", fractionOfSize: 0.11 }
+];
+
+const FALLBACK_CANVAS_SIZE = 280;
+const MAX_LABEL_LENGTH = 30;
+const DEFAULT_DRAWING_LABEL = "My Drawing";
+
+function createSketchUuid(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    cryptoObj.getRandomValues(bytes);
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(Math.max(value, 0), 1);
+}
+
+function decodeInitialStrokes(icon: CustomSketchIcon | null): CustomSketchStroke[] {
+  if (!icon || isPhotoIconData(icon.strokesData)) return [];
+  return SketchStrokeCodec.decode(icon.strokesData ?? "");
+}
+
+function readThemeColor(canvas: HTMLCanvasElement, varName: string, fallback: string): string {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return fallback;
+  }
+  const value = window.getComputedStyle(canvas).getPropertyValue(varName).trim();
+  return value.length > 0 ? value : fallback;
+}
+
+function resolveStrokeColor(
+  canvas: HTMLCanvasElement,
+  colorKey: string,
+  cardColor: string,
+  inkColor: string
+): string {
+  if (colorKey === "eraser") return cardColor;
+  if (colorKey === "ink") return inkColor;
+  return SKETCH_COLOR_HEX[colorKey] ?? readThemeColor(canvas, "--color-ink", inkColor);
+}
+
+function resolveLineWidthPx(widthCode: SketchStrokeWidthCode, sizeCssPx: number): number {
+  const match = BRUSH_SIZES.find((b) => b.code === widthCode);
+  return Math.max(2, (match?.fractionOfSize ?? 0.07) * sizeCssPx);
+}
+
+export function SketchCanvasModal({
+  isOpen,
+  editingIcon,
+  householdId,
+  userId,
+  onClose,
+  onSave
+}: SketchCanvasModalProps) {
+  const labelInputId = useId();
+  const canvasHintId = useId();
+  const discardTitleId = useId();
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const cssSizeRef = useRef<number>(FALLBACK_CANVAS_SIZE);
+  const activeStrokeRef = useRef<CustomSketchStroke | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+
+  const [label, setLabel] = useState(DEFAULT_DRAWING_LABEL);
+  const [strokes, setStrokes] = useState<CustomSketchStroke[]>([]);
+  const [undoStack, setUndoStack] = useState<CustomSketchStroke[][]>([]);
+  const [redoStack, setRedoStack] = useState<CustomSketchStroke[][]>([]);
+  const [selectedColor, setSelectedColor] = useState<string>("coral");
+  const [selectedWidth, setSelectedWidth] = useState<SketchStrokeWidthCode>("m");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [initialSnapshot, setInitialSnapshot] = useState<{ label: string; encoded: string }>({
+    label: DEFAULT_DRAWING_LABEL,
+    encoded: ""
+  });
+
+  // Reset modal session synchronously whenever opened or target icon changes to avoid any flash.
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const loadedStrokes = decodeInitialStrokes(editingIcon);
+    const loadedLabel = editingIcon ? editingIcon.label : DEFAULT_DRAWING_LABEL;
+    setLabel(loadedLabel);
+    setStrokes(loadedStrokes);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedColor("coral");
+    setSelectedWidth("m");
+    setErrorMessage(null);
+    setShowDiscardConfirm(false);
+    setIsSaving(false);
+    activeStrokeRef.current = null;
+    setInitialSnapshot({
+      label: loadedLabel,
+      encoded: SketchStrokeCodec.encode(loadedStrokes)
+    });
+  }, [isOpen, editingIcon]);
+
+  const drawCanvas = useCallback(
+    (strokeList: readonly CustomSketchStroke[], inProgress?: CustomSketchStroke | null) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const size = cssSizeRef.current > 0 ? cssSizeRef.current : FALLBACK_CANVAS_SIZE;
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const cardColor = readThemeColor(canvas, "--color-card", "#FFFDF7");
+      const inkColor = readThemeColor(canvas, "--color-ink", "#2D2926");
+
+      ctx.fillStyle = cardColor;
+      ctx.fillRect(0, 0, size, size);
+
+      const toRender = inProgress ? [...strokeList, inProgress] : strokeList;
+      for (const stroke of toRender) {
+        const first = stroke.points[0];
+        if (!first) continue;
+        const strokeColor = resolveStrokeColor(canvas, stroke.colorKey, cardColor, inkColor);
+        const lineWidth = resolveLineWidthPx(stroke.widthCode, size);
+
+        ctx.strokeStyle = strokeColor;
+        ctx.fillStyle = strokeColor;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        if (stroke.points.length === 1) {
+          ctx.beginPath();
+          ctx.arc(first.x * size, first.y * size, lineWidth / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(first.x * size, first.y * size);
+          for (let i = 1; i < stroke.points.length; i++) {
+            const pt = stroke.points[i];
+            if (!pt) continue;
+            ctx.lineTo(pt.x * size, pt.y * size);
+          }
+          ctx.stroke();
+        }
+      }
+    },
+    []
+  );
+
+  const ensureCanvasReady = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const wrapRect = canvasWrapRef.current?.getBoundingClientRect();
+    const measured =
+      rect.width > 0 && rect.height > 0
+        ? Math.min(rect.width, rect.height)
+        : wrapRect && wrapRect.width > 0 && wrapRect.height > 0
+          ? Math.min(wrapRect.width, wrapRect.height)
+          : FALLBACK_CANVAS_SIZE;
+
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const targetPx = Math.max(1, Math.round(measured * dpr));
+
+    if (canvas.width !== targetPx || canvas.height !== targetPx || cssSizeRef.current !== measured) {
+      canvas.width = targetPx;
+      canvas.height = targetPx;
+      cssSizeRef.current = measured;
+    }
+    drawCanvas(strokes, activeStrokeRef.current);
+  }, [drawCanvas, strokes]);
+
+  // Keep canvas sized via ResizeObserver and redraw on stroke updates or theme switch.
+  useEffect(() => {
+    if (!isOpen) return;
+    ensureCanvasReady();
+
+    const target = canvasWrapRef.current;
+    let resizeObserver: ResizeObserver | null = null;
+
+    if (target && typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+        }
+        rafIdRef.current = requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          ensureCanvasReady();
+        });
+      });
+      resizeObserver.observe(target);
+    }
+
+    let themeObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+      themeObserver = new MutationObserver(() => {
+        drawCanvas(strokes, activeStrokeRef.current);
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"]
+      });
+    }
+
+    return () => {
+      resizeObserver?.disconnect();
+      themeObserver?.disconnect();
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [isOpen, ensureCanvasReady, drawCanvas, strokes]);
+
+  const encodedCurrent = useMemo(() => SketchStrokeCodec.encode(strokes), [strokes]);
+  const isDirty = useMemo(() => {
+    return (
+      encodedCurrent !== initialSnapshot.encoded ||
+      label.trim() !== initialSnapshot.label.trim()
+    );
+  }, [encodedCurrent, initialSnapshot, label]);
+
+  const toNormalizedPoint = (event: ReactPointerEvent<HTMLCanvasElement>): SketchPoint => {
+    const canvas = event.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : FALLBACK_CANVAS_SIZE;
+    const height = rect.height > 0 ? rect.height : FALLBACK_CANVAS_SIZE;
+    const left = rect.width > 0 ? rect.left : 0;
+    const top = rect.height > 0 ? rect.top : 0;
+    return {
+      x: clamp01((event.clientX - left) / width),
+      y: clamp01((event.clientY - top) / height)
+    };
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0 && event.button !== undefined) {
+      return;
+    }
+    if (strokes.length >= SketchStrokeCodec.MAX_STROKES) {
+      setErrorMessage(
+        `You reached the maximum of ${SketchStrokeCodec.MAX_STROKES} strokes. Undo or clear to draw more.`
+      );
+      return;
+    }
+    ensureCanvasReady();
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic events where pointer capture is unavailable (e.g. jsdom).
+    }
+    const pt = toNormalizedPoint(event);
+    const nextStroke: CustomSketchStroke = {
+      colorKey: selectedColor,
+      widthCode: selectedWidth,
+      points: [pt]
+    };
+    activeStrokeRef.current = nextStroke;
+    setErrorMessage(null);
+    drawCanvas(strokes, nextStroke);
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const active = activeStrokeRef.current;
+    if (!active) return;
+    const pt = toNormalizedPoint(event);
+    const prev = active.points[active.points.length - 1];
+    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.004) {
+      return;
+    }
+    if (active.points.length >= 256) return;
+    active.points.push(pt);
+    drawCanvas(strokes, active);
+  };
+
+  const finishActiveStroke = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const active = activeStrokeRef.current;
+    if (!active) return;
+    activeStrokeRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore when pointer capture was not active.
+    }
+    if (active.points.length === 0) return;
+
+    setUndoStack((prev) => [...prev, strokes]);
+    setRedoStack([]);
+    setStrokes((prev) => {
+      if (prev.length >= SketchStrokeCodec.MAX_STROKES) return prev;
+      return [...prev, active];
+    });
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    if (!previous) return;
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev, strokes]);
+    setStrokes(previous);
+    setErrorMessage(null);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev, strokes]);
+    setStrokes(next);
+    setErrorMessage(null);
+  };
+
+  const handleClear = () => {
+    if (strokes.length === 0) return;
+    setUndoStack((prev) => [...prev, strokes]);
+    setRedoStack([]);
+    setStrokes([]);
+    setErrorMessage(null);
+  };
+
+  const handleRequestClose = () => {
+    if (isSaving) return;
+    if (!isDirty) {
+      onClose();
+      return;
+    }
+    setShowDiscardConfirm(true);
+  };
+
+  const handleSave = async (asCopy: boolean) => {
+    const encoded = SketchStrokeCodec.encode(strokes);
+    if (strokes.length === 0 || encoded.length === 0) {
+      setErrorMessage("Draw at least one stroke before saving.");
+      return;
+    }
+    if (encoded.length > SketchStrokeCodec.MAX_ENCODED_LENGTH) {
+      setErrorMessage("This drawing is too detailed to save. Undo a few strokes and try again.");
+      return;
+    }
+
+    const trimmedLabel = label.trim().slice(0, MAX_LABEL_LENGTH) || DEFAULT_DRAWING_LABEL;
+    const preserveId = !asCopy && editingIcon !== null;
+    const iconToSave: CustomSketchIcon = {
+      id: preserveId ? editingIcon.id : createSketchUuid(),
+      householdId: preserveId ? editingIcon.householdId : householdId,
+      createdByUserId: preserveId ? editingIcon.createdByUserId : userId,
+      label: trimmedLabel,
+      iconType: "vector",
+      strokesData: encoded
+    };
+
+    setIsSaving(true);
+    setErrorMessage(null);
+    try {
+      await onSave(iconToSave, asCopy);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not save your drawing. Please try again."
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <ModalSheet
+      isOpen={isOpen}
+      title={editingIcon ? "Edit Drawing" : "New Drawing"}
+      onClose={handleRequestClose}
+      testId="sketch-canvas-modal"
+    >
+      {showDiscardConfirm && (
+        <div
+          className="sketch-discard-box"
+          role="alertdialog"
+          aria-labelledby={discardTitleId}
+        >
+          <h3 id={discardTitleId} className="sketch-discard-title">
+            Discard changes?
+          </h3>
+          <p className="card-copy">
+            You have unsaved edits to this drawing. Keep drawing to save them, or discard your
+            changes.
+          </p>
+          <div className="sketch-discard-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setShowDiscardConfirm(false)}
+            >
+              Keep Drawing
+            </button>
+            <button
+              type="button"
+              className="danger-button"
+              onClick={() => {
+                setShowDiscardConfirm(false);
+                onClose();
+              }}
+            >
+              Discard Changes
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="form-field">
+        <label htmlFor={labelInputId} className="form-label">
+          Drawing name
+        </label>
+        <input
+          id={labelInputId}
+          type="text"
+          className="text-input"
+          value={label}
+          maxLength={MAX_LABEL_LENGTH}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="My Drawing"
+        />
+      </div>
+
+      <p id={canvasHintId} className="form-hint">
+        Draw inside the square using touch, mouse, or pen. Use Undo, Redo, or Clear below.
+      </p>
+
+      <div ref={canvasWrapRef} className="sketch-canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          className="sketch-canvas"
+          aria-label="Drawing canvas"
+          aria-describedby={canvasHintId}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishActiveStroke}
+          onPointerCancel={finishActiveStroke}
+        />
+      </div>
+
+      <p className="sketch-stroke-count">
+        Strokes: {strokes.length} / {SketchStrokeCodec.MAX_STROKES}
+      </p>
+
+      {errorMessage && (
+        <div className="inline-alert inline-alert--error" role="alert">
+          {errorMessage}
+        </div>
+      )}
+
+      <div className="sketch-actions" role="group" aria-label="Canvas actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={handleUndo}
+          disabled={undoStack.length === 0 || isSaving}
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={handleRedo}
+          disabled={redoStack.length === 0 || isSaving}
+        >
+          Redo
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={handleClear}
+          disabled={strokes.length === 0 || isSaving}
+        >
+          Clear
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => void handleSave(false)}
+          disabled={isSaving}
+        >
+          {isSaving ? "Saving…" : "Save"}
+        </button>
+        {editingIcon !== null && (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void handleSave(true)}
+            disabled={isSaving}
+          >
+            Save as Copy
+          </button>
+        )}
+      </div>
+
+      <div>
+        <h3 className="sketch-section-label">Colors and eraser</h3>
+        <div className="sketch-palette" role="group" aria-label="Color palette">
+          {PALETTE_ORDER.map((swatch) => {
+            const isSelected = selectedColor === swatch.key;
+            const dotStyle =
+              swatch.key === "eraser"
+                ? undefined
+                : {
+                    backgroundColor:
+                      swatch.key === "ink"
+                        ? "var(--color-ink)"
+                        : (SKETCH_COLOR_HEX[swatch.key] ?? "#2D2926")
+                  };
+            return (
+              <button
+                key={swatch.key}
+                type="button"
+                className="sketch-swatch"
+                aria-label={swatch.ariaLabel}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedColor(swatch.key)}
+              >
+                <span
+                  aria-hidden="true"
+                  className={
+                    swatch.key === "eraser"
+                      ? "sketch-swatch-dot sketch-swatch-dot--eraser"
+                      : "sketch-swatch-dot"
+                  }
+                  style={dotStyle}
+                />
+                <span>{swatch.label}</span>
+                {isSelected && (
+                  <>
+                    <span aria-hidden="true">✓</span>
+                    <span className="visually-hidden"> (selected)</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <h3 className="sketch-section-label">Brush size</h3>
+        <div className="sketch-brush-row" role="group" aria-label="Brush sizes">
+          {BRUSH_SIZES.map((brush) => {
+            const isSelected = selectedWidth === brush.code;
+            return (
+              <button
+                key={brush.code}
+                type="button"
+                className="choice-pill sketch-brush-btn"
+                aria-label={brush.ariaLabel}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedWidth(brush.code)}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`sketch-brush-dot sketch-brush-dot--${brush.code}`}
+                />
+                <span>{brush.label}</span>
+                {isSelected && (
+                  <>
+                    <span aria-hidden="true">✓</span>
+                    <span className="visually-hidden"> (selected)</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </ModalSheet>
+  );
+}

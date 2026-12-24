@@ -1,0 +1,285 @@
+import { useId, useState, type FormEvent } from "react";
+import {
+  TreeGrowthEngine,
+  effectivePlannedSeconds,
+  type CustomSketchIcon,
+  type RoutineSegment
+} from "@rootines/domain";
+import { AccessibleSwitchRow } from "../../components/AccessibleSwitchRow";
+import { IconPreview } from "../../components/IconPreview";
+import { ModalSheet } from "../../components/ModalSheet";
+import { SortableList } from "../../components/SortableList";
+import type { ActiveTimerState } from "../../timer/timerEngine";
+import "../../components/shared.css";
+import "./timer.css";
+
+const MAX_ROUTINE_SEGMENTS = 25;
+const MIN_DURATION_SECONDS = 30;
+const MAX_DURATION_SECONDS = 7200;
+
+export interface LiveRoutineEditSheetProps {
+  isOpen: boolean;
+  timerState: ActiveTimerState;
+  customIcons: readonly CustomSketchIcon[];
+  onClose: () => void;
+  onReorder: (orderedIds: string[]) => void;
+  onUpdateDuration: (segmentId: string, seconds: number) => void;
+  onAddStep: (segment: RoutineSegment) => void;
+}
+
+function createQuickSegmentId(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return `live_${cryptoObj.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  }
+  return `live_${Math.floor(Math.random() * 0xffffffff)
+    .toString(16)
+    .padStart(8, "0")}`;
+}
+
+export function LiveRoutineEditSheet({
+  isOpen,
+  timerState,
+  customIcons,
+  onClose,
+  onReorder,
+  onUpdateDuration,
+  onAddStep
+}: LiveRoutineEditSheetProps) {
+  const titleInputId = useId();
+  const titleErrorId = useId();
+  const minutesInputId = useId();
+
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickMinutes, setQuickMinutes] = useState("2");
+  const [quickFlexible, setQuickFlexible] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+
+  const segments = timerState.routineSnapshot.segments;
+  const completedSet = new Set(timerState.completedSegmentIds);
+  const skippedSet = new Set(timerState.skippedSegmentIds);
+  const shrunkSet = new Set(timerState.flexPlan.shrunkSegmentIds);
+  const trimmedSet = new Set(timerState.flexPlan.trimmedSegmentIds);
+  const atLimit = segments.length >= MAX_ROUTINE_SEGMENTS;
+
+  const handleAddQuickStep = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (atLimit) return;
+
+    const trimmedTitle = quickTitle.trim();
+    if (trimmedTitle.length === 0) {
+      setTitleError("Please enter a step title.");
+      return;
+    }
+
+    const parsedMinutes = Number.parseFloat(quickMinutes);
+    const rawSeconds = Number.isFinite(parsedMinutes) ? Math.round(parsedMinutes * 60) : 120;
+    const clampedSeconds = Math.min(
+      MAX_DURATION_SECONDS,
+      Math.max(MIN_DURATION_SECONDS, rawSeconds)
+    );
+
+    const newSegment: RoutineSegment = {
+      segmentId: createQuickSegmentId(),
+      title: trimmedTitle.slice(0, 40),
+      iconKey: "star",
+      durationSeconds: clampedSeconds,
+      colorKey: timerState.routineSnapshot.themeKey,
+      flexible: quickFlexible,
+      soundCue: "chime",
+      flexUnitCount: 1,
+      flexUnitSeconds: 60
+    };
+
+    onAddStep(newSegment);
+    setQuickTitle("");
+    setQuickMinutes("2");
+    setQuickFlexible(false);
+    setTitleError(null);
+    setAnnouncement(`Added step ${newSegment.title}.`);
+  };
+
+  const renderStatusBadge = (seg: RoutineSegment, index: number) => {
+    if (completedSet.has(seg.segmentId)) {
+      return <span className="badge-pill">✓ Done</span>;
+    }
+    if (skippedSet.has(seg.segmentId)) {
+      return <span className="badge-pill badge-pill--muted">Skipped</span>;
+    }
+    if (index === timerState.currentSegmentIndex && timerState.status !== "finished") {
+      return <span className="badge-pill">Current</span>;
+    }
+    if (trimmedSet.has(seg.segmentId)) {
+      return <span className="badge-pill badge-pill--muted">Trimmed</span>;
+    }
+    if (shrunkSet.has(seg.segmentId)) {
+      return <span className="badge-pill badge-pill--muted">Shortened</span>;
+    }
+    if (seg.flexible) {
+      return <span className="badge-pill badge-pill--muted">Flexible</span>;
+    }
+    return null;
+  };
+
+  return (
+    <ModalSheet
+      isOpen={isOpen}
+      title="Edit Steps"
+      onClose={onClose}
+      testId="live-edit-sheet"
+      footer={
+        <button
+          type="button"
+          className="primary-button live-edit-sheet-button"
+          onClick={onClose}
+        >
+          Done
+        </button>
+      }
+    >
+      <p className="card-copy">
+        Reorder steps, tweak durations, or add a quick step right after the current step without
+        resetting the running clock.
+      </p>
+
+      <SortableList
+        items={segments}
+        getKey={(seg) => seg.segmentId}
+        getLabel={(seg) => seg.title}
+        onReorder={onReorder}
+        ariaLabel="Routine steps order"
+        renderItem={(seg, index, controls) => {
+          const isCurrent =
+            index === timerState.currentSegmentIndex && timerState.status !== "finished";
+          const currentSec = effectivePlannedSeconds(seg);
+          const minReached = currentSec <= MIN_DURATION_SECONDS;
+          const maxReached = currentSec >= MAX_DURATION_SECONDS;
+
+          return (
+            <div
+              className={`live-edit-row ${isCurrent ? "live-edit-row--current" : ""}`.trim()}
+            >
+              <div className="live-edit-row-top">
+                <div className="live-edit-step-info">
+                  <IconPreview
+                    iconKey={seg.iconKey}
+                    customIcons={customIcons}
+                    size={32}
+                    decorative
+                  />
+                  <span className="live-edit-step-title">{seg.title}</span>
+                  {renderStatusBadge(seg, index)}
+                </div>
+                {controls.renderControls()}
+              </div>
+
+              <div className="live-edit-duration-controls">
+                <button
+                  type="button"
+                  className="secondary-button live-edit-sheet-button"
+                  disabled={minReached}
+                  aria-label={`Subtract 1 minute from ${seg.title}`}
+                  onClick={() =>
+                    onUpdateDuration(
+                      seg.segmentId,
+                      Math.max(MIN_DURATION_SECONDS, currentSec - 60)
+                    )
+                  }
+                >
+                  −1m
+                </button>
+                <span className="live-edit-duration-value">
+                  {TreeGrowthEngine.formatDurationMinutesSeconds(currentSec)}
+                </span>
+                <button
+                  type="button"
+                  className="secondary-button live-edit-sheet-button"
+                  disabled={maxReached}
+                  aria-label={`Add 1 minute to ${seg.title}`}
+                  onClick={() =>
+                    onUpdateDuration(
+                      seg.segmentId,
+                      Math.min(MAX_DURATION_SECONDS, currentSec + 60)
+                    )
+                  }
+                >
+                  +1m
+                </button>
+              </div>
+            </div>
+          );
+        }}
+      />
+
+      <form className="live-edit-quick-form" onSubmit={handleAddQuickStep} noValidate>
+        <h3 className="section-heading">Add Quick Step</h3>
+        {atLimit ? (
+          <div className="inline-alert" role="status">
+            Maximum of {MAX_ROUTINE_SEGMENTS} steps reached for this routine.
+          </div>
+        ) : (
+          <>
+            <div className="live-edit-quick-fields">
+              <div className="form-field">
+                <label htmlFor={titleInputId} className="form-label">
+                  Step title
+                </label>
+                <input
+                  id={titleInputId}
+                  type="text"
+                  className="text-input"
+                  maxLength={40}
+                  value={quickTitle}
+                  placeholder="e.g., Grab water bottle"
+                  aria-invalid={titleError ? "true" : undefined}
+                  aria-describedby={titleError ? titleErrorId : undefined}
+                  onChange={(e) => {
+                    setQuickTitle(e.target.value);
+                    if (titleError) setTitleError(null);
+                  }}
+                />
+                {titleError ? (
+                  <span id={titleErrorId} className="form-error" role="alert">
+                    {titleError}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="form-field">
+                <label htmlFor={minutesInputId} className="form-label">
+                  Minutes
+                </label>
+                <input
+                  id={minutesInputId}
+                  type="number"
+                  className="text-input"
+                  min={0.5}
+                  max={120}
+                  step={0.5}
+                  value={quickMinutes}
+                  onChange={(e) => setQuickMinutes(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <AccessibleSwitchRow
+              title="Flexible step"
+              description="May shorten or trim gently if running behind target time."
+              checked={quickFlexible}
+              onToggle={() => setQuickFlexible((prev) => !prev)}
+            />
+
+            <button type="submit" className="primary-button live-edit-sheet-button">
+              Add Step
+            </button>
+          </>
+        )}
+      </form>
+
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+    </ModalSheet>
+  );
+}

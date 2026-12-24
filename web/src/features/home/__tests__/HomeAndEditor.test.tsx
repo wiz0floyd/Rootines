@@ -1,0 +1,585 @@
+import "fake-indexeddb/auto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import {
+  DefaultRoutines,
+  SketchStrokeCodec,
+  createDefaultChild,
+  type ChildProfile,
+  type CustomSketchIcon,
+  type LiveRoutineSession,
+  type Routine
+} from "@rootines/domain";
+import * as chimeAudioEngine from "../../../audio/chimeAudioEngine";
+import { IndexedDbVault, resetVaultForTests, vault } from "../../../data/indexedDbVault";
+import { createSupabaseAdapter } from "../../../data/supabaseAdapter";
+import { RoutineStoreProvider, useRoutineStore } from "../../../data/routineStore";
+import { HomeScreen } from "../HomeScreen";
+
+interface SeedOptions {
+  children?: ChildProfile[];
+  routines?: Routine[];
+  customIcons?: CustomSketchIcon[];
+  selectedChildId?: string | null;
+}
+
+async function seedVault(options: SeedOptions = {}, customVault: IndexedDbVault = vault) {
+  const householdId = "local_household";
+  const children = options.children ?? [createDefaultChild(householdId)];
+  const routines = options.routines ?? [
+    DefaultRoutines.morningPreschool(householdId, "local_user"),
+    DefaultRoutines.bedtimeRoutine(householdId, "local_user")
+  ];
+  const customIcons = options.customIcons ?? [];
+
+  await customVault.markInitialized();
+  await customVault.saveVaultSnapshot({
+    householdId,
+    children,
+    routines,
+    customIcons,
+    tombstones: {},
+    pendingChildUpserts: new Set(),
+    pendingRoutineUpserts: new Set(),
+    pendingIconUpserts: new Set(),
+    updatedAtMillis: Date.now()
+  });
+
+  if (options.selectedChildId !== undefined) {
+    await customVault.saveParentSettings({
+      requireParentGate: true,
+      chimesEnabled: true,
+      defaultReminderLeadMinutes: 10,
+      selectedChildId: options.selectedChildId
+    });
+  }
+}
+
+function StoreWrapper({
+  children,
+  customVault = vault
+}: {
+  children: ReactNode;
+  customVault?: IndexedDbVault;
+}) {
+  const adapter = createSupabaseAdapter("", "");
+  return (
+    <RoutineStoreProvider adapter={adapter} vaultInstance={customVault}>
+      {children}
+    </RoutineStoreProvider>
+  );
+}
+
+function LiveSessionSeeder({ session }: { session: LiveRoutineSession }) {
+  const { isReady, publishLiveSession } = useRoutineStore();
+  return (
+    <button
+      type="button"
+      data-testid="seed-live-session"
+      disabled={!isReady}
+      onClick={() => void publishLiveSession(session)}
+    >
+      Seed live session
+    </button>
+  );
+}
+
+function makeVectorIcon(id = "icon_rainbow", label = "Rainbow"): CustomSketchIcon {
+  return {
+    id,
+    householdId: "local_household",
+    createdByUserId: "local_user",
+    label,
+    iconType: "vector",
+    strokesData: SketchStrokeCodec.encode([
+      {
+        colorKey: "coral",
+        widthCode: "m",
+        points: [
+          { x: 0.1, y: 0.6 },
+          { x: 0.5, y: 0.2 },
+          { x: 0.9, y: 0.6 }
+        ]
+      }
+    ])
+  };
+}
+
+function makeOneTimeRoutine(id = "onetime_zoo", title = "Zoo Adventure"): Routine {
+  return {
+    id,
+    householdId: "local_household",
+    createdByUserId: "local_user",
+    title,
+    iconKey: "sun",
+    themeKey: "sunshine",
+    targetTimeEnabled: false,
+    targetHour: 9,
+    targetMinute: 0,
+    targetDays: [],
+    startReminderEnabled: false,
+    startReminderMinutesBefore: -1,
+    sortOrder: 2,
+    oneTime: true,
+    assignedChildIds: [],
+    onTimeCompletions: 0,
+    totalCompletions: 0,
+    lastCompletedOnTime: false,
+    childOnTimeCounts: {},
+    childTotalCounts: {},
+    segments: [
+      {
+        segmentId: "zoo_snacks",
+        title: "Pack Snacks",
+        iconKey: "breakfast",
+        durationSeconds: 300,
+        colorKey: "gold",
+        flexible: false,
+        soundCue: "chime",
+        flexUnitCount: 1,
+        flexUnitSeconds: 0
+      }
+    ]
+  };
+}
+
+describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    await resetVaultForTests();
+  });
+
+  it("AC-P1HOME1 & AC-PC1: hides top-level Parents controls and enters Parents Corner exclusively via Tree Progress Sheet", async () => {
+    const user = userEvent.setup();
+    const onOpenParentsCorner = vi.fn();
+    const onOpenDrawingSpace = vi.fn();
+    const onStartRoutine = vi.fn();
+
+    await seedVault({
+      children: [
+        {
+          ...createDefaultChild("local_household"),
+          name: "Maya",
+          onTimeCompletions: 4,
+          totalCompletions: 5
+        }
+      ]
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={onStartRoutine}
+          onOpenDrawingSpace={onOpenDrawingSpace}
+          onOpenParentsCorner={onOpenParentsCorner}
+        />
+      </StoreWrapper>
+    );
+
+    const treeHero = await screen.findByRole("button", { name: /Happy Sapling/i });
+    expect(treeHero).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Parents/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/4 ★ earned/i)).toBeInTheDocument();
+    expect(screen.getByText(/Local only/i)).toBeInTheDocument();
+
+    await user.click(treeHero);
+
+    const sheet = await screen.findByTestId("tree-garden-progress-sheet");
+    expect(within(sheet).getByRole("progressbar", { name: /Progress toward next tree stage/i })).toBeInTheDocument();
+    expect(within(sheet).getByText(/4 ★ earned · 5 runs/i)).toBeInTheDocument();
+    expect(within(sheet).getByText("Tiny Sprout")).toBeInTheDocument();
+    expect(within(sheet).getByText("Mighty Starlight Tree")).toBeInTheDocument();
+    expect(within(sheet).getAllByText(/Unlocked/i).length).toBeGreaterThanOrEqual(2);
+    expect(within(sheet).getByText(/Current/i)).toBeInTheDocument();
+    expect(within(sheet).getByText(/16 more ★/i)).toBeInTheDocument();
+
+    const parentsButton = within(sheet).getByRole("button", {
+      name: /Parents: Adjust Stars & Tools/i
+    });
+    await user.click(parentsButton);
+    expect(onOpenParentsCorner).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates Growing Tree hero immediately when switching child profiles", async () => {
+    const user = userEvent.setup();
+    await seedVault({
+      children: [
+        {
+          id: "child_maya",
+          householdId: "local_household",
+          name: "Maya",
+          avatarIconKey: "star",
+          colorKey: "mint",
+          sortOrder: 0,
+          onTimeCompletions: 1,
+          totalCompletions: 1,
+          progressRevision: 1,
+          starAdjustmentHistory: []
+        },
+        {
+          id: "child_leo",
+          householdId: "local_household",
+          name: "Leo",
+          avatarIconKey: "sun",
+          colorKey: "sky",
+          sortOrder: 1,
+          onTimeCompletions: 21,
+          totalCompletions: 22,
+          progressRevision: 3,
+          starAdjustmentHistory: []
+        }
+      ],
+      selectedChildId: "child_maya"
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={true}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    expect(await screen.findByRole("button", { name: /Little Sprout/i })).toBeInTheDocument();
+
+    const leoChip = screen.getByRole("button", { name: /Leo/i });
+    expect(leoChip).toHaveAttribute("aria-pressed", "false");
+    await user.click(leoChip);
+
+    await waitFor(() => {
+      expect(leoChip).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: /Mighty Starlight Tree/i })).toBeInTheDocument();
+    });
+
+    const treeSvg = screen.getByRole("img", { name: /Mighty Starlight Tree/i });
+    expect(treeSvg).toHaveAttribute("data-christmas", "true");
+  });
+
+  it("AC-P1HOME2: groups daily & one-time routines, displays schedule summary, active badge, install card, and drawing space count", async () => {
+    const user = userEvent.setup();
+    const onDismissInstall = vi.fn();
+    const onOpenDrawingSpace = vi.fn();
+    const morning: Routine = {
+      ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+      targetDays: [1, 2, 3, 4, 5]
+    };
+    const oneTime = makeOneTimeRoutine();
+
+    await seedVault({
+      routines: [morning, oneTime],
+      customIcons: [makeVectorIcon()]
+    });
+
+    const activeSession: LiveRoutineSession = {
+      householdId: "local_household",
+      childId: "child_primary",
+      childName: "Kiddo",
+      routineSnapshot: morning,
+      status: "running",
+      currentSegmentIndex: 0,
+      currentSegmentActiveItems: 1,
+      totalMillisInSegment: 180_000,
+      segmentEndEpochMillis: Date.now() + 180_000,
+      pausedRemainingMillis: 0,
+      pausedOvertimeMillis: 0,
+      routineStartEpochMillis: Date.now(),
+      totalPausedMillis: 0,
+      effectiveTargetEpochMillis: Date.now() + 1_800_000,
+      completedSegmentIds: [],
+      skippedSegmentIds: [],
+      savedProgressBySegment: {},
+      segmentOvertimeMillisById: {},
+      finishedOnTime: true,
+      hasLiveRoutineChanges: false,
+      updatedByDeviceId: "dev_1",
+      updatedByName: "Parent",
+      revision: 1,
+      runId: "run_1",
+      watermarkEpochMillis: Date.now()
+    };
+
+    render(
+      <StoreWrapper>
+        <LiveSessionSeeder session={activeSession} />
+        <HomeScreen
+          isChristmas={false}
+          showInstallCard
+          onDismissInstall={onDismissInstall}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={onOpenDrawingSpace}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    expect(await screen.findByText(/Install on Home Screen/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Dismiss/i }));
+    expect(onDismissInstall).toHaveBeenCalledTimes(1);
+
+    const drawingCard = screen.getByRole("button", { name: /Drawing Space/i });
+    expect(within(drawingCard).getByText(/1 saved/i)).toBeInTheDocument();
+    await user.click(drawingCard);
+    expect(onOpenDrawingSpace).toHaveBeenCalledTimes(1);
+
+    const dailySection = screen.getByRole("region", { name: /Daily Routines/i });
+    expect(within(dailySection).getByText("Morning Preschool")).toBeInTheDocument();
+    expect(within(dailySection).getByText("By 8:00 AM · Weekdays")).toBeInTheDocument();
+
+    const oneTimeSection = screen.getByRole("region", { name: /One-Time Adventures/i });
+    expect(within(oneTimeSection).getByText("Zoo Adventure")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("seed-live-session"));
+    expect(await within(dailySection).findByText("Active now")).toBeInTheDocument();
+  });
+
+  it("AC-P1HOME3: reorders daily routines with accessible Move buttons while preserving one-time routines after daily routines", async () => {
+    const user = userEvent.setup();
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    const bedtime = DefaultRoutines.bedtimeRoutine("local_household", "local_user");
+    const oneTime = makeOneTimeRoutine();
+
+    await seedVault({ routines: [morning, bedtime, oneTime] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const moveDownMorning = await screen.findByRole("button", {
+      name: "Move Morning Preschool down"
+    });
+    await user.click(moveDownMorning);
+
+    await waitFor(async () => {
+      const saved = await vault.loadVaultSnapshot();
+      expect(saved?.routines.map((r) => r.id)).toEqual([
+        "default_bedtime_routine",
+        "default_morning_preschool",
+        "onetime_zoo"
+      ]);
+    });
+  });
+
+  it("AC-P1HOME4 & AC-P1HOME5: creates a routine with Target Finish Time, Weekdays preset, full-day aria-labels, reminder preview, and counted flexible step", async () => {
+    const user = userEvent.setup();
+    await seedVault({ routines: [] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const newBtn = await screen.findByRole("button", { name: /New Routine/i });
+    await user.click(newBtn);
+
+    const editor = await screen.findByTestId("routine-editor-sheet");
+    const saveBtn = within(editor).getByRole("button", { name: /Save Routine/i });
+
+    // Validation requires non-blank title
+    await user.click(saveBtn);
+    expect(within(editor).getByRole("alert")).toHaveTextContent(/title/i);
+
+    const titleInput = within(editor).getByLabelText(/Routine Title/i);
+    await user.type(titleInput, "School Morning");
+
+    // Enable Target Finish Time
+    const targetSwitch = within(editor).getByRole("switch", { name: /Target Finish Time/i });
+    await user.click(targetSwitch);
+
+    const timeInput = within(editor).getByLabelText(/Finish by/i);
+    fireEvent.change(timeInput, { target: { value: "08:00" } });
+
+    // Verify full-day accessible names on 3-letter day chips
+    for (const dayName of [
+      "Sunday",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday"
+    ]) {
+      expect(within(editor).getByRole("button", { name: dayName })).toBeInTheDocument();
+    }
+
+    // Select Weekdays preset
+    await user.click(within(editor).getByRole("button", { name: /^Weekdays$/i }));
+    expect(within(editor).getByRole("button", { name: "Monday" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(within(editor).getByRole("button", { name: "Sunday" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+
+    // Single step cannot be removed
+    expect(within(editor).getByRole("button", { name: /Remove First Step/i })).toBeDisabled();
+
+    // Preview Chime plays cue through audio engine
+    const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
+    await user.click(within(editor).getByRole("button", { name: /Preview .* chime/i }));
+    expect(playCueSpy).toHaveBeenCalledWith("chime", { isChristmas: false, enabled: true });
+
+    // Enable Flexible Step and configure counted items (3 × 2m = 6 min -> Start by 7:54 AM)
+    const flexSwitch = within(editor).getByRole("switch", { name: /Flexible Step/i });
+    await user.click(flexSwitch);
+
+    const plusItemsBtn = within(editor).getByRole("button", { name: /Increase counted items/i });
+    await user.click(plusItemsBtn); // 2
+    await user.click(plusItemsBtn); // 3
+    await user.click(within(editor).getByRole("button", { name: "2m" }));
+
+    expect(
+      within(editor).getByText(/Start by 7:54 AM to finish by 8:00 AM/i)
+    ).toBeInTheDocument();
+
+    // Enable Remind When to Start & choose 15m lead time
+    const reminderSwitch = within(editor).getByRole("switch", { name: /Remind When to Start/i });
+    await user.click(reminderSwitch);
+    expect(within(editor).getByRole("button", { name: /^Default$/i })).toBeInTheDocument();
+    expect(within(editor).getByRole("button", { name: /^At start$/i })).toBeInTheDocument();
+    await user.click(within(editor).getByRole("button", { name: "15m" }));
+
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("routine-editor-sheet")).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByText("School Morning")).toBeInTheDocument();
+    expect(screen.getByText("By 8:00 AM · Weekdays")).toBeInTheDocument();
+
+    const saved = await vault.loadVaultSnapshot();
+    const created = saved?.routines.find((r) => r.title === "School Morning");
+    expect(created).toBeDefined();
+    expect(created?.targetDays).toEqual([1, 2, 3, 4, 5]);
+    expect(created?.startReminderEnabled).toBe(true);
+    expect(created?.startReminderMinutesBefore).toBe(15);
+    expect(created?.segments[0]?.flexible).toBe(true);
+    expect(created?.segments[0]?.flexUnitCount).toBe(3);
+    expect(created?.segments[0]?.flexUnitSeconds).toBe(120);
+    expect(created?.segments[0]?.durationSeconds).toBe(360);
+  });
+
+  it("hides day-of-week selector for one-time routines and previews midnight crossing", async () => {
+    const user = userEvent.setup();
+    await seedVault({ routines: [] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: /New Routine/i }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    await user.click(within(editor).getByRole("switch", { name: /Target Finish Time/i }));
+    const timeInput = within(editor).getByLabelText(/Finish by/i);
+    fireEvent.change(timeInput, { target: { value: "00:02" } });
+
+    expect(
+      within(editor).getByText(/Start by 11:57 PM to finish by 12:02 AM/i)
+    ).toBeInTheDocument();
+
+    await user.click(within(editor).getByRole("switch", { name: /One-Time Adventure/i }));
+    expect(within(editor).queryByRole("button", { name: "Monday" })).not.toBeInTheDocument();
+    expect(within(editor).queryByRole("button", { name: /^Weekdays$/i })).not.toBeInTheDocument();
+  });
+
+  it("AC-P1HOME5: invokes onEditCustomIconFromPicker from Icon Picker inline Edit button", async () => {
+    const user = userEvent.setup();
+    const onEditCustomIconFromPicker = vi.fn();
+    const rainbow = makeVectorIcon("icon_rainbow", "Rainbow");
+
+    await seedVault({ customIcons: [rainbow] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+          onEditCustomIconFromPicker={onEditCustomIconFromPicker}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    await user.click(within(editor).getByRole("button", { name: /Choose routine icon/i }));
+    const picker = await screen.findByTestId("icon-picker-modal");
+
+    await user.click(within(picker).getByRole("tab", { name: /My Icons/i }));
+    await user.click(within(picker).getByRole("button", { name: "Edit Rainbow" }));
+
+    expect(onEditCustomIconFromPicker).toHaveBeenCalledWith("icon_rainbow");
+  });
+
+  it("confirms deletion inside RoutineEditorSheet before removing a routine", async () => {
+    const user = userEvent.setup();
+    await seedVault();
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Bedtime Routine" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    // Bedtime routine retains lullaby cue option
+    expect(within(editor).getAllByRole("option", { name: /Lullaby/i }).length).toBeGreaterThan(0);
+
+    await user.click(within(editor).getByRole("button", { name: /^Delete Routine$/i }));
+    const confirmDialog = within(editor).getByRole("alertdialog", {
+      name: /Confirm delete routine/i
+    });
+    await user.click(within(confirmDialog).getByRole("button", { name: /^Cancel$/i }));
+    expect(screen.getByText("Bedtime Routine")).toBeInTheDocument();
+
+    await user.click(within(editor).getByRole("button", { name: /^Delete Routine$/i }));
+    const confirmDialog2 = within(editor).getByRole("alertdialog", {
+      name: /Confirm delete routine/i
+    });
+    await user.click(within(confirmDialog2).getByRole("button", { name: /Confirm Delete/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("routine-editor-sheet")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bedtime Routine")).not.toBeInTheDocument();
+    });
+  });
+});

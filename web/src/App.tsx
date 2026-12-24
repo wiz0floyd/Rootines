@@ -1,12 +1,16 @@
-import { useMemo, useState } from "react";
-import {
-  ALL_THEME_KEYS,
-  APP_IDENTITY,
-  THEME_TOKENS,
-  TreeGrowthEngine
-} from "@rootines/domain";
-import { AccessibleSwitchRow } from "./components/AccessibleSwitchRow";
+import { useCallback, useEffect, useState } from "react";
+import { APP_IDENTITY, type Routine } from "@rootines/domain";
+import { unlockAudioContext } from "./audio/chimeAudioEngine";
+import { vault } from "./data/indexedDbVault";
+import { RoutineStoreProvider, useRoutineStore } from "./data/routineStore";
+import { DrawingSpaceScreen } from "./features/drawing";
+import { HomeScreen } from "./features/home";
+import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
+import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
+import { startRoutineRun, type ActiveTimerState } from "./timer/timerEngine";
+
+type AppView = "home" | "timer" | "drawing" | "parents";
 
 function isRunningStandalone(): boolean {
   if (typeof window === "undefined") return false;
@@ -17,14 +21,113 @@ function isRunningStandalone(): boolean {
   );
 }
 
-export function App() {
+function RootinesAppContent() {
   const { themeKey, tokens, setThemeKey, toggleDark, toggleChristmas } = useTheme();
+  const {
+    isReady,
+    selectedChild,
+    deviceId,
+    serverClockOffsetMillis,
+    parentSettings
+  } = useRoutineStore();
+
+  const [view, setView] = useState<AppView>("home");
   const [installDismissed, setInstallDismissed] = useState<boolean>(() =>
     isRunningStandalone()
   );
+  const [activeTimerState, setActiveTimerState] = useState<ActiveTimerState | null>(null);
+  const [timerHydrated, setTimerHydrated] = useState(false);
+  const [showParentGate, setShowParentGate] = useState(false);
+  const [drawingInitialEditIconId, setDrawingInitialEditIconId] = useState<string | null>(
+    null
+  );
 
-  const treeState = useMemo(() => TreeGrowthEngine.evaluate(0, 0), []);
-  const progressPercent = Math.round(treeState.progressToNextStage * 100);
+  // Restore an interrupted foreground timer from the IndexedDB Local Vault on reopen.
+  useEffect(() => {
+    if (!isReady || timerHydrated) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const saved = await vault.loadActiveTimerState<ActiveTimerState>();
+        if (cancelled) return;
+        if (saved && saved.status !== "finished" && saved.routineSnapshot?.segments?.length > 0) {
+          setActiveTimerState(saved);
+          setView("timer");
+        }
+      } catch {
+        // Ignore corrupt saved timer payload and start cleanly on Home.
+      } finally {
+        if (!cancelled) {
+          setTimerHydrated(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isReady, timerHydrated]);
+
+  const handleTimerStateChange = useCallback((next: ActiveTimerState) => {
+    setActiveTimerState(next);
+    void vault.saveActiveTimerState(next);
+  }, []);
+
+  const handleStartRoutine = useCallback(
+    (routine: Routine) => {
+      // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
+      void unlockAudioContext();
+      const childId = selectedChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
+      const childName = selectedChild?.name ?? "Kiddo";
+      const next = startRoutineRun({
+        routine,
+        childId,
+        childName,
+        deviceId,
+        updatedByName: "Parent",
+        nowEpochMillis: Date.now(),
+        serverClockOffsetMillis
+      });
+      setActiveTimerState(next);
+      void vault.saveActiveTimerState(next);
+      setView("timer");
+    },
+    [deviceId, selectedChild, serverClockOffsetMillis]
+  );
+
+  const handleExitTimerToHome = useCallback(() => {
+    setActiveTimerState(null);
+    void vault.saveActiveTimerState(null);
+    setView("home");
+  }, []);
+
+  const handleOpenParentsCorner = useCallback(() => {
+    if (parentSettings.requireParentGate) {
+      setShowParentGate(true);
+    } else {
+      setView("parents");
+    }
+  }, [parentSettings.requireParentGate]);
+
+  const handleParentGatePassed = useCallback(() => {
+    setShowParentGate(false);
+    setView("parents");
+  }, []);
+
+  const handleOpenDrawingSpace = useCallback(() => {
+    setDrawingInitialEditIconId(null);
+    setView("drawing");
+  }, []);
+
+  const handleEditCustomIconFromPicker = useCallback((iconId: string) => {
+    setDrawingInitialEditIconId(iconId);
+    setView("drawing");
+  }, []);
+
+  const handleClearInitialEdit = useCallback(() => {
+    setDrawingInitialEditIconId(null);
+  }, []);
+
+  const isHome = view === "home";
 
   return (
     <div className="app-shell">
@@ -34,124 +137,80 @@ export function App() {
 
       <header className="app-header">
         <div className="app-title-row">
-          <h1 className="app-title">{APP_IDENTITY.appName}</h1>
+          {isHome ? (
+            <h1 className="app-title">{APP_IDENTITY.appName}</h1>
+          ) : (
+            <span className="app-title" aria-label={APP_IDENTITY.appName}>
+              {APP_IDENTITY.appName}
+            </span>
+          )}
           <span className="status-pill" aria-label={`Active theme: ${tokens.label}`}>
             <span aria-hidden="true">✓</span>
             <span>{tokens.label}</span>
           </span>
         </div>
-        <p className="app-tagline">{APP_IDENTITY.tagline}</p>
+        {isHome && <p className="app-tagline">{APP_IDENTITY.tagline}</p>}
       </header>
 
       <main id="main-content" className="app-main">
-        {!installDismissed && (
-          <section className="install-card" aria-label="Install Rootines">
-            <h2 className="card-heading">Keep Rootines on your Home Screen</h2>
-            <p className="card-copy">
-              Install Rootines as a standalone app (on iPhone/iPad Safari tap{" "}
-              <strong>Share → Add to Home Screen</strong>) for full-screen timers and
-              durable offline storage.
+        {!isReady ? (
+          <section className="story-card" aria-label="Loading Rootines">
+            <p className="card-copy" role="status" aria-live="polite">
+              Opening your storybook routines…
             </p>
-            <div className="install-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setInstallDismissed(true)}
-                aria-label="Dismiss install guidance"
-              >
-                Dismiss
-              </button>
-            </div>
           </section>
+        ) : view === "timer" && activeTimerState ? (
+          <ActiveTimerScreen
+            timerState={activeTimerState}
+            isChristmas={tokens.isChristmas}
+            onStateChange={handleTimerStateChange}
+            onExitToHome={handleExitTimerToHome}
+          />
+        ) : view === "drawing" ? (
+          <DrawingSpaceScreen
+            onBack={() => {
+              setDrawingInitialEditIconId(null);
+              setView("home");
+            }}
+            initialEditIconId={drawingInitialEditIconId}
+            onClearInitialEdit={handleClearInitialEdit}
+          />
+        ) : view === "parents" ? (
+          <ParentsCornerScreen
+            themeKey={themeKey}
+            isDark={tokens.isDark}
+            isChristmas={tokens.isChristmas}
+            onSelectTheme={setThemeKey}
+            onToggleDark={toggleDark}
+            onToggleChristmas={toggleChristmas}
+            onBack={() => setView("home")}
+          />
+        ) : (
+          <HomeScreen
+            isChristmas={tokens.isChristmas}
+            showInstallCard={!installDismissed}
+            onDismissInstall={() => setInstallDismissed(true)}
+            onStartRoutine={handleStartRoutine}
+            onOpenDrawingSpace={handleOpenDrawingSpace}
+            onOpenParentsCorner={handleOpenParentsCorner}
+            onEditCustomIconFromPicker={handleEditCustomIconFromPicker}
+          />
         )}
-
-        <section className="story-card" aria-labelledby="tree-heading">
-          <h2 id="tree-heading" className="card-heading">
-            Growing Tree — {treeState.stage.title}
-          </h2>
-          <p className="card-copy">{treeState.stage.subtitle}</p>
-          <div
-            className="tree-progress-track"
-            role="progressbar"
-            aria-label="Progress toward next tree stage"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progressPercent}
-          >
-            <div
-              className="tree-progress-fill"
-              style={{ width: `${Math.max(progressPercent, 8)}%` }}
-            />
-          </div>
-          <p className="card-copy">
-            <strong>{treeState.totalOnTimeCompletions}</strong> on-time stars ·{" "}
-            {treeState.remainingToNextStage} more to reach the next stage
-          </p>
-        </section>
-
-        <section className="story-card" aria-labelledby="themes-heading">
-          <h2 id="themes-heading" className="card-heading">
-            Storybook Themes
-          </h2>
-          <p className="card-copy">
-            Every theme is verified to WCAG 2.1 Level AA contrast for daylight routines and
-            calm bedtime lighting.
-          </p>
-
-          <div className="switch-stack">
-            <AccessibleSwitchRow
-              title="Bedtime Dark"
-              description="Warm twilight paper and soft glowing leaves for evening routines."
-              checked={tokens.isDark}
-              onToggle={toggleDark}
-            />
-            <AccessibleSwitchRow
-              title="Christmas Storybook"
-              description="Festive evergreen pine and candle-gold accents."
-              checked={tokens.isChristmas}
-              onToggle={toggleChristmas}
-            />
-          </div>
-
-          <div className="choice-grid" role="group" aria-label="Choose a storybook theme">
-            {ALL_THEME_KEYS.map((key) => {
-              const option = THEME_TOKENS[key];
-              const isSelected = key === themeKey;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="choice-pill"
-                  aria-pressed={isSelected}
-                  onClick={() => setThemeKey(key)}
-                >
-                  {isSelected && <span aria-hidden="true">✓</span>}
-                  <span>{option.label}</span>
-                  {isSelected && <span className="active-tag">Active</span>}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="story-card" aria-labelledby="foundation-heading">
-          <h2 id="foundation-heading" className="card-heading">
-            Phase 1 Foundation Ready
-          </h2>
-          <ul className="readiness-list">
-            <li>
-              <strong>App Identity:</strong> {APP_IDENTITY.reverseDnsId}
-            </li>
-            <li>
-              <strong>Offline-First PWA:</strong> Workbox precaching + installable manifest
-            </li>
-            <li>
-              <strong>Supabase Guardrails:</strong> PostgreSQL RLS, monotonic stars &amp;
-              live watermarks, and explicit delete tombstones
-            </li>
-          </ul>
-        </section>
       </main>
+
+      <ParentGateModal
+        isOpen={showParentGate}
+        onClose={() => setShowParentGate(false)}
+        onPassed={handleParentGatePassed}
+      />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <RoutineStoreProvider>
+      <RootinesAppContent />
+    </RoutineStoreProvider>
   );
 }

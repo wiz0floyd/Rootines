@@ -1,0 +1,468 @@
+import { useMemo, useState } from "react";
+import {
+  RoutineReminderCalculator,
+  TreeGrowthEngine,
+  effectivePlannedSeconds,
+  resolvedRoutineIconKey,
+  type LiveRoutineSession,
+  type Routine
+} from "@rootines/domain";
+import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
+import { IconPreview } from "../../components/IconPreview";
+import { SortableList } from "../../components/SortableList";
+import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
+import { RoutineEditorSheet } from "./RoutineEditorSheet";
+import { TreeGardenProgressSheet } from "./TreeGardenProgressSheet";
+import "../../components/shared.css";
+import "./home.css";
+
+export interface HomeScreenProps {
+  isChristmas: boolean;
+  showInstallCard?: boolean;
+  onDismissInstall?: () => void;
+  onStartRoutine: (routine: Routine) => void;
+  onOpenDrawingSpace: () => void;
+  onOpenParentsCorner: () => void;
+  onEditCustomIconFromPicker?: (iconId: string) => void;
+}
+
+function getSyncPillInfo(state: CloudSyncState): { label: string; isMuted: boolean; isAlert: boolean } {
+  switch (state) {
+    case "synced":
+      return { label: "✓ Synced", isMuted: false, isAlert: false };
+    case "syncing":
+      return { label: "Syncing…", isMuted: true, isAlert: false };
+    case "offline":
+      return { label: "Offline", isMuted: true, isAlert: false };
+    case "error":
+      return { label: "Sync issue", isMuted: false, isAlert: true };
+    case "local":
+    default:
+      return { label: "Local only", isMuted: true, isAlert: false };
+  }
+}
+
+function computeRoutineTotalMinutes(routine: Routine): number {
+  const totalSeconds = routine.segments.reduce(
+    (sum, seg) => sum + effectivePlannedSeconds(seg),
+    0
+  );
+  return Math.max(1, Math.ceil(totalSeconds / 60));
+}
+
+function isRoutineActive(
+  routineId: string,
+  liveSessions: Record<string, LiveRoutineSession>
+): boolean {
+  return Object.values(liveSessions).some(
+    (session) => session.routineSnapshot.id === routineId && session.status !== "finished"
+  );
+}
+
+/**
+ * Uncluttered Home screen for Rootines Phase 1 PWA (AC-P1HOME1..5, AC-PC1):
+ * - No top-level Parents button/card (entered exclusively via Growing Tree progress sheet)
+ * - Child switcher FlowRow chips when multiple children exist
+ * - Theme-reactive Growing Tree hero card + Drawing Space 1-tap card
+ * - Reorderable Daily Routines + One-Time Adventures with schedule summary pills
+ */
+export function HomeScreen({
+  isChristmas,
+  showInstallCard = false,
+  onDismissInstall,
+  onStartRoutine,
+  onOpenDrawingSpace,
+  onOpenParentsCorner,
+  onEditCustomIconFromPicker
+}: HomeScreenProps) {
+  const {
+    isReady,
+    children,
+    selectedChild,
+    routines,
+    customIcons,
+    liveSessions,
+    syncStatus,
+    updateParentSettings,
+    reorderRoutines
+  } = useRoutineStore();
+
+  const [progressSheetOpen, setProgressSheetOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
+
+  const activeChild = selectedChild ?? children[0] ?? null;
+
+  const dailyRoutines = useMemo(
+    () => routines.filter((routine) => !routine.oneTime),
+    [routines]
+  );
+  const oneTimeRoutines = useMemo(
+    () => routines.filter((routine) => routine.oneTime),
+    [routines]
+  );
+
+  const syncPill = getSyncPillInfo(syncStatus.state);
+
+  const handleOpenNewRoutine = () => {
+    setEditingRoutine(null);
+    setEditorOpen(true);
+  };
+
+  const handleOpenEditRoutine = (routine: Routine) => {
+    setEditingRoutine(routine);
+    setEditorOpen(true);
+  };
+
+  const handleReorderDaily = (orderedDailyIds: string[]) => {
+    const oneTimeIds = oneTimeRoutines.map((routine) => routine.id);
+    void reorderRoutines([...orderedDailyIds, ...oneTimeIds]);
+  };
+
+  if (!isReady) {
+    return (
+      <div className="home-screen" aria-busy="true">
+        <p className="card-copy">Loading your routines…</p>
+      </div>
+    );
+  }
+
+  const treeState = TreeGrowthEngine.evaluate(
+    activeChild?.onTimeCompletions ?? 0,
+    activeChild?.totalCompletions ?? 0
+  );
+  const progressPercent = Math.round(treeState.progressToNextStage * 100);
+  const iconCountLabel =
+    customIcons.length === 1
+      ? "1 saved drawing or photo"
+      : `${customIcons.length} saved drawings & photos`;
+
+  return (
+    <div className="home-screen">
+      <div className="home-status-bar">
+        <span
+          className={[
+            "badge-pill",
+            syncPill.isMuted ? "badge-pill--muted" : "",
+            syncPill.isAlert ? "badge-pill--alert" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          aria-live="polite"
+          aria-label={`Sync status: ${syncPill.label.replace(/^✓\s*/, "")}`}
+        >
+          {syncPill.label}
+        </span>
+      </div>
+
+      {showInstallCard && (
+        <section className="install-card" aria-label="Install on Home Screen">
+          <h2 className="card-heading">Install on Home Screen</h2>
+          <p className="card-copy">
+            Keep Rootines one tap away for full-screen timers and reliable offline routines.
+          </p>
+          <div className="install-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onDismissInstall}
+            >
+              Dismiss
+            </button>
+          </div>
+        </section>
+      )}
+
+      {children.length > 1 && (
+        <div
+          className="home-child-switcher"
+          role="group"
+          aria-label="Choose child profile"
+        >
+          {children.map((child) => {
+            const isSelected = child.id === activeChild?.id;
+            return (
+              <button
+                key={child.id}
+                type="button"
+                className="choice-pill home-child-chip"
+                aria-pressed={isSelected}
+                onClick={() => void updateParentSettings({ selectedChildId: child.id })}
+              >
+                {isSelected && <span aria-hidden="true">✓</span>}
+                <IconPreview
+                  iconKey={child.avatarIconKey}
+                  customIcons={customIcons}
+                  size={24}
+                  decorative
+                />
+                <span>{child.name}</span>
+                <span className="home-child-stars">{child.onTimeCompletions} ★</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeChild && (
+        <button
+          type="button"
+          className="home-tree-hero"
+          onClick={() => setProgressSheetOpen(true)}
+        >
+          <GrowingTreeIllustration
+            onTimeCompletions={activeChild.onTimeCompletions}
+            totalCompletions={activeChild.totalCompletions}
+            isChristmas={isChristmas}
+            size="hero"
+          />
+          <span className="home-tree-hero-body">
+            <span className="home-tree-hero-title">
+              {children.length > 1 ? `${activeChild.name} · ` : ""}
+              {treeState.stage.title}
+            </span>
+            <span className="home-tree-hero-stats">
+              {treeState.totalOnTimeCompletions} ★ earned
+            </span>
+            <span className="tree-progress-track" aria-hidden="true">
+              <span
+                className="tree-progress-fill"
+                style={{
+                  width: `${Math.max(progressPercent, treeState.totalOnTimeCompletions > 0 ? 8 : 4)}%`
+                }}
+              />
+            </span>
+            <span className="home-tree-hero-subtitle">
+              {treeState.remainingToNextStage > 0
+                ? `${treeState.remainingToNextStage} more ★ to next stage`
+                : "Top tree stage reached!"}
+            </span>
+            <span className="home-tree-hero-cta">
+              Tap to view progress &amp; parent tools
+            </span>
+          </span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="home-drawing-card"
+        onClick={onOpenDrawingSpace}
+      >
+        <span className="home-drawing-card-main">
+          <span className="home-routine-icon-frame" aria-hidden="true">
+            <span style={{ fontSize: "1.5rem", lineHeight: 1 }}>🎨</span>
+          </span>
+          <span className="home-drawing-card-text">
+            <span className="home-drawing-card-title">Drawing Space</span>
+            <span className="home-drawing-card-meta">{iconCountLabel}</span>
+          </span>
+        </span>
+        <span className="home-drawing-card-action" aria-hidden="true">
+          Open →
+        </span>
+      </button>
+
+      <section className="home-section" aria-labelledby="daily-routines-heading">
+        <div className="home-section-header">
+          <h2 id="daily-routines-heading" className="section-heading">
+            Daily Routines
+          </h2>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={handleOpenNewRoutine}
+          >
+            + New Routine
+          </button>
+        </div>
+
+        {dailyRoutines.length === 0 ? (
+          <div className="empty-state">
+            <p className="card-copy">
+              No daily routines yet. Tap <strong>New Routine</strong> to create your first
+              storybook rhythm.
+            </p>
+          </div>
+        ) : (
+          <SortableList
+            items={dailyRoutines}
+            getKey={(routine) => routine.id}
+            getLabel={(routine) => routine.title}
+            onReorder={handleReorderDaily}
+            ariaLabel="Daily Routines"
+            renderItem={(routine, _index, controls) => {
+              const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
+              const active = isRoutineActive(routine.id, liveSessions);
+              const totalMinutes = computeRoutineTotalMinutes(routine);
+              const stepWord = routine.segments.length === 1 ? "step" : "steps";
+
+              return (
+                <article
+                  className={`home-routine-card ${active ? "home-routine-card--active" : ""}`.trim()}
+                >
+                  <div className="home-routine-top">
+                    <div className="home-routine-info">
+                      <span className="home-routine-icon-frame">
+                        <IconPreview
+                          iconKey={resolvedRoutineIconKey(routine)}
+                          customIcons={customIcons}
+                          size={34}
+                          decorative
+                        />
+                      </span>
+                      <div className="home-routine-text">
+                        <h3 className="home-routine-title">{routine.title}</h3>
+                        <p className="home-routine-meta">
+                          {routine.segments.length} {stepWord} · {totalMinutes} min
+                        </p>
+                      </div>
+                    </div>
+                    {controls.renderControls()}
+                  </div>
+
+                  {(scheduleSummary || active) && (
+                    <div className="home-routine-badges">
+                      {active && (
+                        <span className="badge-pill">
+                          <span aria-hidden="true">●</span>
+                          <span>Active now</span>
+                        </span>
+                      )}
+                      {scheduleSummary && (
+                        <span className="badge-pill badge-pill--muted">{scheduleSummary}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="home-routine-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      aria-label={`Start ${routine.title}`}
+                      onClick={() => onStartRoutine(routine)}
+                    >
+                      Start
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      aria-label={`Edit ${routine.title}`}
+                      onClick={() => handleOpenEditRoutine(routine)}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </article>
+              );
+            }}
+          />
+        )}
+      </section>
+
+      {oneTimeRoutines.length > 0 && (
+        <section className="home-section" aria-labelledby="onetime-routines-heading">
+          <h2 id="onetime-routines-heading" className="section-heading">
+            One-Time Adventures
+          </h2>
+          <ul className="home-routine-list">
+            {oneTimeRoutines.map((routine) => {
+              const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
+              const active = isRoutineActive(routine.id, liveSessions);
+              const totalMinutes = computeRoutineTotalMinutes(routine);
+              const stepWord = routine.segments.length === 1 ? "step" : "steps";
+
+              return (
+                <li key={routine.id}>
+                  <article
+                    className={`home-routine-card ${active ? "home-routine-card--active" : ""}`.trim()}
+                  >
+                    <div className="home-routine-top">
+                      <div className="home-routine-info">
+                        <span className="home-routine-icon-frame">
+                          <IconPreview
+                            iconKey={resolvedRoutineIconKey(routine)}
+                            customIcons={customIcons}
+                            size={34}
+                            decorative
+                          />
+                        </span>
+                        <div className="home-routine-text">
+                          <h3 className="home-routine-title">{routine.title}</h3>
+                          <p className="home-routine-meta">
+                            {routine.segments.length} {stepWord} · {totalMinutes} min
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(scheduleSummary || active) && (
+                      <div className="home-routine-badges">
+                        {active && (
+                          <span className="badge-pill">
+                            <span aria-hidden="true">●</span>
+                            <span>Active now</span>
+                          </span>
+                        )}
+                        {scheduleSummary && (
+                          <span className="badge-pill badge-pill--muted">{scheduleSummary}</span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="home-routine-actions">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        aria-label={`Start ${routine.title}`}
+                        onClick={() => onStartRoutine(routine)}
+                      >
+                        Start
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        aria-label={`Edit ${routine.title}`}
+                        onClick={() => handleOpenEditRoutine(routine)}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {activeChild && (
+        <TreeGardenProgressSheet
+          isOpen={progressSheetOpen}
+          child={activeChild}
+          isChristmas={isChristmas}
+          onClose={() => setProgressSheetOpen(false)}
+          onOpenParentsCorner={() => {
+            setProgressSheetOpen(false);
+            onOpenParentsCorner();
+          }}
+        />
+      )}
+
+      <RoutineEditorSheet
+        isOpen={editorOpen}
+        routine={editingRoutine}
+        isChristmas={isChristmas}
+        onClose={() => setEditorOpen(false)}
+        onEditCustomIcon={
+          onEditCustomIconFromPicker
+            ? (iconId) => {
+                setEditorOpen(false);
+                onEditCustomIconFromPicker(iconId);
+              }
+            : undefined
+        }
+      />
+    </div>
+  );
+}
