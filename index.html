@@ -1,148 +1,36 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#2E6F40" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Rootines Spike" />
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css" />
-  <title>Rootines — Phase 0 iOS Safari PWA Spike</title>
-</head>
-<body>
-  <main class="shell">
-    <header class="hero">
-      <div class="hero-row">
-        <img src="./icons/icon-192.png" alt="" class="app-icon" width="52" height="52" />
-        <div>
-          <h1>Rootines Phase 0 Spike</h1>
-          <p class="subtitle">Real-device iOS Safari &amp; Chrome PWA validation</p>
-        </div>
-      </div>
-      <div id="install-banner" class="banner" hidden>
-        <strong>Not installed to Home Screen yet.</strong>
-        On iPhone/iPad Safari, tap <strong>Share → Add to Home Screen</strong>, then launch from the Home Screen icon to verify standalone mode, offline boot, and storage durability.
-      </div>
-    </header>
-
-    <!-- 1. Standalone & Safe-Area Diagnostics -->
-    <section class="card" aria-labelledby="sec-env">
-      <div class="card-head">
-        <h2 id="sec-env">1. Install &amp; Safe-Area Check</h2>
-        <span id="badge-env" class="badge badge-warn">Checking</span>
-      </div>
-      <dl class="kv-grid" id="env-details"></dl>
-    </section>
-
-    <!-- 2. Screen Wake Lock + Foreground Wall-Clock Timer -->
-    <section class="card" aria-labelledby="sec-timer">
-      <div class="card-head">
-        <h2 id="sec-timer">2. Wake Lock &amp; Epoch Timer</h2>
-        <span id="badge-wakelock" class="badge badge-warn">Idle</span>
-      </div>
-      <p class="hint">
-        Starts a wall-clock countdown (2 min) and holds <code>navigator.wakeLock</code>. Switch apps or lock/unlock to verify automatic re-acquisition and zero drift.
-      </p>
-      <div class="timer-readout" aria-live="polite" id="timer-display">02:00</div>
-      <div class="btn-row">
-        <button type="button" id="btn-timer-start" class="btn btn-primary">Start 2m Timer + Wake Lock</button>
-        <button type="button" id="btn-timer-stop" class="btn btn-secondary" disabled>Stop</button>
-      </div>
-      <p class="log-line" id="wakelock-log">Wake Lock status: idle</p>
-    </section>
-
-    <!-- 3. Web Audio Marimba & Sleigh-Bell Synthesis -->
-    <section class="card" aria-labelledby="sec-audio">
-      <div class="card-head">
-        <h2 id="sec-audio">3. Web Audio Marimba Chimes</h2>
-        <span id="badge-audio" class="badge badge-warn">Locked</span>
-      </div>
-      <p class="hint">
-        Exact 22.05 kHz PCM harmonic synthesis ported from <code>ChimeAudioEngine.kt</code>. Test with iPhone mute switch OFF and ON.
-      </p>
-      <label class="toggle-row" for="toggle-christmas">
-        <span>
-          <strong>Christmas Sleigh-Bell Layer</strong>
-          <small>Adds shimmer harmonics to chimes</small>
-        </span>
-        <input id="toggle-christmas" type="checkbox" role="switch" />
-      </label>
-      <div class="btn-row">
-        <button type="button" class="btn btn-secondary" data-cue="chime">Marimba Chime</button>
-        <button type="button" class="btn btn-secondary" data-cue="starPop">Star Pop</button>
-        <button type="button" class="btn btn-secondary" data-cue="overtime">Soft Overtime</button>
-        <button type="button" class="btn btn-primary" data-cue="celebration">Celebration</button>
-      </div>
-      <p class="log-line" id="audio-log">AudioContext: not initialized yet (tap any chime to unlock)</p>
-    </section>
-
-    <!-- 4. Offline Service Worker & IndexedDB Vault -->
-    <section class="card" aria-labelledby="sec-storage">
-      <div class="card-head">
-        <h2 id="sec-storage">4. Offline SW &amp; IndexedDB Vault</h2>
-        <span id="badge-storage" class="badge badge-warn">Checking</span>
-      </div>
-      <p class="hint">
-        Add stars, force-quit the PWA, enable Airplane Mode, and reopen from the Home Screen to verify offline boot and durable storage.
-      </p>
-      <div class="stars-bar">
-        <span class="stars-count" id="stars-count">0 ★ saved in IndexedDB</span>
-        <button type="button" id="btn-add-star" class="btn btn-primary">+1 ★ Save</button>
-        <button type="button" id="btn-reset-stars" class="btn btn-secondary">Reset</button>
-      </div>
-      <dl class="kv-grid" id="storage-details"></dl>
-    </section>
-
-    <!-- 5. Sketchbook Touch Canvas & Drag-Reorder Edge-Swipe Check -->
-    <section class="card" aria-labelledby="sec-touch">
-      <div class="card-head">
-        <h2 id="sec-touch">5. Drawing Canvas &amp; Touch Drag</h2>
-        <span id="badge-touch" class="badge badge-warn">Untested</span>
-      </div>
-      <p class="hint">
-        Draw right up to the left/right edges to verify Safari's edge-swipe back does not hijack strokes.
-      </p>
-      <div class="canvas-wrap">
-        <canvas id="sketch-canvas" width="320" height="200" aria-label="Touch drawing test canvas"></canvas>
-      </div>
-      <div class="btn-row">
-        <button type="button" id="btn-clear-canvas" class="btn btn-secondary">Clear Canvas</button>
-        <span class="log-line" id="canvas-log">Strokes: 0</span>
-      </div>
-
-      <h3>Drag-to-Reorder Touch Check</h3>
-      <p class="hint">Drag any handle up/down to verify smooth touch reordering without pulling down the page.</p>
-      <ul id="reorder-list" class="reorder-list" aria-label="Sortable routine steps">
-        <li class="reorder-item" data-id="brush">
-          <button type="button" class="drag-handle" aria-label="Drag Brush Teeth">☰</button>
-          <span>Brush Teeth (2m)</span>
-        </li>
-        <li class="reorder-item" data-id="pajamas">
-          <button type="button" class="drag-handle" aria-label="Drag Put on Pajamas">☰</button>
-          <span>Put on Pajamas (3m)</span>
-        </li>
-        <li class="reorder-item" data-id="books">
-          <button type="button" class="drag-handle" aria-label="Drag Story Books">☰</button>
-          <span>Story Books (2 × 5m)</span>
-        </li>
-      </ul>
-    </section>
-
-    <!-- 6. Export Diagnostics Summary -->
-    <section class="card" aria-labelledby="sec-report">
-      <div class="card-head">
-        <h2 id="sec-report">6. Copy Device Test Report</h2>
-      </div>
-      <div class="btn-row">
-        <button type="button" id="btn-copy-report" class="btn btn-primary">Copy JSON Report</button>
-      </div>
-      <p class="log-line" id="copy-log"></p>
-    </section>
-  </main>
-
-  <script src="./app.js" defer></script>
-</body>
+<html lang="en" data-theme="daylight">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#2B6E36" />
+    <meta name="description" content="Rootines — Grow your daily tree, one happy step at a time." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Rootines" />
+    <link rel="apple-touch-icon" href="/Rootines/icons/apple-touch-icon.png" />
+    <title>Rootines</title>
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem("rootines.theme");
+          if (
+            saved === "daylight" ||
+            saved === "bedtime-dark" ||
+            saved === "christmas-daylight" ||
+            saved === "christmas-dark"
+          ) {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch (e) {
+          // Ignore storage restrictions in private browsing
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/Rootines/assets/index-BV_nt0hm.js"></script>
+    <link rel="stylesheet" crossorigin href="/Rootines/assets/index-rH6z8byo.css">
+  <link rel="manifest" href="/Rootines/manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="/Rootines/registerSW.js"></script></head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
