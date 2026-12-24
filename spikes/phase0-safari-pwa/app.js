@@ -375,53 +375,111 @@ function initCanvas() {
   const canvas = document.getElementById('sketch-canvas');
   const ctx = canvas.getContext('2d');
   const logEl = document.getElementById('canvas-log');
-  let drawing = false;
+  const strokes = [];
+  let activeStroke = null;
+  let lastCssW = 0;
+  let lastCssH = 0;
+  let lastDpr = 0;
 
-  function syncCanvasResolution() {
+  function ensureCanvasReady() {
     const rect = canvas.getBoundingClientRect();
+    const cssW = Math.round(rect.width);
+    const cssH = Math.round(rect.height);
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(rect.width * dpr));
-    canvas.height = Math.max(1, Math.round(rect.height * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (cssW <= 0 || cssH <= 0) return false;
+    if (cssW !== lastCssW || cssH !== lastCssH || dpr !== lastDpr) {
+      lastCssW = cssW;
+      lastCssH = cssH;
+      lastDpr = dpr;
+      canvas.width = Math.max(1, Math.round(cssW * dpr));
+      canvas.height = Math.max(1, Math.round(cssH * dpr));
+      diagnostics.canvasRect = `${cssW}x${cssH}`;
+      diagnostics.canvasBacking = `${canvas.width}x${canvas.height}`;
+      redrawAll();
+    }
+    return true;
+  }
+
+  function redrawAll() {
+    if (lastCssW <= 0 || lastCssH <= 0) return;
+    ctx.setTransform(lastDpr, 0, 0, lastDpr, 0, 0);
+    ctx.clearRect(0, 0, lastCssW, lastCssH);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#246135';
-  }
-  syncCanvasResolution();
+    ctx.fillStyle = '#246135';
 
-  function point(ev) {
-    const r = canvas.getBoundingClientRect();
-    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    for (const pts of strokes) {
+      if (pts.length === 0) continue;
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0].x * lastCssW, pts[0].y * lastCssH, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * lastCssW, pts[0].y * lastCssH);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x * lastCssW, pts[i].y * lastCssH);
+        }
+        ctx.stroke();
+      }
+    }
   }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => ensureCanvasReady()).observe(canvas);
+  }
+  window.addEventListener('resize', ensureCanvasReady);
+  requestAnimationFrame(ensureCanvasReady);
+
+  function normalizedPoint(ev) {
+    const r = canvas.getBoundingClientRect();
+    const w = Math.max(1, r.width);
+    const h = Math.max(1, r.height);
+    return {
+      x: Math.max(0, Math.min(1, (ev.clientX - r.left) / w)),
+      y: Math.max(0, Math.min(1, (ev.clientY - r.top) / h))
+    };
+  }
+
+  diagnostics.canvasMoveEvents = 0;
 
   canvas.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
-    canvas.setPointerCapture(ev.pointerId);
-    drawing = true;
-    const p = point(ev);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    diagnostics.canvasStrokes += 1;
-    logEl.textContent = `Strokes: ${diagnostics.canvasStrokes}`;
+    ensureCanvasReady();
+    try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
+    const p = normalizedPoint(ev);
+    activeStroke = [p];
+    strokes.push(activeStroke);
+    diagnostics.canvasStrokes = strokes.length;
+    redrawAll();
+    logEl.textContent = `Strokes: ${strokes.length} (${diagnostics.canvasRect || 'measuring'})`;
     setBadge('badge-touch', 'Touch Active PASS', 'ok');
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    if (!drawing) return;
+    if (!activeStroke) return;
     ev.preventDefault();
-    const p = point(ev);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    const coalesced = typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : [ev];
+    const events = coalesced && coalesced.length > 0 ? coalesced : [ev];
+    for (const item of events) {
+      activeStroke.push(normalizedPoint(item));
+    }
+    diagnostics.canvasMoveEvents += 1;
+    redrawAll();
   });
 
-  const endStroke = () => { drawing = false; };
+  const endStroke = () => { activeStroke = null; };
   canvas.addEventListener('pointerup', endStroke);
   canvas.addEventListener('pointercancel', endStroke);
 
   document.getElementById('btn-clear-canvas').addEventListener('click', () => {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    strokes.length = 0;
+    activeStroke = null;
     diagnostics.canvasStrokes = 0;
+    diagnostics.canvasMoveEvents = 0;
+    redrawAll();
     logEl.textContent = 'Strokes: 0';
   });
 }
