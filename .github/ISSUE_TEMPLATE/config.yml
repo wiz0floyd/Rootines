@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ideas & Open-Ended Brainstorming
+    url: https://github.com/wiz0floyd/Rootines/discussions
+    about: Draft rough product ideas, architecture thoughts, or kid-testing observations in GitHub Discussions.
