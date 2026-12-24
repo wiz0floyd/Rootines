@@ -6,7 +6,7 @@
 - **Android App on `main`:** Treated as a **validated POC** proving a 4-year-old uses Rootines to stay on task (frozen as behavioral reference; do not invest in dual-codebase Android-only rewrites).
 - **Active Branches:**
   - `main` — Frozen Android POC + living specs (`docs/features/`) + project tracker (`docs/STATUS.md`) *(untouched until Phase 1 migration cutover)*
-  - `phase1/integration` — **Active Phase 1 migration integration branch** (pnpm monorepo `packages/domain`, `web/`, `supabase/`, WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`)
+  - `phase1/integration` — **Default branch & active Phase 1 migration integration branch** (pnpm monorepo `packages/domain`, `web/`, `supabase/`, WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`)
   - `spike/phase0-pwa-supabase` — Phase 0 spikes (`spikes/phase0-safari-pwa/`, `spikes/phase0-supabase-schema/`)
   - `gh-pages` — Live HTTPS deployment of Spike S1: https://wiz0floyd.github.io/Rootines/
 

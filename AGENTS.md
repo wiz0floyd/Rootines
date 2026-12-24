@@ -10,7 +10,7 @@ To prevent sessions from re-discovering project state from scratch:
 1. **At the start of every session**, read [`docs/STATUS.md`](docs/STATUS.md) first (and when `gh` is available, check open GitHub Issues / active Milestone / recent Discussions via `gh issue list --state open`) before exploring source files.
 2. **Keep `docs/STATUS.md` compact (`<= 100` lines)**: it is the live executive snapshot (active phase, branches, locked decisions, open issue pointers, and recent checkpoints). Deeper backlog, bug reports, and feature ideas live in **GitHub Issues**, **Milestones**, and **Discussions**.
 3. **At the end of every milestone, spike, or PR**, update `docs/STATUS.md` in the same commit (and reference/close related GitHub issues with `Closes #N`) so repo state and tracker state stay in lockstep.
-4. **Migration Integration Branch**: All Phase 1 PWA + Supabase migration work targets the long-lived integration branch **`phase1/integration`** (never push or PR directly to `main` until the full migration is validated for cutover). Branch every feature/fix slice from `phase1/integration` and merge back into `phase1/integration`.
+4. **Migration Integration Branch (Default Branch)**: **`phase1/integration`** is the repository's default branch on GitHub during Phase 1. All Phase 1 PWA + Supabase migration work targets `phase1/integration` (never push or PR directly to `main`, which holds the frozen Android POC until the full migration is validated for cutover). Branch every feature/fix slice from `phase1/integration` and merge back into `phase1/integration`.
 
 ---
 
