@@ -1,0 +1,131 @@
+-- Automated SQL verification suite for Spike S2 (Supabase Postgres sync & RLS invariants)
+-- Fails loudly on any violated security or non-destructive sync rule.
+
+\set ON_ERROR_STOP on
+
+DO $$
+DECLARE
+  parent_a uuid := '11111111-1111-1111-1111-111111111111';
+  parent_b uuid := '22222222-2222-2222-2222-222222222222';
+  outsider uuid := '99999999-9999-9999-9999-999999999999';
+  v_hh_id  text;
+  v_count  int;
+  v_now    bigint;
+  v_failed boolean;
+BEGIN
+  -- Switch to Supabase 'authenticated' role so RLS is strictly enforced!
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  -- 1. Server clock RPC works
+  v_now := public.server_now_epoch_millis();
+  ASSERT v_now > 1700000000000, 'Expected valid server epoch millis';
+
+  -- 2. Parent A creates household via atomic RPC
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  PERFORM public.create_household('hh_family_1', 'The Smiths', 'ABC234', 'Mom');
+
+  -- 3. Outsider CANNOT read household or children (RLS isolation)
+  PERFORM set_config('request.jwt.claim.sub', outsider::text, true);
+  SELECT count(*) INTO v_count FROM public.households;
+  ASSERT v_count = 0, 'Outsider must not see any households';
+
+  -- 4. Parent B joins via valid 6-char code
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  v_hh_id := public.join_household_by_code('abc234', 'Dad');
+  ASSERT v_hh_id = 'hh_family_1', 'Join code should resolve household';
+
+  -- 5. Parent A inserts child with 5 stars / 6 runs
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  INSERT INTO public.children (id, household_id, name, on_time_completions, total_completions, progress_revision)
+  VALUES ('child_1', 'hh_family_1', 'Leo', 5, 6, 0);
+
+  -- 6. Monotonic protection: stale client CANNOT decrease stars at same progress_revision
+  v_failed := false;
+  BEGIN
+    UPDATE public.children SET on_time_completions = 4, total_completions = 6
+    WHERE household_id = 'hh_family_1' AND id = 'child_1';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Stale star decrease at same progress_revision MUST be rejected';
+
+  -- 7. Parent manual adjustment (Parents Corner) SUCCEEDS when progress_revision strictly increases
+  UPDATE public.children
+  SET on_time_completions = 4,
+      total_completions = 6,
+      progress_revision = 1,
+      star_adjustment_history = '["-1 fix mistake"]'::jsonb
+  WHERE household_id = 'hh_family_1' AND id = 'child_1';
+
+  -- 8. Explicit tombstone guard: bare DELETE without delete_register MUST fail
+  v_failed := false;
+  BEGIN
+    DELETE FROM public.children WHERE household_id = 'hh_family_1' AND id = 'child_1';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Bare DELETE without delete_register tombstone MUST be rejected';
+
+  -- 9. Atomic delete_entity_with_tombstone SUCCEEDS and records tombstone
+  PERFORM public.delete_entity_with_tombstone('hh_family_1', 'child', 'child_1');
+  SELECT count(*) INTO v_count FROM public.delete_register
+  WHERE household_id = 'hh_family_1' AND entity_type = 'child' AND entity_id = 'child_1';
+  ASSERT v_count = 1, 'Tombstone must exist in delete_register';
+
+  -- 10. Live Timer Watermark & Terminal Finished Lock
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'child_2', 'Mia', '{"title":"Bedtime"}'::jsonb, 'running',
+    0, 120000, v_now + 120000, v_now, 'dev_ios_1', 'Mom', 1, 'run_001', v_now
+  );
+
+  -- Stale watermark MUST be rejected
+  v_failed := false;
+  BEGIN
+    UPDATE public.active_sessions
+    SET revision = 2, watermark_epoch_millis = v_now - 5000
+    WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Regressing watermark_epoch_millis MUST be rejected';
+
+  -- Finish session
+  UPDATE public.active_sessions
+  SET status = 'finished', revision = 2, watermark_epoch_millis = v_now + 1000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+
+  -- Mutating finished session with same run_id MUST be rejected
+  v_failed := false;
+  BEGIN
+    UPDATE public.active_sessions
+    SET status = 'running', revision = 3, watermark_epoch_millis = v_now + 2000
+    WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Reopening finished session without new run_id MUST be rejected';
+
+  -- Starting a genuinely new run_id with higher watermark SUCCEEDS (Parent B)
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  UPDATE public.active_sessions
+  SET status = 'running', run_id = 'run_002', revision = 3, watermark_epoch_millis = v_now + 3000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+
+  -- 11. Account deletion: Parent B leaves multi-member household without wiping Parent A's household
+  PERFORM public.delete_my_account_data();
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
+  ASSERT v_count = 1, 'Household must remain intact for Parent A after Parent B deletes account';
+
+  -- Parent A (now sole member) deletes account -> household cascades cleanly
+  PERFORM public.delete_my_account_data();
+  SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
+  ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
+
+  RAISE NOTICE 'ALL 11 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
+END $$;

@@ -15,5 +15,20 @@
 .cxx
 local.properties
 .env
+.env.local
+.env.*.local
 debug.keystore
 *-debug.log
+
+# Phase 1 PWA + Supabase Workspace
+node_modules/
+dist/
+web/dist/
+packages/*/dist/
+web/playwright-report/
+web/test-results/
+coverage/
+.vite/
+supabase/.temp/
+supabase/.branches/
+

@@ -1,0 +1,23 @@
+{
+  "name": "rootines-monorepo",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "description": "Rootines cross-platform installable PWA + Supabase monorepo (do.wiz0floyd.rootines)",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @rootines/domain build && pnpm --filter @rootines/web dev",
+    "build": "pnpm --filter @rootines/domain build && pnpm --filter @rootines/web build",
+    "typecheck": "pnpm --filter @rootines/domain build && pnpm -r typecheck",
+    "test": "pnpm --filter @rootines/domain build && pnpm -r test",
+    "test:watch": "pnpm --filter @rootines/domain test:watch",
+    "test:e2e": "pnpm --filter @rootines/domain build && pnpm --filter @rootines/web test:e2e",
+    "test:db": "bash scripts/run-db-tests.sh",
+    "verify": "pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e && pnpm test:db"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

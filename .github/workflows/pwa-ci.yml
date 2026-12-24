@@ -1,0 +1,70 @@
+name: Phase 1 PWA + Supabase CI
+
+on:
+  push:
+    branches: [main, "phase1/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: pwa-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pwa-verify:
+    name: Typecheck, Vitest, Build & Playwright WCAG 2.1 AA
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck workspace
+        run: pnpm typecheck
+
+      - name: Unit & component tests (including 4-theme WCAG contrast)
+        run: pnpm test
+
+      - name: Production PWA build
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @rootines/web exec playwright install --with-deps chromium
+
+      - name: Playwright + axe-core WCAG 2.1 AA E2E suite
+        run: pnpm test:e2e
+
+  supabase-db-invariants:
+    name: PostgreSQL 16 RLS & Sync Invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rootines_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d rootines_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Run Supabase migrations & 11 SQL sync invariants
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/rootines_test
+        run: bash scripts/run-db-tests.sh
