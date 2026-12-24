@@ -61,7 +61,14 @@ describe("AC-P1S4: Accessible PWA Shell & 4-Theme Switching", () => {
     render(<App />);
 
     expect(screen.getByRole("region", { name: /install rootines/i })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /dismiss install guidance/i }));
+    const dismissButton = screen.getByRole("button", { name: /dismiss install guidance/i });
+    // Regression guard (WCAG 2.1 SC 2.5.3 Label in Name): visible text must appear in aria-label
+    const visibleText = dismissButton.textContent?.trim().toLowerCase() ?? "";
+    const ariaLabel = (dismissButton.getAttribute("aria-label") ?? "").toLowerCase();
+    expect(visibleText.length).toBeGreaterThan(0);
+    expect(ariaLabel).toContain(visibleText);
+
+    await user.click(dismissButton);
     expect(screen.queryByRole("region", { name: /install rootines/i })).not.toBeInTheDocument();
   });
 });

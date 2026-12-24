@@ -5,8 +5,8 @@
 - **Current Phase:** `Phase 1: PWA + Supabase MVP` ([Milestone #2](https://github.com/wiz0floyd/Rootines/milestone/2)) — *parallel non-blocking iOS Spike S1 (#4) still open*
 - **Android App on `main`:** Treated as a **validated POC** proving a 4-year-old uses Rootines to stay on task (frozen as behavioral reference; do not invest in dual-codebase Android-only rewrites).
 - **Active Branches:**
-  - `main` — Android POC + living specs (`docs/features/`) + project tracker (`docs/STATUS.md`)
-  - `phase1/pwa-supabase-scaffold` — Phase 1 pnpm monorepo (`packages/domain`, `web/`, `supabase/`), WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`
+  - `main` — Frozen Android POC + living specs (`docs/features/`) + project tracker (`docs/STATUS.md`) *(untouched until Phase 1 migration cutover)*
+  - `phase1/integration` — **Active Phase 1 migration integration branch** (pnpm monorepo `packages/domain`, `web/`, `supabase/`, WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`)
   - `spike/phase0-pwa-supabase` — Phase 0 spikes (`spikes/phase0-safari-pwa/`, `spikes/phase0-supabase-schema/`)
   - `gh-pages` — Live HTTPS deployment of Spike S1: https://wiz0floyd.github.io/Rootines/
 
@@ -30,8 +30,8 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 ### Waiting on Human (Parallel / Non-Blocking)
 - [ ] **#4** — Run Spike S1 (https://wiz0floyd.github.io/Rootines/) on physical **iPhone / iPad Safari** (after **Share → Add to Home Screen**) and comment with the Card 6 JSON report.
 
-### Active Phase 1 Work (#5 / Milestone #2)
-- [x] Scaffold clean PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), living spec (`docs/features/pwa-phase1-scaffold.md`), and CI (`pwa-ci.yml`) on `phase1/pwa-supabase-scaffold`
+### Active Phase 1 Work (#5 / Milestone #2 → `phase1/integration`)
+- [x] Scaffold clean PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), living spec (`docs/features/pwa-phase1-scaffold.md`), and CI (`pwa-ci.yml`) on `phase1/integration`
 - [ ] Port offline-first `IndexedDB` Local Vault + `NonDestructiveSyncMerger` + Supabase client adapter
 - [ ] Build Home + Growing Tree, Active Foreground Timer, Drawing Space (vector-state + `ResizeObserver`), and Parents Corner
 
@@ -39,7 +39,7 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 
 ## Recent Checkpoints
 
-- **2026-12-24** — Scaffolded Phase 1 PWA + Supabase monorepo on `phase1/pwa-supabase-scaffold` (17/17 Vitest, 13/13 Playwright + `axe-core` WCAG 2.1 AA across 4 themes & 200% text scale, 11/11 PostgreSQL 16 invariants) and strengthened `AGENTS.md` with Documentation-Driven Design product-doc format & Phase 1 TDD rules.
+- **2026-12-24** — Established `phase1/integration` as the Phase 1 migration integration branch, landed verified Phase 1 PWA + Supabase scaffold (17/17 Vitest, 13/13 Playwright + `axe-core` WCAG 2.1 AA, 11/11 PostgreSQL 16 invariants), and codified DDD product-doc format + mandatory unit/regression tests in `AGENTS.md`.
 - **2026-12-24** — Configured project tracker (`docs/STATUS.md`, `AGENTS.md` Rule 0, GitHub Milestones `#1–#3`, Issues `#3–#5`, Discussions, mobile Issue Templates).
 - **2026-12-24** — Locked `D8` (`do.wiz0floyd.rootines` / `wiz0floyd.do`) on `spike/phase0-pwa-supabase` (`f798917`).
 - **2026-12-24** — Verified Spike S1 on **Android Firefox** and **Android Chrome Standalone PWA (`v2`)** (`1c18b2f`, republished `gh-pages` `6bc3bec`).

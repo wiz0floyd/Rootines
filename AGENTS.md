@@ -10,6 +10,7 @@ To prevent sessions from re-discovering project state from scratch:
 1. **At the start of every session**, read [`docs/STATUS.md`](docs/STATUS.md) first (and when `gh` is available, check open GitHub Issues / active Milestone / recent Discussions via `gh issue list --state open`) before exploring source files.
 2. **Keep `docs/STATUS.md` compact (`<= 100` lines)**: it is the live executive snapshot (active phase, branches, locked decisions, open issue pointers, and recent checkpoints). Deeper backlog, bug reports, and feature ideas live in **GitHub Issues**, **Milestones**, and **Discussions**.
 3. **At the end of every milestone, spike, or PR**, update `docs/STATUS.md` in the same commit (and reference/close related GitHub issues with `Closes #N`) so repo state and tracker state stay in lockstep.
+4. **Migration Integration Branch**: All Phase 1 PWA + Supabase migration work targets the long-lived integration branch **`phase1/integration`** (never push or PR directly to `main` until the full migration is validated for cutover). Branch every feature/fix slice from `phase1/integration` and merge back into `phase1/integration`.
 
 ---
 
@@ -44,10 +45,10 @@ Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/
 ## 3. Red-First Test-Driven Development (TDD) & Testing Conventions
 
 Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline for every change:
-1. **Red First**: Write failing automated tests covering every Acceptance Criterion (`AC-...`) first, and run them to confirm they fail for the expected missing behavior before implementing feature code.
+1. **Unit & Regression Tests With Every Code Change**: Every single code change — new feature, bug fix, edge-case hardening, or refactor — MUST ship with automated **unit tests and regression tests** written **Red First** (confirming they fail for the expected reason before implementing or fixing production code) so fixed bugs and existing contracts can never regress.
 2. **TDD Includes Automated UI & Accessibility Testing for Every UI Change**:
    - **Phase 1 PWA + Supabase (`packages/domain`, `web/`, `supabase/`)**:
-     - **Unit & Component tests (Vitest + Testing Library)** in `packages/domain/` and `web/` covering domain logic, 4-theme WCAG contrast ratios, and accessible interactions.
+     - **Unit, Component & Regression tests (Vitest + Testing Library)** in `packages/domain/` and `web/` covering domain logic, edge cases, bug-fix regressions, 4-theme WCAG contrast ratios, and accessible interactions.
      - **Real Browser E2E & WCAG 2.1 AA audits (Playwright + `@axe-core/playwright`)** in `web/e2e/` verifying real rendering, `>= 48px` touch targets, keyboard/screen-reader semantics, `360×800` & `375×812` layouts, and `200%` text scaling across all 4 themes with zero `axe-core` violations.
      - **Database Sync & RLS Invariants (PostgreSQL 16)** in `supabase/tests/verify_sync_invariants.sql` whenever schema, RLS, triggers, or RPCs change.
      - Run the full PWA verification suite before finishing:
