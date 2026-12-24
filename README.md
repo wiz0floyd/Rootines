@@ -9,6 +9,7 @@ Rootines is a storybook-inspired visual routine timer for families — growing f
 ## Quick Start
 
 ### Phase 1 Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
+- Active default branch during Phase 1: **`phase1/integration`** (`main` holds the frozen Android POC until cutover).
 - Node.js 22+ & `pnpm` 10+
 - Docker (for PostgreSQL 16 SQL invariant tests and local `supabase start`)
 
@@ -22,7 +23,7 @@ pnpm test:e2e       # Playwright + axe-core WCAG 2.1 AA audits (360px/375px + 20
 pnpm test:db        # PostgreSQL 16 RLS, monotonic trigger, and tombstone invariant suite
 ```
 
-### Android POC Reference (`app/`, frozen)
+### Android POC Reference (`app/`, frozen on `main`)
 - Android Studio with JDK 21 and Android SDK 36 (`minSdk = 24`, `targetSdk = 36`)
 
 ```bash
@@ -36,6 +37,8 @@ pnpm test:db        # PostgreSQL 16 RLS, monotonic trigger, and tombstone invari
 
 Living feature specifications are written in user-facing product-documentation format under `docs/`:
 
+- [Phase 1 Core Family Experience (PWA)](docs/features/pwa-core-experience.md) — Home & 6-stage Growing Tree, Active Foreground Timer, Drawing Space studio, Parents Corner, and 4-theme WCAG 2.1 AA standards.
+- [Phase 1 Offline Storage, Cloud Sync & Android v3 Backup](docs/features/pwa-offline-sync-and-backup.md) — IndexedDB Local Vault, non-destructive Supabase sync, live timer clock calibration, household tools, and Android v3 JSON backup import/export (Issue #6).
 - [Phase 1 PWA & Supabase Scaffold](docs/features/pwa-phase1-scaffold.md)
 - [Phase 0 Cross-Platform Architecture](docs/architecture/phase0-cross-platform-readiness.md)
 - [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
