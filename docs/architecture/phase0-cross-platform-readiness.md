@@ -7,6 +7,7 @@
 | **D1** | **Client Stack** | **Installable PWA (TypeScript + React/Vite)** — 100% single codebase across iPhone, iPad, Android, and Desktop, with **Capacitor** preserved as an optional future native graduation path. |
 | **D2** | **Backend & Sync** | **Supabase** (Managed Cloud to start, local `supabase start` for dev/CI, Docker self-hostable later) — PostgreSQL + RLS + SQL monotonic triggers + atomic RPCs + Realtime + Storage. |
 | **D3** | **MVP Notification Scope** | **Foreground-Only MVP** (Screen Wake Lock + Web Audio API marimba chimes while open; defer server-sent Web Push start reminders to v1.1). |
+| **D8** | **Production Identity & Domain** | **`do.wiz0floyd.rootines`** reverse-DNS scope & **`wiz0floyd.do`** domain — dedicated PWA origin (`https://rootines.wiz0floyd.do`) for isolated Service Worker / `IndexedDB` scope, product docs & privacy policy on `wiz0floyd.do`, and matching future Capacitor Bundle ID / `applicationId` (`do.wiz0floyd.rootines`). |
 
 ## Phase 0 Validation Spikes
 
