@@ -2,23 +2,31 @@
 
 **Grow your daily tree, one happy step at a time.**
 
-Rootines is a storybook-inspired visual routine timer for Android (Kotlin + Jetpack Compose) with optional Google/Firebase household sync and multi-device live timers.
+Rootines is a storybook-inspired visual routine timer for families — growing from a validated Android POC (`app/`) into a cross-platform installable **PWA + Supabase** app (`do.wiz0floyd.rootines` / `https://rootines.wiz0floyd.do`) with offline-first storage and non-destructive multi-device sync.
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- Android Studio (latest stable) with JDK 11+
-- Android SDK 36 (`minSdk = 24`, `targetSdk = 36`)
-- *(Optional, for Cloud Sync)* A Firebase project with Google Auth + Cloud Firestore, `app/google-services.json`, and your database ID in `app/src/main/res/values/firebase_applet_config.xml`
+### Phase 1 Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
+- Node.js 22+ & `pnpm` 10+
+- Docker (for PostgreSQL 16 SQL invariant tests and local `supabase start`)
 
-### Build & Test
 ```bash
-# Build debug APK (works offline via "Continue On-Device Only" without Firebase config)
-./gradlew :app:assembleDebug
+pnpm install
+pnpm dev            # Start local Vite PWA dev server
+pnpm typecheck      # Strict TypeScript check across workspace
+pnpm test           # Vitest unit & component tests (including 4-theme WCAG contrast)
+pnpm build          # Production PWA bundle + Workbox offline Service Worker
+pnpm test:e2e       # Playwright + axe-core WCAG 2.1 AA audits (360px/375px + 200% font scale)
+pnpm test:db        # PostgreSQL 16 RLS, monotonic trigger, and tombstone invariant suite
+```
 
-# Run unit and Robolectric tests
+### Android POC Reference (`app/`, frozen)
+- Android Studio with JDK 21 and Android SDK 36 (`minSdk = 24`, `targetSdk = 36`)
+
+```bash
+./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -26,8 +34,10 @@ Rootines is a storybook-inspired visual routine timer for Android (Kotlin + Jetp
 
 ## Documentation
 
-Full feature guides and specifications live under `docs/` (and will be published to the project docs site):
+Living feature specifications are written in user-facing product-documentation format under `docs/`:
 
+- [Phase 1 PWA & Supabase Scaffold](docs/features/pwa-phase1-scaffold.md)
+- [Phase 0 Cross-Platform Architecture](docs/architecture/phase0-cross-platform-readiness.md)
 - [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
 - [Live Routine Timer Sync & Epoch Watermark](docs/features/live-timer-sync.md)
 - [Drag-to-Reorder Stability](docs/features/drag-reorder.md)
