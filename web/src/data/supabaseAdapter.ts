@@ -749,13 +749,22 @@ export function createSupabaseAdapter(
 
     async regenerateJoinCode(householdId) {
       const c = requireClient();
-      const nextCode = generateJoinCode();
-      const { data, error } = await c.rpc("regenerate_household_join_code", {
-        p_household_id: householdId,
-        p_new_join_code: nextCode
-      });
-      if (error) throw new Error(error.message);
-      return typeof data === "string" && data.trim().length > 0 ? data.trim() : nextCode;
+      let lastError: string | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const nextCode = generateJoinCode();
+        const { data, error } = await c.rpc("regenerate_household_join_code", {
+          p_household_id: householdId,
+          p_new_join_code: nextCode
+        });
+        if (!error) {
+          return typeof data === "string" && data.trim().length > 0 ? data.trim() : nextCode;
+        }
+        lastError = error.message;
+        if (error.code !== "23505") {
+          break;
+        }
+      }
+      throw new Error(lastError ?? "Could not regenerate join code.");
     },
 
     async leaveHousehold(householdId) {

@@ -259,4 +259,242 @@ describe("routineStore", () => {
     expect(parsedExport.routines.length).toBeGreaterThanOrEqual(3);
     expect(parsedExport.children.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("does not increment child or routine Growing Tree counts on one-time adventure completion", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    let oneTimeId = "";
+    await act(async () => {
+      const created = await result.current.createRoutine({
+        ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+        id: "one_time_zoo",
+        title: "Zoo Trip",
+        oneTime: true,
+        onTimeCompletions: 0,
+        totalCompletions: 0,
+        childOnTimeCounts: {},
+        childTotalCounts: {}
+      });
+      oneTimeId = created.id;
+    });
+
+    const childId = result.current.children[0]!.id;
+    await act(async () => {
+      await result.current.recordRoutineCompletion(oneTimeId, true, childId);
+    });
+
+    expect(result.current.children[0]?.onTimeCompletions).toBe(0);
+    expect(result.current.children[0]?.totalCompletions).toBe(0);
+    const routineAfter = result.current.routines.find((r) => r.id === oneTimeId)!;
+    expect(routineAfter.onTimeCompletions).toBe(0);
+    expect(routineAfter.totalCompletions).toBe(0);
+  });
+
+  it("reorders children atomically even when initial sortOrder values are equal and cleans assignedChildIds on delete", async () => {
+    await vault.markInitialized();
+    await vault.saveVaultSnapshot({
+      householdId: "local_household",
+      children: [
+        { ...createDefaultChild("local_household"), id: "c_alpha", name: "Alpha", sortOrder: 0 },
+        { ...createDefaultChild("local_household"), id: "c_beta", name: "Beta", sortOrder: 0 }
+      ],
+      routines: [
+        {
+          ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+          assignedChildIds: ["c_alpha", "c_beta"]
+        }
+      ],
+      customIcons: [],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(),
+      updatedAtMillis: Date.now()
+    });
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    await act(async () => {
+      await result.current.reorderChildren(["c_beta", "c_alpha"]);
+    });
+
+    expect(result.current.children.map((c) => c.id)).toEqual(["c_beta", "c_alpha"]);
+    expect(result.current.children.map((c) => c.sortOrder)).toEqual([0, 1]);
+
+    await act(async () => {
+      await result.current.deleteChild("c_beta");
+    });
+
+    expect(result.current.children.map((c) => c.id)).toEqual(["c_alpha"]);
+    expect(result.current.routines[0]?.assignedChildIds).toEqual(["c_alpha"]);
+    const saved = await vault.loadVaultSnapshot();
+    expect(saved?.pendingRoutineUpserts.has("default_morning_preschool")).toBe(true);
+  });
+
+  it("normalizes householdId and non-UUID createdByUserId when pushing upserts in syncNow", async () => {
+    const activeUuid = "11111111-2222-4333-8444-555555555555";
+    const hhId = "hh_cloud_1";
+    const pushedChildren: Array<{ id: string; householdId: string }> = [];
+    const pushedRoutines: Array<{ id: string; householdId: string; createdByUserId: string }> = [];
+    const pushedIcons: Array<{ id: string; householdId: string; createdByUserId: string }> = [];
+
+    const mockAdapter = {
+      ...createSupabaseAdapter("", ""),
+      isConfigured: true,
+      getSession: vi.fn().mockResolvedValue({
+        user: { id: activeUuid, email: "mom@example.com", displayName: "Mom" },
+        session: {}
+      }),
+      ensureHousehold: vi.fn().mockResolvedValue({
+        id: hhId,
+        ownerId: activeUuid,
+        name: "Cloud Family",
+        joinCode: "ABC234",
+        proLiveSync: true
+      }),
+      onAuthStateChange: vi.fn().mockReturnValue(() => {}),
+      subscribeHouseholdRealtime: vi.fn().mockReturnValue(() => {}),
+      calibrateServerClockOffset: vi.fn().mockResolvedValue(0),
+      deleteEntityWithTombstone: vi.fn().mockResolvedValue(undefined),
+      pullHouseholdSnapshot: vi.fn().mockResolvedValue({
+        children: [
+          {
+            ...createDefaultChild(hhId),
+            id: "c_cloud",
+            name: "Maya",
+            onTimeCompletions: 1,
+            totalCompletions: 1,
+            progressRevision: 0
+          }
+        ],
+        routines: [
+          {
+            ...DefaultRoutines.morningPreschool(hhId, "firebase_legacy_uid"),
+            id: "r_ahead",
+            onTimeCompletions: 1,
+            totalCompletions: 1
+          }
+        ],
+        customIcons: [],
+        deleteRegister: [],
+        liveSessions: []
+      }),
+      upsertChild: vi.fn().mockImplementation(async (child) => {
+        pushedChildren.push({ id: child.id, householdId: child.householdId });
+        return child;
+      }),
+      upsertRoutine: vi.fn().mockImplementation(async (routine) => {
+        pushedRoutines.push({
+          id: routine.id,
+          householdId: routine.householdId,
+          createdByUserId: routine.createdByUserId
+        });
+        return routine;
+      }),
+      upsertCustomIcon: vi.fn().mockImplementation(async (icon) => {
+        pushedIcons.push({
+          id: icon.id,
+          householdId: icon.householdId,
+          createdByUserId: icon.createdByUserId
+        });
+        return icon;
+      })
+    };
+
+    await vault.markInitialized();
+    await vault.saveVaultSnapshot({
+      householdId: "old_local_hh",
+      children: [
+        {
+          ...createDefaultChild("old_local_hh"),
+          id: "c_cloud",
+          name: "Maya",
+          onTimeCompletions: 3,
+          totalCompletions: 3,
+          progressRevision: 0
+        }
+      ],
+      routines: [
+        {
+          ...DefaultRoutines.morningPreschool("old_local_hh", "firebase_legacy_uid"),
+          id: "r_ahead",
+          onTimeCompletions: 5,
+          totalCompletions: 5
+        }
+      ],
+      customIcons: [
+        {
+          id: "icon_legacy",
+          householdId: "old_local_hh",
+          createdByUserId: "firebase_legacy_uid",
+          label: "Star",
+          iconType: "vector",
+          strokesData: "coral|m|0.100,0.100;0.900,0.900"
+        }
+      ],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(["icon_legacy"]),
+      updatedAtMillis: Date.now()
+    });
+
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <RoutineStoreProvider adapter={mockAdapter} vaultInstance={vault}>
+        {children}
+      </RoutineStoreProvider>
+    );
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.syncStatus.state).toBe("synced"));
+
+    expect(pushedChildren).toContainEqual({ id: "c_cloud", householdId: hhId });
+    expect(pushedRoutines).toContainEqual({
+      id: "r_ahead",
+      householdId: hhId,
+      createdByUserId: activeUuid
+    });
+    expect(pushedIcons).toContainEqual({
+      id: "icon_legacy",
+      householdId: hhId,
+      createdByUserId: activeUuid
+    });
+  });
+
+  it("updates selectedChildId when backup import replaces untouched default child", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    await act(async () => {
+      await result.current.updateParentSettings({ selectedChildId: result.current.children[0]!.id });
+    });
+
+    const backup = JSON.stringify({
+      app: "Rootines",
+      version: 3,
+      children: [
+        {
+          id: "legacy_zoe",
+          name: "Zoe",
+          avatarIconKey: "star",
+          colorKey: "lavender",
+          sortOrder: 0,
+          onTimeCompletions: 3,
+          totalCompletions: 3
+        }
+      ],
+      routines: [DefaultRoutines.morningPreschool("old_hh", "old_u")],
+      customIcons: []
+    });
+
+    await act(async () => {
+      await result.current.importBackupJson(backup);
+    });
+
+    const zoe = result.current.children.find((c) => c.name === "Zoe")!;
+    expect(result.current.parentSettings.selectedChildId).toBe(zoe.id);
+    expect(result.current.selectedChild?.id).toBe(zoe.id);
+  });
 });

@@ -122,6 +122,29 @@ BEGIN
   SET status = 'running', run_id = 'run_002', revision = 3, watermark_epoch_millis = v_now + 3000
   WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
 
+  -- 16. Starting a brand-new run_id at revision = 1 after finished run succeeds; same-run revision regression rejected
+  UPDATE public.active_sessions
+  SET status = 'finished', revision = 4, watermark_epoch_millis = v_now + 4000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+
+  UPDATE public.active_sessions
+  SET status = 'running', run_id = 'run_003', revision = 1, watermark_epoch_millis = v_now + 5000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+
+  UPDATE public.active_sessions
+  SET revision = 2, watermark_epoch_millis = v_now + 6000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+
+  v_failed := false;
+  BEGIN
+    UPDATE public.active_sessions
+    SET revision = 1, watermark_epoch_millis = v_now + 7000
+    WHERE household_id = 'hh_family_1' AND child_id = 'child_2';
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Same-run revision regression (2 -> 1) MUST be rejected';
+
   -- Run invariants 12-15 BEFORE invariant 11 (which deletes hh_family_1)
 
   -- 12. Extended icon key length (sketch_<uuid>, 43 chars) succeeds; 81 chars still rejected
@@ -181,6 +204,16 @@ BEGIN
     v_failed := true;
   END;
   ASSERT v_failed, 'Outsider MUST NOT regenerate household join code';
+
+  -- 17. regenerate_household_join_code rejects ambiguous characters (I, O, 0, 1)
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  v_failed := false;
+  BEGIN
+    PERFORM public.regenerate_household_join_code('hh_family_1', 'AIO012');
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Ambiguous join code characters (I, O, 0, 1) MUST be rejected';
 
   -- 14. leave_household RPC keeps multi-member household intact, cascades sole-member, rejects outsider
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
@@ -276,5 +309,5 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 15 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 17 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
 END $$;

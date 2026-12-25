@@ -1016,6 +1016,163 @@ export function updateLiveSegmentDuration(
   };
 }
 
+export function toggleLiveSegmentFlexible(
+  state: ActiveTimerState,
+  segmentId: string,
+  nowEpochMillis: number
+): ActiveTimerState {
+  if (state.status === "finished") return state;
+  const segments = state.routineSnapshot.segments;
+  const targetIdx = segments.findIndex((s) => s.segmentId === segmentId);
+  if (targetIdx < 0) return state;
+
+  const nextSegments = segments.map((s, idx) =>
+    idx === targetIdx ? { ...s, flexible: !s.flexible } : s
+  );
+  const liveTiming =
+    state.status === "running"
+      ? splitSignedMillis(state.segmentEndEpochMillis - nowEpochMillis)
+      : {
+          remainingMillis: state.pausedRemainingMillis,
+          overtimeMillis: state.pausedOvertimeMillis
+        };
+
+  const flexPlan = computeSerializableFlexPlan({
+    segments: nextSegments,
+    currentIndex: state.currentSegmentIndex,
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    completedSegmentIds: state.completedSegmentIds,
+    skippedSegmentIds: state.skippedSegmentIds,
+    savedProgressBySegment: state.savedProgressBySegment,
+    effectiveTargetEpochMillis: state.effectiveTargetEpochMillis,
+    nowEpochMillis
+  });
+
+  return {
+    ...state,
+    routineSnapshot: { ...state.routineSnapshot, segments: nextSegments },
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    overtimeMillisInSegment: liveTiming.overtimeMillis,
+    flexPlan,
+    hasLiveRoutineChanges: true,
+    revision: state.revision + 1,
+    watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+  };
+}
+
+export function toggleLiveSegmentSkip(
+  state: ActiveTimerState,
+  segmentId: string,
+  nowEpochMillis: number
+): ActiveTimerState {
+  if (state.status === "finished") return state;
+  const segments = state.routineSnapshot.segments;
+  const targetIdx = segments.findIndex((s) => s.segmentId === segmentId);
+  if (targetIdx < 0 || targetIdx === state.currentSegmentIndex) return state;
+  if (state.completedSegmentIds.includes(segmentId)) return state;
+
+  const skippedSet = new Set(state.skippedSegmentIds);
+  if (skippedSet.has(segmentId)) {
+    skippedSet.delete(segmentId);
+  } else {
+    skippedSet.add(segmentId);
+  }
+  const skippedSegmentIds = Array.from(skippedSet);
+
+  const liveTiming =
+    state.status === "running"
+      ? splitSignedMillis(state.segmentEndEpochMillis - nowEpochMillis)
+      : {
+          remainingMillis: state.pausedRemainingMillis,
+          overtimeMillis: state.pausedOvertimeMillis
+        };
+
+  const flexPlan = computeSerializableFlexPlan({
+    segments,
+    currentIndex: state.currentSegmentIndex,
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    completedSegmentIds: state.completedSegmentIds,
+    skippedSegmentIds,
+    savedProgressBySegment: state.savedProgressBySegment,
+    effectiveTargetEpochMillis: state.effectiveTargetEpochMillis,
+    nowEpochMillis
+  });
+
+  return {
+    ...state,
+    skippedSegmentIds,
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    overtimeMillisInSegment: liveTiming.overtimeMillis,
+    flexPlan,
+    hasLiveRoutineChanges: true,
+    revision: state.revision + 1,
+    watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+  };
+}
+
+export function removeLiveSegment(
+  state: ActiveTimerState,
+  segmentId: string,
+  nowEpochMillis: number
+): ActiveTimerState {
+  if (state.status === "finished") return state;
+  const segments = state.routineSnapshot.segments;
+  if (segments.length <= 1) return state;
+  const targetIdx = segments.findIndex((s) => s.segmentId === segmentId);
+  if (targetIdx < 0 || targetIdx === state.currentSegmentIndex) return state;
+  if (state.completedSegmentIds.includes(segmentId)) return state;
+
+  const activeSegmentId = segments[state.currentSegmentIndex]?.segmentId;
+  const nextSegments = segments.filter((s) => s.segmentId !== segmentId);
+  const nextCurrentIndex =
+    activeSegmentId !== undefined
+      ? Math.max(
+          0,
+          nextSegments.findIndex((s) => s.segmentId === activeSegmentId)
+        )
+      : Math.min(state.currentSegmentIndex, nextSegments.length - 1);
+
+  const skippedSegmentIds = state.skippedSegmentIds.filter((id) => id !== segmentId);
+  const savedProgressBySegment = { ...state.savedProgressBySegment };
+  delete savedProgressBySegment[segmentId];
+  const segmentOvertimeMillisById = { ...state.segmentOvertimeMillisById };
+  delete segmentOvertimeMillisById[segmentId];
+
+  const liveTiming =
+    state.status === "running"
+      ? splitSignedMillis(state.segmentEndEpochMillis - nowEpochMillis)
+      : {
+          remainingMillis: state.pausedRemainingMillis,
+          overtimeMillis: state.pausedOvertimeMillis
+        };
+
+  const flexPlan = computeSerializableFlexPlan({
+    segments: nextSegments,
+    currentIndex: nextCurrentIndex,
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    completedSegmentIds: state.completedSegmentIds,
+    skippedSegmentIds,
+    savedProgressBySegment,
+    effectiveTargetEpochMillis: state.effectiveTargetEpochMillis,
+    nowEpochMillis
+  });
+
+  return {
+    ...state,
+    routineSnapshot: { ...state.routineSnapshot, segments: nextSegments },
+    currentSegmentIndex: nextCurrentIndex,
+    remainingMillisInSegment: liveTiming.remainingMillis,
+    overtimeMillisInSegment: liveTiming.overtimeMillis,
+    skippedSegmentIds,
+    savedProgressBySegment,
+    segmentOvertimeMillisById,
+    flexPlan,
+    hasLiveRoutineChanges: true,
+    revision: state.revision + 1,
+    watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+  };
+}
+
 export function formatTimerClock(remainingMillis: number, overtimeMillis: number): string {
   if (overtimeMillis > 0) {
     const totalSeconds = Math.ceil(overtimeMillis / 1000);
@@ -1070,7 +1227,8 @@ export function adoptRemoteLiveSession(
   local: ActiveTimerState | null,
   remote: LiveRoutineSession,
   localClockOffsetMillis: number,
-  nowEpochMillis: number
+  nowEpochMillis: number,
+  localDeviceId?: string
 ): ActiveTimerState {
   if (local !== null) {
     const localSession = toLiveRoutineSession(local, nowEpochMillis);
@@ -1116,6 +1274,12 @@ export function adoptRemoteLiveSession(
     nowEpochMillis
   });
 
+  const finishedByRemoteDevice = Boolean(
+    remote.status === "finished" &&
+      localDeviceId &&
+      remote.updatedByDeviceId !== localDeviceId
+  );
+
   return {
     runId: remote.runId,
     householdId: remote.householdId,
@@ -1153,7 +1317,7 @@ export function adoptRemoteLiveSession(
     updatedByDeviceId: remote.updatedByDeviceId,
     updatedByName: remote.updatedByName,
     serverClockOffsetMillis: localClockOffsetMillis,
-    completionCommitted: sameRun ? local.completionCommitted : false,
+    completionCommitted: (sameRun ? local.completionCommitted : false) || finishedByRemoteDevice,
     excusedStarAwarded: sameRun ? local.excusedStarAwarded : false
   };
 }

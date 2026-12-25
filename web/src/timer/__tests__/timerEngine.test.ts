@@ -12,11 +12,14 @@ import {
   completeCurrentStep,
   formatTimerClock,
   jumpToStep,
+  removeLiveSegment,
   reorderLiveSegments,
   skipCurrentStep,
   startRoutineRun,
   tickActiveTimer,
   toLiveRoutineSession,
+  toggleLiveSegmentFlexible,
+  toggleLiveSegmentSkip,
   togglePause,
   updateLiveSegmentDuration
 } from "../timerEngine";
@@ -456,5 +459,89 @@ describe("timerEngine", () => {
     };
     const afterStale = adoptRemoteLiveSession(adoptedOnB, staleRemote, offsetB, localNowB + 1_000);
     expect(afterStale).toBe(adoptedOnB);
+  });
+
+  it("supports toggling flexible, skipping/restoring, and removing uncompleted non-current steps live", () => {
+    const routine = makeRoutine({
+      targetHour: 8,
+      targetMinute: 0,
+      segments: [
+        makeSegment({ segmentId: "s1", title: "Potty", durationSeconds: 120 }),
+        makeSegment({ segmentId: "s2", title: "Brush", durationSeconds: 180, flexible: false }),
+        makeSegment({ segmentId: "s3", title: "Shoes", durationSeconds: 120, flexible: true })
+      ]
+    });
+    let state = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: MONDAY_750
+    });
+    const endBefore = state.segmentEndEpochMillis;
+
+    // Toggle flexible on s2
+    state = toggleLiveSegmentFlexible(state, "s2", MONDAY_750 + 5_000);
+    expect(state.hasLiveRoutineChanges).toBe(true);
+    expect(state.routineSnapshot.segments.find((s) => s.segmentId === "s2")?.flexible).toBe(true);
+    expect(state.segmentEndEpochMillis).toBe(endBefore);
+
+    // Current step s1 cannot be skipped via live toggle or removed
+    const skipCurrentIgnored = toggleLiveSegmentSkip(state, "s1", MONDAY_750 + 6_000);
+    expect(skipCurrentIgnored).toBe(state);
+    const removeCurrentIgnored = removeLiveSegment(state, "s1", MONDAY_750 + 6_000);
+    expect(removeCurrentIgnored).toBe(state);
+
+    // Skip & restore s2
+    state = toggleLiveSegmentSkip(state, "s2", MONDAY_750 + 7_000);
+    expect(state.skippedSegmentIds).toEqual(["s2"]);
+    expect(state.segmentEndEpochMillis).toBe(endBefore);
+
+    state = toggleLiveSegmentSkip(state, "s2", MONDAY_750 + 8_000);
+    expect(state.skippedSegmentIds).toEqual([]);
+
+    // Remove s3 while preserving active step s1 and end epoch
+    state = removeLiveSegment(state, "s3", MONDAY_750 + 9_000);
+    expect(state.routineSnapshot.segments.map((s) => s.segmentId)).toEqual(["s1", "s2"]);
+    expect(state.currentSegmentIndex).toBe(0);
+    expect(state.segmentEndEpochMillis).toBe(endBefore);
+
+    // Move to s2, complete s1 -> completed s1 cannot be skipped or removed; min-1 guard prevents removing last step
+    state = removeLiveSegment(state, "s2", MONDAY_750 + 10_000);
+    expect(state.routineSnapshot.segments).toHaveLength(1);
+    const minGuardIgnored = removeLiveSegment(state, "s1", MONDAY_750 + 11_000);
+    expect(minGuardIgnored).toBe(state);
+  });
+
+  it("marks completionCommitted true when adopting a finished run from another device", () => {
+    const started = startRoutineRun({
+      routine: makeRoutine(),
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_partner",
+      updatedByName: "Dad",
+      nowEpochMillis: MONDAY_750
+    });
+    const remoteFinished: LiveRoutineSession = toLiveRoutineSession(
+      { ...started, status: "finished", finishedOnTime: true, revision: 5, watermarkEpochMillis: MONDAY_750 + 50_000 },
+      MONDAY_750 + 50_000
+    );
+
+    const adoptedOther = adoptRemoteLiveSession(null, remoteFinished, 0, MONDAY_750 + 50_000, "dev_local");
+    expect(adoptedOther.completionCommitted).toBe(true);
+
+    const adoptedSame = adoptRemoteLiveSession(null, remoteFinished, 0, MONDAY_750 + 50_000, "dev_partner");
+    expect(adoptedSame.completionCommitted).toBe(false);
+
+    const localRunningSameRun = { ...started, updatedByDeviceId: "dev_local", completionCommitted: false };
+    const adoptedSameRunRemoteFinish = adoptRemoteLiveSession(
+      localRunningSameRun,
+      remoteFinished,
+      0,
+      MONDAY_750 + 50_000,
+      "dev_local"
+    );
+    expect(adoptedSameRunRemoteFinish.completionCommitted).toBe(true);
   });
 });

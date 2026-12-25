@@ -87,6 +87,7 @@ export interface RoutineStoreContextValue {
 
   createChild(input: CreateChildInput): Promise<ChildProfile>;
   updateChild(child: ChildProfile): Promise<void>;
+  reorderChildren(orderedIds: string[]): Promise<void>;
   deleteChild(childId: string): Promise<void>;
   adjustChildStars(
     childId: string,
@@ -133,6 +134,12 @@ export interface RoutineStoreContextValue {
 
 const LOCAL_HOUSEHOLD_ID = "local_household";
 const LOCAL_USER_ID = "local_user";
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function resolveCloudCreatorId(rawId: string, activeUserId: string): string {
+  const trimmed = rawId.trim();
+  return UUID_REGEX.test(trimmed) ? trimmed : activeUserId;
+}
 
 function createEntityUuid(): string {
   const cryptoObj = globalThis.crypto;
@@ -371,22 +378,29 @@ export function RoutineStoreProvider({
 
       // 3. Push protected/pending/ahead entities monotonically
       const childrenToPush = new Map<string, ChildProfile>();
-      for (const c of mergeResult.childrenNeedingProgressPush) childrenToPush.set(c.id, c);
+      for (const c of mergeResult.childrenNeedingProgressPush) {
+        childrenToPush.set(c.id, { ...c, householdId: hhId });
+      }
       for (const id of [...mergeResult.protectedMissingChildIds, ...merged.pendingChildUpserts]) {
         const found = merged.children.find((c) => c.id === id);
         if (found) childrenToPush.set(found.id, { ...found, householdId: hhId });
       }
 
       const routinesToPush = new Map<string, Routine>();
-      for (const r of mergeResult.routinesNeedingProgressPush) routinesToPush.set(r.id, r);
+      for (const r of mergeResult.routinesNeedingProgressPush) {
+        routinesToPush.set(r.id, {
+          ...r,
+          householdId: hhId,
+          createdByUserId: resolveCloudCreatorId(r.createdByUserId, activeUser.id)
+        });
+      }
       for (const id of [...mergeResult.protectedMissingRoutineIds, ...merged.pendingRoutineUpserts]) {
         const found = merged.routines.find((r) => r.id === id);
         if (found) {
           routinesToPush.set(found.id, {
             ...found,
             householdId: hhId,
-            createdByUserId:
-              found.createdByUserId === LOCAL_USER_ID ? activeUser.id : found.createdByUserId
+            createdByUserId: resolveCloudCreatorId(found.createdByUserId, activeUser.id)
           });
         }
       }
@@ -398,8 +412,7 @@ export function RoutineStoreProvider({
           iconsToPush.set(found.id, {
             ...found,
             householdId: hhId,
-            createdByUserId:
-              found.createdByUserId === LOCAL_USER_ID ? activeUser.id : found.createdByUserId
+            createdByUserId: resolveCloudCreatorId(found.createdByUserId, activeUser.id)
           });
         }
       }
@@ -734,6 +747,44 @@ export function RoutineStoreProvider({
     [commitVaultSnapshot, scheduleCloudSync]
   );
 
+  const reorderChildren = useCallback(
+    async (orderedIds: string[]): Promise<void> => {
+      const current = vaultRef.current;
+      const byId = new Map(current.children.map((c) => [c.id, c]));
+      const ordered: ChildProfile[] = [];
+      const seen = new Set<string>();
+
+      for (const id of orderedIds) {
+        const match = byId.get(id);
+        if (match && !seen.has(id)) {
+          seen.add(id);
+          ordered.push(match);
+        }
+      }
+      for (const child of current.children) {
+        if (!seen.has(child.id)) {
+          ordered.push(child);
+        }
+      }
+
+      const nextPending = new Set(current.pendingChildUpserts);
+      const reindexed = ordered.map((child, idx) => {
+        if (child.sortOrder !== idx) {
+          nextPending.add(child.id);
+        }
+        return { ...child, sortOrder: idx };
+      });
+
+      await commitVaultSnapshot({
+        ...current,
+        children: reindexed,
+        pendingChildUpserts: nextPending
+      });
+      scheduleCloudSync();
+    },
+    [commitVaultSnapshot, scheduleCloudSync]
+  );
+
   const deleteChild = useCallback(
     async (childId: string): Promise<void> => {
       const current = vaultRef.current;
@@ -750,6 +801,18 @@ export function RoutineStoreProvider({
       const nextPending = new Set(current.pendingChildUpserts);
       nextPending.delete(childId);
 
+      const nextPendingRoutines = new Set(current.pendingRoutineUpserts);
+      const nextRoutines = current.routines.map((routine) => {
+        if (!routine.assignedChildIds.includes(childId)) {
+          return routine;
+        }
+        nextPendingRoutines.add(routine.id);
+        return {
+          ...routine,
+          assignedChildIds: routine.assignedChildIds.filter((id) => id !== childId)
+        };
+      });
+
       const tombstoneKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_CHILD, childId);
       const nextTombstones = {
         ...current.tombstones,
@@ -765,8 +828,10 @@ export function RoutineStoreProvider({
       await commitVaultSnapshot({
         ...current,
         children: remaining,
+        routines: nextRoutines,
         tombstones: nextTombstones,
-        pendingChildUpserts: nextPending
+        pendingChildUpserts: nextPending,
+        pendingRoutineUpserts: nextPendingRoutines
       });
 
       if (settingsRef.current.selectedChildId === childId) {
@@ -913,7 +978,7 @@ export function RoutineStoreProvider({
     async (routineId: string, finishedOnTime: boolean, childId?: string): Promise<void> => {
       const current = vaultRef.current;
       const routine = current.routines.find((r) => r.id === routineId);
-      if (!routine) return;
+      if (!routine || routine.oneTime) return;
 
       const resolvedChildId =
         childId ??
@@ -1152,6 +1217,13 @@ export function RoutineStoreProvider({
 
       // Persist to IndexedDB vault FIRST before exposing updated React state
       await commitVaultSnapshot(merged);
+      if (
+        childPlan.childIdsToDelete.length > 0 &&
+        (!settingsRef.current.selectedChildId ||
+          childPlan.childIdsToDelete.includes(settingsRef.current.selectedChildId))
+      ) {
+        await updateParentSettings({ selectedChildId: merged.children[0]?.id ?? null });
+      }
       scheduleCloudSync();
 
       const remappedIdsCount =
@@ -1166,7 +1238,7 @@ export function RoutineStoreProvider({
         remappedIdsCount
       };
     },
-    [commitVaultSnapshot, scheduleCloudSync]
+    [commitVaultSnapshot, scheduleCloudSync, updateParentSettings]
   );
 
   const exportCustomIconsJson = useCallback((): string => {
@@ -1408,6 +1480,7 @@ export function RoutineStoreProvider({
       updateParentSettings,
       createChild,
       updateChild,
+      reorderChildren,
       deleteChild,
       adjustChildStars,
       createRoutine,
@@ -1454,6 +1527,7 @@ export function RoutineStoreProvider({
       updateParentSettings,
       createChild,
       updateChild,
+      reorderChildren,
       deleteChild,
       adjustChildStars,
       createRoutine,

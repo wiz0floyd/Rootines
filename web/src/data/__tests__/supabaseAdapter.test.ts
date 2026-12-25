@@ -356,4 +356,27 @@ describe("supabaseAdapter", () => {
     expect(offset).toBe(500);
     nowSpy.mockRestore();
   });
+
+  it("retries regenerateJoinCode up to 3 times on unique violation (23505)", async () => {
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "23505", message: "duplicate key" } })
+      .mockResolvedValueOnce({ data: null, error: { code: "23505", message: "duplicate key" } })
+      .mockResolvedValueOnce({ data: "K9M4P7", error: null });
+
+    const mockClient = { rpc } as unknown as SupabaseClient;
+    const adapter = createSupabaseAdapter("https://example.supabase.co", "anon-key", {
+      client: mockClient
+    });
+
+    const code = await adapter.regenerateJoinCode("hh_1");
+    expect(code).toBe("K9M4P7");
+    expect(rpc).toHaveBeenCalledTimes(3);
+    for (const call of rpc.mock.calls) {
+      expect(call[0]).toBe("regenerate_household_join_code");
+      expect((call[1] as { p_new_join_code: string }).p_new_join_code).toMatch(
+        /^[A-HJ-NP-Z2-9]{6}$/
+      );
+    }
+  });
 });
