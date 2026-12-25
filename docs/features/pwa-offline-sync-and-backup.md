@@ -20,8 +20,9 @@ When you choose to connect a **Supabase** household account, **non-destructive c
 
 ## Behavior Guide
 
-### 1. Offline-First Local Vault (`rootines_vault_v1`)
+### 1. Offline-First Scoped Local Vault (`rootines_vault_v1`)
 - Every routine, segment, child profile, star count, adjustment note, custom drawing, photo icon, and pending deletion tombstone is written to your device's **IndexedDB Local Vault** (`rootines_vault_v1`) before any network request is attempted.
+- **Account & household vault isolation:** Local on-device data lives in the `"local"` vault scope (migrating legacy single-key snapshots cleanly). Each signed-in `(userId, householdId)` pair uses its own isolated vault scope (`cloud:<userId>:<householdId>`), so signing out, switching accounts, or joining a different household **never** leaks another family's children, routines, custom icons, active timer state, or delete tombstones. When signing in to a non-empty cloud household for the first time, untouched seeded defaults (`child_primary`, `default_morning_preschool`, `default_bedtime_routine`) are skipped instead of duplicating into the shared household.
 - On supported browsers, Rootines makes a best-effort request for persistent storage (`navigator.storage.persist()`) to reduce the chance of the browser evicting local data when device storage runs low.
 - **Private-browsing & restricted-browser fallback:** If IndexedDB is unavailable or blocked (such as certain Safari private-mode configurations), Rootines gracefully falls back to `localStorage` and, if storage quota is disabled altogether, an in-memory store—keeping the app usable for the current session without crashing.
 - **Offline edits queue safely:** When offline, changes and deletions remain marked locally and automatically reconcile with Supabase the next time the device connects.
@@ -32,7 +33,7 @@ When you choose to connect a **Supabase** household account, **non-destructive c
   - **Create a household** with a family name and unique 6-character join code (`create_household` RPC).
   - **Join an existing household** by entering a valid 6-character join code (`join_household_by_code` RPC, supporting up to 10 caregivers per household; case-insensitive matching).
   - **Regenerate the join code** at any time to invalidate an old code and keep the household private. Join codes strictly enforce the unambiguous alphabet `^[A-HJ-NP-Z2-9]{6}$` (excluding `I`, `O`, `0`, and `1`) matching `households.join_code`, retrying automatically up to 3 times on unique collisions.
-  - **Leave a household** to disconnect this account from the shared family space while safely preserving household records for remaining caregivers.
+  - **Leave a household (with confirmation):** Leaving always prompts for explicit confirmation (`role="alertdialog"`). When other caregivers remain, the confirmation notes you will disconnect while preserving household data for them. When you are the **sole member**, the confirmation explicitly warns that leaving permanently deletes the cloud household and its synced records (while keeping offline data on your device).
   - **Realtime sync:** Updates to children, routines, custom icons, tombstones, and active live timer sessions propagate automatically across connected household devices via Supabase Realtime subscriptions.
   - **Cloud identity normalization:** All Supabase upserts normalize `householdId` to the active household and coerce non-UUID `createdByUserId` values (such as `"local_user"` or legacy Android Firebase UIDs) to the authenticated Supabase user UUID.
 - **In-app account deletion:** Caregivers can permanently delete their cloud account data inside **Parents Corner → Family Sync & Backups** using the `delete_my_account_data` RPC. If you are the last member of a household, that household and its cloud rows are deleted; if other caregivers remain, only your membership and profile are removed. Local device data is clearly explained before confirmation.
@@ -40,12 +41,12 @@ When you choose to connect a **Supabase** household account, **non-destructive c
 ### 3. Non-Destructive Sync Merging (`NonDestructiveSyncMerger`)
 When local vault state merges with an incoming cloud snapshot, Rootines follows four calm safety rules so families never lose progress:
 
-1. **Missing-item preservation:** If a routine, child profile, or custom icon exists locally and is missing from a cloud snapshot (because of partial sync, offline creation, or a stale cache), Rootines **keeps the local item** instead of deleting it.
+1. **Missing-item preservation & per-entity error isolation:** If a routine, child profile, or custom icon exists locally and is missing from a cloud snapshot (because of partial sync, offline creation, or a stale cache), Rootines **keeps the local item** instead of deleting it. Individual upsert or tombstone errors during sync are isolated per entity so one rejected row never blocks pulling remote updates or syncing healthy rows.
 2. **Explicit delete tombstones (`delete_register`):** Deleting a child, routine, or custom icon records an explicit tombstone in `delete_register` (`entity_type`, `entity_id`, `deleted_by_uid`, `deleted_at_epoch_millis`) via the atomic `delete_entity_with_tombstone` RPC (or queues it locally while offline). Only an explicit tombstone removes an item on partner devices or prevents an offline device from resurrecting a deleted item when it reconnects.
-3. **Monotonic star progress with deliberate `progressRevision` overrides:**
-   - During normal routine completions, `progressRevision` stays unchanged and merging uses `max` semantics so an older snapshot can never pull a child's `onTimeCompletions` or `totalCompletions` backward.
+3. **Monotonic star & routine progress with deliberate `progressRevision` overrides:**
+   - During normal routine completions and edits (`updateRoutine`, `updateChild`), merging uses `max` semantics so a stale editor draft, pre-run celebration snapshot, or older cloud snapshot can never pull completion counts or earned stars backward.
    - When a parent deliberately adjusts stars or resets the Growing Tree in **Parents Corner** (or unchecks **"Award Golden Star anyway"** on completion), `progressRevision` strictly increments (`current + 1`). Partner devices and PostgreSQL triggers accept the lower count **only** when `progressRevision` strictly increases, ensuring manual fixes sync everywhere while accidental regressions remain blocked.
-   - Routine completion counts (`onTimeCompletions`, `totalCompletions`) remain strictly monotonic.
+   - Routine completion counts (`onTimeCompletions`, `totalCompletions`, `childOnTimeCounts`, `childTotalCounts`) remain strictly monotonic.
 4. **Live timer clock calibration & conflict-aware publishing (`LiveTimerSyncPolicy`):**
    - Devices calibrate their clock offset against Supabase server time using the read-only `server_now_epoch_millis` RPC on observer start and when calibration is stale on resume.
    - Every live routine run gets a unique `runId` and advances a strictly monotonic `watermarkEpochMillis` alongside `revision`.
@@ -59,16 +60,19 @@ Parents moving from the Android POC—or keeping an offline family backup—can 
   - **Child profiles (`children`):** `id`, `name`, `avatarIconKey`, `colorKey`, `sortOrder`, `onTimeCompletions`, `totalCompletions`, `progressRevision`, and up to 10 `starAdjustmentHistory` entries.
   - **Routines & segments (`routines`):** title, icon, theme key (`sunrise`, `twilight`, `meadow`, `ocean`, `berry`, `sunshine`), `sortOrder`, `oneTime`, `assignedChildIds`, `onTimeCompletions`, `totalCompletions`, `lastCompletedOnTime`, `childOnTimeCounts`, `childTotalCounts`, weekly schedule (`targetTimeEnabled`, `targetHour`, `targetMinute`, `targetDays`), start-time reminders (`startReminderEnabled`, `startReminderMinutesBefore`), and every step segment (including `flexible`, counted-step `flexUnitCount` and `flexUnitSeconds`, `durationSeconds`, `colorKey`, and `soundCue`).
   - **Custom icons (`customIcons`):** up to 100 saved vector drawings (`strokesData` in normalized `0..1` coordinates) **and** uploaded photo icons encoded with the `img_webp:` prefix (`<= 15,500` characters).
-- **Automatic RFC 4122 UUID remapping for legacy IDs:**
+- **Deterministic RFC 4122 UUIDv5 remapping & round-trip safety:**
   - Android POC backups may contain non-UUID identifiers such as `child_*`, `routine_*`, `drw_*`, or Firestore document IDs.
-  - On import, Rootines detects every legacy non-UUID ID, maps it deterministically (within the import batch) to a fresh RFC 4122 UUID, and rewrites **every** cross-reference:
+  - On import, Rootines preserves already-existing local non-untouched IDs (preventing PWA export/re-import duplicates for `child_primary` / `default_*`) and maps unknown legacy non-UUID IDs deterministically via **RFC 4122 UUIDv5** (so importing the same Android v3 backup twice yields identical UUIDs without duplicating entities). Legacy v1/v2 backups omitting `children` keep `"child_primary"` references intact.
+  - Every cross-reference is rewritten consistently:
     - `routine.assignedChildIds`
     - `routine.childOnTimeCounts` keys
     - `routine.childTotalCounts` keys
     - `routine.iconKey` and every `segment.iconKey` (converting both `sketch_<id>` and legacy `custom:<id>` references into `sketch_<uuid>`)
     - `child.avatarIconKey` (converting `sketch_<id>` and `custom:<id>` into `sketch_<uuid>`)
-- **Monotonic progress seeding & safe merging:**
+- **Explicit restore semantics, tombstone revival & monotonic merge:**
   - Imported files save to the IndexedDB Local Vault first so offline imports work and queue cleanly for Supabase.
+  - Explicitly importing a backup or custom icon pack **revives** matching local delete tombstones (and queues clearing cloud tombstones) instead of silently dropping restored routines or icons, and updates routine metadata/segments and custom icon payloads/labels while keeping completion counts strictly monotonic.
+  - When importing real children replaces an untouched default `child_primary` placeholder, Rootines writes an explicit delete tombstone for `child_primary` so cloud sync does not resurrect it.
   - On an empty household, child and routine progress (including `progressRevision`, `onTimeCompletions`, and `totalCompletions`) seeds directly.
   - When importing into a household with existing data, progress merges non-destructively (retaining higher counts unless an imported record carries a strictly higher `progressRevision`) so Supabase monotonic triggers never reject valid imports.
 - **Friendly validation with zero data corruption:**
