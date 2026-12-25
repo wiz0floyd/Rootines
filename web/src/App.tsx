@@ -9,6 +9,7 @@ import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
 import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
 import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
+import { setSwReloadDeferred } from "./pwa/swUpdater";
 import {
   adoptRemoteLiveSession,
   startRoutineRun,
@@ -129,6 +130,13 @@ function RootinesAppContent() {
 
   const hasActiveTimerRef = useRef(false);
   hasActiveTimerRef.current = activeTimerState !== null;
+
+  useEffect(() => {
+    setSwReloadDeferred(view === "timer");
+    return () => {
+      setSwReloadDeferred(false);
+    };
+  }, [view]);
   const requireParentGateRef = useRef(parentSettings.requireParentGate);
   requireParentGateRef.current = parentSettings.requireParentGate;
   const parentGateUnlockedRef = useRef(false);
