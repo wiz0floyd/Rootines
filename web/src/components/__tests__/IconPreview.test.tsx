@@ -5,7 +5,11 @@ import {
   SketchStrokeCodec,
   type CustomSketchIcon
 } from "@rootines/domain";
-import { IconPreview, SKETCH_COLOR_HEX } from "../IconPreview";
+import {
+  IconPreview,
+  SKETCH_COLOR_HEX,
+  hasResolvedCustomIcon
+} from "../IconPreview";
 import { IconPickerModal } from "../IconPickerModal";
 import {
   MAX_IMAGE_ICON_CHARS,
@@ -94,23 +98,81 @@ describe("IconPreview", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("decodes vector sketch_<id> and legacy custom:<id> custom icons onto warm #FFFDF7 paper with 1.45x eraser", () => {
+  it("decodes vector sketch_<id> and legacy custom:<id> custom icons onto 1:1 circular warm #FFFDF7 medallions with 1.45x eraser and no square rect (AC-P1UX2)", () => {
     const { rerender } = render(
       <IconPreview iconKey="sketch_dino_1" customIcons={SAMPLE_CUSTOM_ICONS} size={48} />
     );
     let svg = screen.getByRole("img", { name: "Green Dino" });
     expect(svg.tagName.toLowerCase()).toBe("svg");
     expect(svg).toHaveAttribute("viewBox", "0 0 100 100");
-    expect(svg.querySelector("rect")).toHaveAttribute("fill", "#FFFDF7");
+    expect(svg).toHaveClass("icon-preview-svg", "icon-preview--circle");
+    expect(svg.querySelector("rect")).toBeNull();
+    const paper = svg.querySelector('[data-sketch-paper="true"]');
+    expect(paper?.tagName.toLowerCase()).toBe("circle");
+    expect(paper).toHaveAttribute("fill", "#FFFDF7");
+    expect(svg.querySelector("g")).toBeNull();
     expect(svg.querySelector("path")).toHaveAttribute("stroke", SKETCH_COLOR_HEX.coral);
-    expect(svg.querySelector("circle")).toHaveAttribute("fill", "#FFFDF7");
-    expect(Number(svg.querySelector("circle")?.getAttribute("r"))).toBeCloseTo((4 * 1.45) / 2, 1);
+    const strokeCircles = Array.from(svg.querySelectorAll('circle:not([data-sketch-paper="true"])'));
+    expect(strokeCircles).toHaveLength(1);
+    expect(strokeCircles[0]).toHaveAttribute("fill", "#FFFDF7");
+    expect(Number(strokeCircles[0]?.getAttribute("r"))).toBeCloseTo((4 * 1.45) / 2, 1);
 
     rerender(
       <IconPreview iconKey="custom:legacy_3" customIcons={SAMPLE_CUSTOM_ICONS} size={48} />
     );
     svg = screen.getByRole("img", { name: "Legacy Rocket" });
+    expect(svg.querySelector("rect")).toBeNull();
     expect(svg.querySelector("path")).not.toBeNull();
+  });
+
+  it("supports shape='rounded' full-bleed #FFFDF7 paper cards for Drawing Space and frameless mode for parent circular medallions (AC-P1UX2)", () => {
+    const { rerender } = render(
+      <IconPreview
+        iconKey="sketch_dino_1"
+        customIcons={SAMPLE_CUSTOM_ICONS}
+        size={72}
+        shape="rounded"
+      />
+    );
+    let svg = screen.getByRole("img", { name: "Green Dino" });
+    expect(svg).toHaveClass("icon-preview-svg", "icon-preview--rounded");
+    const rectPaper = svg.querySelector('rect[data-sketch-paper="true"]');
+    expect(rectPaper).toHaveAttribute("fill", "#FFFDF7");
+    expect(rectPaper).not.toHaveAttribute("rx");
+    expect(svg.querySelector("g")).toBeNull();
+
+    rerender(
+      <IconPreview
+        iconKey="sketch_dino_1"
+        customIcons={SAMPLE_CUSTOM_ICONS}
+        size={48}
+        shape="circle"
+        frameless
+      />
+    );
+    svg = screen.getByRole("img", { name: "Green Dino" });
+    expect(svg).toHaveClass("icon-preview-svg", "icon-preview--circle", "icon-preview--frameless");
+    expect(svg.querySelector("rect")).toBeNull();
+
+    rerender(
+      <IconPreview
+        iconKey="sketch_mug_2"
+        customIcons={SAMPLE_CUSTOM_ICONS}
+        size={48}
+        shape="circle"
+        frameless
+      />
+    );
+    const img = screen.getByRole("img", { name: "Cocoa Mug" });
+    expect(img).toHaveClass("icon-preview-img", "icon-preview--circle", "icon-preview--frameless");
+  });
+
+  it("identifies resolved custom icon keys via hasResolvedCustomIcon", () => {
+    expect(hasResolvedCustomIcon("sketch_dino_1", SAMPLE_CUSTOM_ICONS)).toBe(true);
+    expect(hasResolvedCustomIcon("custom:legacy_3", SAMPLE_CUSTOM_ICONS)).toBe(true);
+    expect(hasResolvedCustomIcon("sketch_missing", SAMPLE_CUSTOM_ICONS)).toBe(false);
+    expect(hasResolvedCustomIcon("brush_teeth", SAMPLE_CUSTOM_ICONS)).toBe(false);
+    expect(hasResolvedCustomIcon("emoji_🦕", SAMPLE_CUSTOM_ICONS)).toBe(false);
   });
 
   it("renders native emoji_, tinted emojic_, and pyjamas/pajamas alias icons", () => {
@@ -134,6 +196,7 @@ describe("IconPreview", () => {
     );
     let img = screen.getByRole("img", { name: "Cocoa Mug" });
     expect(img.tagName.toLowerCase()).toBe("img");
+    expect(img).toHaveClass("icon-preview-img", "icon-preview--circle");
     expect(img.getAttribute("src")).toMatch(/^data:image\/webp;base64,/);
 
     rerender(

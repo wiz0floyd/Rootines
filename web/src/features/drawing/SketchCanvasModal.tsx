@@ -480,6 +480,44 @@ export function SketchCanvasModal({
       title={editingIcon ? "Edit Drawing" : "New Drawing"}
       onClose={handleRequestClose}
       testId="sketch-canvas-modal"
+      footer={
+        <div className="modal-footer-stack">
+          {errorMessage && (
+            <div className="inline-alert inline-alert--error" role="alert">
+              {errorMessage}
+            </div>
+          )}
+          <div className="drawing-modal-actions">
+            {editingIcon !== null ? (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void handleSave(true)}
+                disabled={isSaving}
+              >
+                Save as Copy
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleRequestClose}
+                disabled={isSaving}
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void handleSave(false)}
+              disabled={isSaving}
+            >
+              {isSaving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      }
     >
       {showDiscardConfirm && (
         <div
@@ -532,10 +570,10 @@ export function SketchCanvasModal({
       </div>
 
       <p id={canvasHintId} className="form-hint">
-        Draw inside the square using touch, mouse, or pen. Use Undo, Redo, or Clear below.
+        Draw inside the circle using touch, mouse, or pen. Use Undo, Redo, or Clear below.
       </p>
 
-      <div ref={canvasWrapRef} className="sketch-canvas-wrap">
+      <div ref={canvasWrapRef} className="sketch-canvas-wrap" data-canvas-shape="circle">
         <canvas
           ref={canvasRef}
           className="sketch-canvas"
@@ -551,12 +589,6 @@ export function SketchCanvasModal({
       <p className="sketch-stroke-count">
         Strokes: {strokes.length} / {SketchStrokeCodec.MAX_STROKES}
       </p>
-
-      {errorMessage && (
-        <div className="inline-alert inline-alert--error" role="alert">
-          {errorMessage}
-        </div>
-      )}
 
       <div className="sketch-actions" role="group" aria-label="Canvas actions">
         <button
@@ -583,24 +615,6 @@ export function SketchCanvasModal({
         >
           Clear
         </button>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => void handleSave(false)}
-          disabled={isSaving}
-        >
-          {isSaving ? "Saving…" : "Save"}
-        </button>
-        {editingIcon !== null && (
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void handleSave(true)}
-            disabled={isSaving}
-          >
-            Save as Copy
-          </button>
-        )}
       </div>
 
       <div>

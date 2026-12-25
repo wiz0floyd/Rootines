@@ -796,5 +796,96 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     await user.click(within(deadlineSheet).getByRole("button", { name: /run without clock goal/i }));
     expect(onStartRoutine).toHaveBeenCalledWith(sharedRoutine, null);
   });
+
+  it("renders custom vector and photo routine icons as seamless frameless circular warm-paper medallions without square insets (AC-P1UX2)", async () => {
+    const vectorIcon: CustomSketchIcon = {
+      id: "dino_medallion",
+      householdId: "local_household",
+      createdByUserId: "local_user",
+      label: "Dino",
+      iconType: "vector",
+      strokesData: SketchStrokeCodec.encode([
+        {
+          colorKey: "mint",
+          widthCode: "m",
+          points: [
+            { x: 0.2, y: 0.2 },
+            { x: 0.8, y: 0.8 }
+          ]
+        }
+      ])
+    };
+    const photoIcon: CustomSketchIcon = {
+      id: "photo_medallion",
+      householdId: "local_household",
+      createdByUserId: "local_user",
+      label: "Teddy",
+      iconType: "photo",
+      strokesData: "img_webp:UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="
+    };
+
+    const dailyVectorRoutine: Routine = {
+      ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+      id: "routine_custom_vector",
+      title: "Dino Morning",
+      iconKey: "sketch_dino_medallion",
+      oneTime: false
+    };
+    const oneTimePhotoRoutine: Routine = {
+      ...DefaultRoutines.bedtimeRoutine("local_household", "local_user"),
+      id: "routine_custom_photo",
+      title: "Teddy Adventure",
+      iconKey: "sketch_photo_medallion",
+      oneTime: true
+    };
+    const builtinRoutine: Routine = {
+      ...DefaultRoutines.bedtimeRoutine("local_household", "local_user"),
+      id: "routine_builtin",
+      title: "Plain Bedtime",
+      iconKey: "bedtime",
+      oneTime: false
+    };
+
+    await seedVault({
+      routines: [dailyVectorRoutine, builtinRoutine, oneTimePhotoRoutine],
+      customIcons: [vectorIcon, photoIcon]
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onResumeLiveSession={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const vectorHeading = await screen.findByRole("heading", { name: "Dino Morning" });
+    const vectorCard = vectorHeading.closest("article")!;
+    const vectorFrame = vectorCard.querySelector(".home-routine-icon-frame")!;
+    expect(vectorFrame).toHaveClass("home-routine-icon-frame--custom");
+    const vectorSvg = vectorFrame.querySelector("svg.icon-preview-svg")!;
+    expect(vectorSvg).toHaveClass("icon-preview--circle", "icon-preview--frameless");
+    expect(vectorSvg.querySelector("rect")).toBeNull();
+    expect(vectorSvg.querySelector('circle[data-sketch-paper="true"]')).toHaveAttribute(
+      "fill",
+      "#FFFDF7"
+    );
+
+    const photoHeading = screen.getByRole("heading", { name: "Teddy Adventure" });
+    const photoCard = photoHeading.closest("article")!;
+    const photoFrame = photoCard.querySelector(".home-routine-icon-frame")!;
+    expect(photoFrame).toHaveClass("home-routine-icon-frame--custom");
+    const photoImg = photoFrame.querySelector("img.icon-preview-img")!;
+    expect(photoImg).toHaveClass("icon-preview--circle", "icon-preview--frameless");
+
+    const builtinHeading = screen.getByRole("heading", { name: "Plain Bedtime" });
+    const builtinCard = builtinHeading.closest("article")!;
+    const builtinFrame = builtinCard.querySelector(".home-routine-icon-frame")!;
+    expect(builtinFrame).not.toHaveClass("home-routine-icon-frame--custom");
+  });
 });
 

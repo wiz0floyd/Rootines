@@ -8,7 +8,7 @@ import {
   type Routine
 } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
-import { IconPreview } from "../../components/IconPreview";
+import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
 import { SortableList } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
@@ -400,6 +400,8 @@ export function HomeScreen({
               const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
               const stepWord = routine.segments.length === 1 ? "step" : "steps";
+              const routineIconKey = resolvedRoutineIconKey(routine);
+              const isCustomRoutineIcon = hasResolvedCustomIcon(routineIconKey, customIcons);
 
               return (
                 <article
@@ -408,11 +410,14 @@ export function HomeScreen({
                 >
                   <div className="home-routine-top">
                     <div className="home-routine-info">
-                      <span className="home-routine-icon-frame">
+                      <span
+                        className={`home-routine-icon-frame ${isCustomRoutineIcon ? "home-routine-icon-frame--custom" : ""}`.trim()}
+                      >
                         <IconPreview
-                          iconKey={resolvedRoutineIconKey(routine)}
+                          iconKey={routineIconKey}
                           customIcons={customIcons}
-                          size={34}
+                          size={isCustomRoutineIcon ? 48 : 34}
+                          frameless={isCustomRoutineIcon}
                           decorative
                         />
                       </span>
@@ -489,6 +494,8 @@ export function HomeScreen({
               const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
               const stepWord = routine.segments.length === 1 ? "step" : "steps";
+              const routineIconKey = resolvedRoutineIconKey(routine);
+              const isCustomRoutineIcon = hasResolvedCustomIcon(routineIconKey, customIcons);
 
               return (
                 <li key={routine.id}>
@@ -498,11 +505,14 @@ export function HomeScreen({
                   >
                     <div className="home-routine-top">
                       <div className="home-routine-info">
-                        <span className="home-routine-icon-frame">
+                        <span
+                          className={`home-routine-icon-frame ${isCustomRoutineIcon ? "home-routine-icon-frame--custom" : ""}`.trim()}
+                        >
                           <IconPreview
-                            iconKey={resolvedRoutineIconKey(routine)}
+                            iconKey={routineIconKey}
                             customIcons={customIcons}
-                            size={34}
+                            size={isCustomRoutineIcon ? 48 : 34}
+                            frameless={isCustomRoutineIcon}
                             decorative
                           />
                         </span>

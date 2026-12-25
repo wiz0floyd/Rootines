@@ -44,6 +44,25 @@ export interface IconPreviewProps {
   size?: number;
   label?: string;
   decorative?: boolean;
+  /**
+   * Presentation shape for custom icons (vector drawings & uploaded photos):
+   * - "circle" (default): circular warm-paper (#FFFDF7) medallion matching Android POC badges
+   * - "rounded": rounded-square warm-paper (#FFFDF7) sketchbook preview for Drawing Space cards
+   */
+  shape?: "circle" | "rounded";
+  /**
+   * Omits the outer border on custom icons when hosted inside an already-bordered medallion frame.
+   */
+  frameless?: boolean;
+}
+
+export function hasResolvedCustomIcon(
+  iconKey: string,
+  customIcons: readonly CustomSketchIcon[] = []
+): boolean {
+  const customId = extractCustomIconId(iconKey);
+  if (!customId) return false;
+  return customIcons.some((item) => item.id === customId);
 }
 
 export function getPhotoIconDataUri(raw?: string | null): string | null {
@@ -77,7 +96,9 @@ export function IconPreview({
   customIcons = [],
   size = 40,
   label,
-  decorative = false
+  decorative = false,
+  shape = "circle",
+  frameless = false
 }: IconPreviewProps) {
   const customId = extractCustomIconId(iconKey);
   const customIcon = customId
@@ -87,6 +108,8 @@ export function IconPreview({
   if (customIcon) {
     const resolvedLabel = label ?? customIcon.label;
     const photoUri = getPhotoIconDataUri(customIcon.strokesData);
+    const shapeClass = shape === "rounded" ? "icon-preview--rounded" : "icon-preview--circle";
+    const framelessClass = frameless ? " icon-preview--frameless" : "";
 
     if (photoUri) {
       return (
@@ -94,7 +117,7 @@ export function IconPreview({
           src={photoUri}
           width={size}
           height={size}
-          className="icon-preview icon-preview-img"
+          className={`icon-preview icon-preview-img ${shapeClass}${framelessClass}`}
           alt={decorative ? "" : resolvedLabel}
           aria-hidden={decorative ? "true" : undefined}
         />
@@ -102,55 +125,74 @@ export function IconPreview({
     }
 
     const strokes = SketchStrokeCodec.decode(customIcon.strokesData ?? "");
+    const renderedStrokes = strokes.map((stroke, idx) => {
+      const color = resolveSvgStrokeColor(stroke.colorKey);
+      const baseWidth = STROKE_WIDTH_MAP[stroke.widthCode] ?? STROKE_WIDTH_MAP.m;
+      const strokeWidth =
+        stroke.colorKey === "eraser"
+          ? Number((baseWidth * ERASER_WIDTH_MULTIPLIER).toFixed(2))
+          : baseWidth;
+      const first = stroke.points[0];
+      if (!first) return null;
+      if (stroke.points.length === 1) {
+        return (
+          <circle
+            key={idx}
+            cx={(first.x * 100).toFixed(1)}
+            cy={(first.y * 100).toFixed(1)}
+            r={(strokeWidth / 2).toFixed(1)}
+            fill={color}
+          />
+        );
+      }
+      const d = stroke.points
+        .map(
+          (pt, pIdx) =>
+            `${pIdx === 0 ? "M" : "L"}${(pt.x * 100).toFixed(1)} ${(pt.y * 100).toFixed(1)}`
+        )
+        .join(" ");
+      return (
+        <path
+          key={idx}
+          d={d}
+          fill="none"
+          stroke={color}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+    });
+
     return (
       <svg
         viewBox="0 0 100 100"
         width={size}
         height={size}
-        className="icon-preview icon-preview-svg"
+        className={`icon-preview icon-preview-svg ${shapeClass}${framelessClass}`}
         role={decorative ? undefined : "img"}
         aria-label={decorative ? undefined : resolvedLabel}
         aria-hidden={decorative ? "true" : undefined}
       >
-        <rect x="0" y="0" width="100" height="100" rx="18" fill={SKETCH_PAPER_HEX} />
-        {strokes.map((stroke, idx) => {
-          const color = resolveSvgStrokeColor(stroke.colorKey);
-          const baseWidth = STROKE_WIDTH_MAP[stroke.widthCode] ?? STROKE_WIDTH_MAP.m;
-          const strokeWidth =
-            stroke.colorKey === "eraser"
-              ? Number((baseWidth * ERASER_WIDTH_MULTIPLIER).toFixed(2))
-              : baseWidth;
-          const first = stroke.points[0];
-          if (!first) return null;
-          if (stroke.points.length === 1) {
-            return (
-              <circle
-                key={idx}
-                cx={(first.x * 100).toFixed(1)}
-                cy={(first.y * 100).toFixed(1)}
-                r={(strokeWidth / 2).toFixed(1)}
-                fill={color}
-              />
-            );
-          }
-          const d = stroke.points
-            .map(
-              (pt, pIdx) =>
-                `${pIdx === 0 ? "M" : "L"}${(pt.x * 100).toFixed(1)} ${(pt.y * 100).toFixed(1)}`
-            )
-            .join(" ");
-          return (
-            <path
-              key={idx}
-              d={d}
-              fill="none"
-              stroke={color}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          );
-        })}
+        {shape === "rounded" ? (
+          <rect
+            x="0"
+            y="0"
+            width="100"
+            height="100"
+            fill={SKETCH_PAPER_HEX}
+            data-sketch-paper="true"
+          />
+        ) : (
+          <circle
+            cx="50"
+            cy="50"
+            r="50"
+            fill={SKETCH_PAPER_HEX}
+            data-sketch-paper="true"
+          />
+        )}
+        {renderedStrokes}
       </svg>
     );
   }

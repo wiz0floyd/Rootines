@@ -34,9 +34,40 @@ async function assertWcagAndTargets(page: Page, scopeLabel: string) {
       return rect.width > 0 && rect.height > 0;
     });
 
+    const getVisibleRect = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      let left = r.left;
+      let top = r.top;
+      let right = r.right;
+      let bottom = r.bottom;
+      let parent = el.parentElement;
+      while (parent && parent !== document.documentElement) {
+        const ps = window.getComputedStyle(parent);
+        const clips =
+          ps.overflowY === "auto" ||
+          ps.overflowY === "scroll" ||
+          ps.overflowY === "hidden" ||
+          ps.overflowY === "clip" ||
+          ps.overflowX === "auto" ||
+          ps.overflowX === "scroll" ||
+          ps.overflowX === "hidden" ||
+          ps.overflowX === "clip";
+        if (clips) {
+          const pr = parent.getBoundingClientRect();
+          left = Math.max(left, pr.left);
+          top = Math.max(top, pr.top);
+          right = Math.min(right, pr.right);
+          bottom = Math.min(bottom, pr.bottom);
+        }
+        parent = parent.parentElement;
+      }
+      return { left, top, right, bottom };
+    };
+
     const tooSmall: Array<{ label: string; width: number; height: number }> = [];
     const rects = interactive.map((el) => {
       const r = el.getBoundingClientRect();
+      const vis = getVisibleRect(el);
       const label =
         el.getAttribute("aria-label") ||
         el.textContent?.trim().slice(0, 48) ||
@@ -48,7 +79,7 @@ async function assertWcagAndTargets(page: Page, scopeLabel: string) {
           height: Math.round(r.height * 10) / 10
         });
       }
-      return { el, label, r };
+      return { el, label, vis };
     });
 
     const overlaps: Array<{ a: string; b: string }> = [];
@@ -57,8 +88,10 @@ async function assertWcagAndTargets(page: Page, scopeLabel: string) {
         const a = rects[i]!;
         const b = rects[j]!;
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-        const xOverlap = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-        const yOverlap = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (a.vis.right <= a.vis.left || a.vis.bottom <= a.vis.top) continue;
+        if (b.vis.right <= b.vis.left || b.vis.bottom <= b.vis.top) continue;
+        const xOverlap = Math.min(a.vis.right, b.vis.right) - Math.max(a.vis.left, b.vis.left);
+        const yOverlap = Math.min(a.vis.bottom, b.vis.bottom) - Math.max(a.vis.top, b.vis.top);
         if (xOverlap > 1 && yOverlap > 1) {
           overlaps.push({ a: a.label, b: b.label });
         }
@@ -94,6 +127,15 @@ async function solveParentGate(page: Page) {
   }
   const answer = Number(match[1]) + Number(match[2]);
   await modal.getByRole("button", { name: String(answer), exact: true }).click();
+}
+
+async function openParentsCornerFromHome(page: Page) {
+  await page.getByRole("button", { name: /tiny sprout|\d+ ★ earned/i }).click();
+  const progressSheet = page.getByTestId("tree-garden-progress-sheet");
+  await expect(progressSheet).toBeVisible();
+  await progressSheet.getByRole("button", { name: /parents: adjust stars & tools/i }).click();
+  await solveParentGate(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Parents Corner" })).toBeVisible();
 }
 
 test.describe("Phase 1 End-to-End User Flows", () => {
@@ -567,5 +609,304 @@ test.describe("Phase 1 End-to-End User Flows", () => {
       return img.complete && img.naturalWidth > 0;
     });
     expect(imgLoaded).toBe(true);
+  });
+
+  test("Custom vector and photo icons render as seamless circular warm-paper medallions in dark mode without square insets (AC-P1UX2)", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    // Import an Android v3 backup with custom vector (Rocket) and photo (Mini Photo) icons
+    await openParentsCornerFromHome(page);
+    const backupPayload = {
+      app: "Rootines",
+      version: 3,
+      exportedAtMillis: 1700000000000,
+      children: [],
+      routines: [
+        {
+          id: "r_dark_vector",
+          title: "Rocket Dark Test",
+          iconKey: "sketch_drw_rocket",
+          themeKey: "twilight",
+          oneTime: false,
+          sortOrder: 0,
+          segments: [
+            {
+              segmentId: "s_1",
+              title: "Brush",
+              durationSeconds: 120,
+              iconKey: "sketch_drw_rocket",
+              colorKey: "sky"
+            }
+          ]
+        },
+        {
+          id: "r_dark_photo",
+          title: "Photo Dark Test",
+          iconKey: "sketch_img_photo",
+          themeKey: "meadow",
+          oneTime: true,
+          sortOrder: 1,
+          segments: [
+            {
+              segmentId: "s_2",
+              title: "Pack",
+              durationSeconds: 120,
+              iconKey: "sketch_img_photo",
+              colorKey: "mint"
+            }
+          ]
+        }
+      ],
+      customIcons: [
+        {
+          id: "drw_rocket",
+          label: "Rocket",
+          strokesData: "coral|m|0.200,0.800;0.500,0.200;0.800,0.800"
+        },
+        {
+          id: "img_photo",
+          label: "Mini Photo",
+          strokesData: SAMPLE_TINY_WEBP_DATA
+        }
+      ]
+    };
+
+    const fileInput = page.getByTestId("backup-file-input");
+    await fileInput.setInputFiles({
+      name: "dark-mode-custom-icons.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(backupPayload), "utf-8")
+    });
+    const backupSection = page.getByRole("region", { name: /backup & restore/i });
+    await expect(backupSection.getByRole("status")).toContainText(/2 routines/i);
+
+    // Switch to Bedtime Dark theme and return to Home
+    await page.getByRole("button", { name: /bedtime dark/i }).click();
+    await page.getByRole("button", { name: "Back to Home" }).click();
+    await waitForHomeHydrated(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "bedtime-dark");
+
+    // Verify vector routine card medallion has circular #FFFDF7 paper, zero <rect>, and no square inset/inner border
+    const vectorCard = page.locator("article.home-routine-card", { hasText: "Rocket Dark Test" });
+    await expect(vectorCard).toBeVisible();
+    const vectorMetrics = await vectorCard.evaluate((card) => {
+      const frame = card.querySelector<HTMLElement>(".home-routine-icon-frame")!;
+      const svg = frame.querySelector<SVGSVGElement>("svg.icon-preview-svg")!;
+      const frameStyle = window.getComputedStyle(frame);
+      const svgStyle = window.getComputedStyle(svg);
+      const frameRect = frame.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const borderWidth = parseFloat(frameStyle.borderTopWidth) || 0;
+      const innerDiameter = frameRect.width - borderWidth * 2;
+      return {
+        hasCustomClass: frame.classList.contains("home-routine-icon-frame--custom"),
+        frameBg: frameStyle.backgroundColor,
+        frameOverflow: frameStyle.overflow,
+        frameRadius: frameStyle.borderTopLeftRadius,
+        svgBorderWidth: svgStyle.borderTopWidth,
+        svgRadius: svgStyle.borderTopLeftRadius,
+        rectCount: svg.querySelectorAll("rect").length,
+        fillRatio: svgRect.width / innerDiameter
+      };
+    });
+    expect(vectorMetrics.hasCustomClass).toBe(true);
+    expect(vectorMetrics.frameBg).toBe("rgb(255, 253, 247)");
+    expect(vectorMetrics.frameOverflow).toBe("hidden");
+    expect(vectorMetrics.svgBorderWidth).toBe("0px");
+    expect(vectorMetrics.rectCount).toBe(0);
+    expect(vectorMetrics.fillRatio).toBeGreaterThanOrEqual(0.95);
+
+    // Verify photo routine card medallion fills the circle edge-to-edge with zero square inset
+    const photoCard = page.locator("article.home-routine-card", { hasText: "Photo Dark Test" });
+    await expect(photoCard).toBeVisible();
+    const photoMetrics = await photoCard.evaluate((card) => {
+      const frame = card.querySelector<HTMLElement>(".home-routine-icon-frame")!;
+      const img = frame.querySelector<HTMLImageElement>("img.icon-preview-img")!;
+      const frameStyle = window.getComputedStyle(frame);
+      const imgStyle = window.getComputedStyle(img);
+      const frameRect = frame.getBoundingClientRect();
+      const imgRect = img.getBoundingClientRect();
+      const borderWidth = parseFloat(frameStyle.borderTopWidth) || 0;
+      const innerDiameter = frameRect.width - borderWidth * 2;
+      return {
+        hasCustomClass: frame.classList.contains("home-routine-icon-frame--custom"),
+        frameBg: frameStyle.backgroundColor,
+        imgBorderWidth: imgStyle.borderTopWidth,
+        imgRadiusRaw: imgStyle.borderTopLeftRadius,
+        imgWidth: imgRect.width,
+        fillRatio: imgRect.width / innerDiameter
+      };
+    });
+    expect(photoMetrics.hasCustomClass).toBe(true);
+    expect(photoMetrics.frameBg).toBe("rgb(255, 253, 247)");
+    expect(photoMetrics.imgBorderWidth).toBe("0px");
+    expect(
+      photoMetrics.imgRadiusRaw === "50%" ||
+        parseFloat(photoMetrics.imgRadiusRaw) >= photoMetrics.imgWidth / 2 - 1
+    ).toBe(true);
+    expect(photoMetrics.fillRatio).toBeGreaterThanOrEqual(0.95);
+
+    await assertWcagAndTargets(page, "Home Bedtime Dark with custom icons");
+
+    // Verify Active Timer renders custom vector icon as a circular warm-paper medallion too
+    await vectorCard.getByRole("button", { name: "Start Rocket Dark Test" }).click();
+    await expect(page.getByTestId("timer-clock")).toBeVisible();
+    const timerHeroSvgMetrics = await page
+      .locator(".timer-step-identity svg.icon-preview-svg")
+      .evaluate((svg) => {
+        const style = window.getComputedStyle(svg);
+        const rect = svg.getBoundingClientRect();
+        return {
+          rectCount: svg.querySelectorAll("rect").length,
+          bg: style.backgroundColor,
+          radiusRaw: style.borderTopLeftRadius,
+          halfWidth: rect.width / 2
+        };
+      });
+    expect(timerHeroSvgMetrics.rectCount).toBe(0);
+    expect(timerHeroSvgMetrics.bg).toBe("rgb(255, 253, 247)");
+    expect(
+      timerHeroSvgMetrics.radiusRaw === "50%" ||
+        parseFloat(timerHeroSvgMetrics.radiusRaw) >= timerHeroSvgMetrics.halfWidth - 1
+    ).toBe(true);
+
+    await assertWcagAndTargets(page, "Active Timer Bedtime Dark with custom icon");
+
+    // Return to Home -> Drawing Space and verify circular gallery previews AND matching circular drawing canvas
+    await page.getByRole("button", { name: /^minimize$/i }).click();
+    await waitForHomeHydrated(page);
+    await page.getByRole("button", { name: /drawing space/i }).click();
+
+    const gallery = page.getByRole("list", { name: "Saved drawings and photos" });
+    const galleryRocketSvg = gallery
+      .getByRole("button", { name: /^Rocket/ })
+      .locator("svg.icon-preview-svg");
+    await expect(galleryRocketSvg).toBeVisible();
+    const gallerySvgMetrics = await galleryRocketSvg.evaluate((svg) => {
+      const style = window.getComputedStyle(svg);
+      const rect = svg.getBoundingClientRect();
+      return {
+        rectCount: svg.querySelectorAll("rect").length,
+        bg: style.backgroundColor,
+        radiusRaw: style.borderTopLeftRadius,
+        halfWidth: rect.width / 2
+      };
+    });
+    expect(gallerySvgMetrics.rectCount).toBe(0);
+    expect(gallerySvgMetrics.bg).toBe("rgb(255, 253, 247)");
+    expect(
+      gallerySvgMetrics.radiusRaw === "50%" ||
+        parseFloat(gallerySvgMetrics.radiusRaw) >= gallerySvgMetrics.halfWidth - 1
+    ).toBe(true);
+
+    // Open Rocket in the drawing canvas and confirm the canvas itself is a warm-paper circle
+    await gallery.getByRole("button", { name: /^Rocket/ }).click();
+    const canvasModal = page.getByTestId("sketch-canvas-modal");
+    await expect(canvasModal).toBeVisible();
+    await expect(canvasModal.getByText(/draw inside the circle/i)).toBeVisible();
+
+    const canvasMetrics = await canvasModal
+      .locator(".sketch-canvas-wrap")
+      .evaluate((wrap) => {
+        const style = window.getComputedStyle(wrap);
+        const rect = wrap.getBoundingClientRect();
+        return {
+          shapeAttr: wrap.getAttribute("data-canvas-shape"),
+          bg: style.backgroundColor,
+          overflow: style.overflow,
+          radiusRaw: style.borderTopLeftRadius,
+          width: rect.width,
+          height: rect.height
+        };
+      });
+    expect(canvasMetrics.shapeAttr).toBe("circle");
+    expect(canvasMetrics.bg).toBe("rgb(255, 253, 247)");
+    expect(canvasMetrics.overflow).toBe("hidden");
+    expect(Math.abs(canvasMetrics.width - canvasMetrics.height)).toBeLessThanOrEqual(1);
+    expect(
+      canvasMetrics.radiusRaw === "50%" ||
+        parseFloat(canvasMetrics.radiusRaw) >= canvasMetrics.width / 2 - 1
+    ).toBe(true);
+
+    await assertWcagAndTargets(page, "Circular Drawing Canvas in Bedtime Dark");
+
+    // Verify Save button in SketchCanvasModal is immediately visible in viewport without scrolling (AC-P1UX3)
+    const canvasSaveInViewport = await canvasModal
+      .locator(".modal-footer")
+      .getByRole("button", { name: /^save$/i })
+      .evaluate((btn) => {
+        const r = btn.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, viewportHeight: window.innerHeight };
+      });
+    expect(canvasSaveInViewport.top).toBeGreaterThanOrEqual(0);
+    expect(canvasSaveInViewport.bottom).toBeLessThanOrEqual(canvasSaveInViewport.viewportHeight);
+  });
+
+  test("Pinned modal Save footer stays immediately visible without scrolling on long routines and New Drawing on 360x800 (AC-P1UX3)", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    // Open Morning Preschool in Routine Editor and add extra steps so the task list is very long
+    await page.getByRole("button", { name: "Edit Morning Preschool" }).click();
+    const editor = page.getByTestId("routine-editor-sheet");
+    await expect(editor).toBeVisible();
+
+    const addStepBtn = editor.getByRole("button", { name: /\+ add step/i });
+    for (let i = 0; i < 4; i++) {
+      await addStepBtn.click();
+    }
+
+    // Scroll modal body back to very top and confirm Save Routine is STILL visible inside viewport without scrolling
+    const editorMetrics = await editor.evaluate((dialog) => {
+      const body = dialog.querySelector<HTMLElement>(".modal-body")!;
+      body.scrollTop = 0;
+      const bodyStyle = window.getComputedStyle(body);
+      const saveBtn = dialog.querySelector<HTMLElement>('.modal-footer button[type="submit"]')!;
+      const saveRect = saveBtn.getBoundingClientRect();
+      return {
+        bodyOverflowY: bodyStyle.overflowY,
+        bodyScrollable: body.scrollHeight > body.clientHeight,
+        saveTop: saveRect.top,
+        saveBottom: saveRect.bottom,
+        viewportHeight: window.innerHeight
+      };
+    });
+    expect(editorMetrics.bodyOverflowY).toBe("auto");
+    expect(editorMetrics.bodyScrollable).toBe(true);
+    expect(editorMetrics.saveTop).toBeGreaterThanOrEqual(0);
+    expect(editorMetrics.saveBottom).toBeLessThanOrEqual(editorMetrics.viewportHeight);
+
+    await assertWcagAndTargets(page, "Long Routine Editor with pinned Save footer on 360x800");
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    await expect(editor).toBeHidden();
+
+    // Also open New Drawing in Drawing Space and verify Save is immediately inside viewport without scrolling
+    await page.getByRole("button", { name: /drawing space/i }).click();
+    await page.getByRole("button", { name: /new drawing/i }).click();
+    const sketchDialog = page.getByTestId("sketch-canvas-modal");
+    await expect(sketchDialog).toBeVisible();
+
+    const sketchSaveMetrics = await sketchDialog.evaluate((dialog) => {
+      const saveBtn = dialog.querySelector<HTMLElement>(".modal-footer .primary-button")!;
+      const saveRect = saveBtn.getBoundingClientRect();
+      return {
+        saveText: saveBtn.textContent?.trim(),
+        saveTop: saveRect.top,
+        saveBottom: saveRect.bottom,
+        viewportHeight: window.innerHeight
+      };
+    });
+    expect(sketchSaveMetrics.saveText).toBe("Save");
+    expect(sketchSaveMetrics.saveTop).toBeGreaterThanOrEqual(0);
+    expect(sketchSaveMetrics.saveBottom).toBeLessThanOrEqual(sketchSaveMetrics.viewportHeight);
+
+    await assertWcagAndTargets(page, "New Drawing with pinned Save footer on 360x800");
   });
 });

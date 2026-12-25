@@ -569,16 +569,28 @@ select:focus-visible,
 .icon-preview-img {
   display: block;
   object-fit: cover;
-  border-radius: 0.5rem;
   max-width: 100%;
+  background-color: #fffdf7;
+  border: 1.5px solid var(--color-card-border);
 }
 
 .icon-preview-svg {
   display: block;
   max-width: 100%;
-  border-radius: 0.5rem;
-  border: 1px solid var(--color-card-border);
-  background-color: var(--color-card);
+  border: 1.5px solid var(--color-card-border);
+  background-color: #fffdf7;
+}
+
+.icon-preview--circle {
+  border-radius: 50%;
+}
+
+.icon-preview--rounded {
+  border-radius: 0.75rem;
+}
+
+.icon-preview--frameless {
+  border: none;
 }
 
 .icon-preview-glyph {
@@ -614,8 +626,7 @@ select:focus-visible,
   max-height: 90dvh;
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
-  padding: 1.0625rem;
+  padding: 0;
   border-radius: var(--sketch-radius-card);
   border: 2.5px solid var(--color-card-border);
   background-color: var(--color-card);
@@ -628,19 +639,18 @@ select:focus-visible,
     inset 0 0 0 1.5px var(--sketch-echo),
     4px 6px 0 var(--sketch-shadow);
   color: var(--color-ink);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
+  overflow: hidden;
   min-width: 0;
 }
 
 .modal-header {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding-bottom: 0.5rem;
+  padding: 0.875rem 1.0625rem 0.625rem;
   border-bottom: 2px dashed var(--color-card-border);
 }
 
@@ -662,21 +672,41 @@ select:focus-visible,
 }
 
 .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
+  padding: 0.875rem 1.0625rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   min-width: 0;
   max-width: 100%;
 }
 
+.modal-body > * {
+  flex-shrink: 0;
+}
+
 .modal-footer {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 0.625rem;
-  padding-top: 0.5rem;
+  padding: 0.625rem 1.0625rem 0.875rem;
   border-top: 2px dashed var(--color-card-border);
+}
+
+.modal-footer-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* IconPickerModal */

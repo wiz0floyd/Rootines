@@ -368,6 +368,20 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.home-routine-icon-frame--custom {
+  background-color: #fffdf7;
+  box-shadow: 2px 2.5px 0 var(--sketch-shadow-sm);
+}
+
+.home-routine-icon-frame--custom .icon-preview-img,
+.home-routine-icon-frame--custom .icon-preview-svg {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 50%;
 }
 
 .home-routine-text {

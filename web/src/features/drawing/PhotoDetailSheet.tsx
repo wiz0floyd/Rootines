@@ -75,6 +75,25 @@ export function PhotoDetailSheet({
       title={icon.label}
       onClose={onClose}
       testId="photo-detail-sheet"
+      footer={
+        <div className="modal-footer-stack">
+          {errorMessage && (
+            <div className="inline-alert inline-alert--error" role="alert">
+              {errorMessage}
+            </div>
+          )}
+          <div className="drawing-modal-actions">
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void handleRenameSubmit()}
+              disabled={isSaving}
+            >
+              {isSaving ? "Saving…" : "Save Name"}
+            </button>
+          </div>
+        </div>
+      }
     >
       <div className="photo-detail-preview">
         <IconPreview
@@ -105,12 +124,6 @@ export function PhotoDetailSheet({
         />
       </div>
 
-      {errorMessage && (
-        <div className="inline-alert inline-alert--error" role="alert">
-          {errorMessage}
-        </div>
-      )}
-
       {statusMessage && (
         <div className="inline-alert inline-alert--success" role="status">
           {statusMessage}
@@ -118,14 +131,6 @@ export function PhotoDetailSheet({
       )}
 
       <div className="photo-detail-actions">
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => void handleRenameSubmit()}
-          disabled={isSaving}
-        >
-          {isSaving ? "Saving…" : "Save Name"}
-        </button>
         <button
           type="button"
           className="secondary-button"

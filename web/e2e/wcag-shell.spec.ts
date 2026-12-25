@@ -22,9 +22,40 @@ async function assertTouchTargetsAndNoOverlap(page: Page, scopeLabel: string) {
       return rect.width > 0 && rect.height > 0;
     });
 
+    const getVisibleRect = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      let left = r.left;
+      let top = r.top;
+      let right = r.right;
+      let bottom = r.bottom;
+      let parent = el.parentElement;
+      while (parent && parent !== document.documentElement) {
+        const ps = window.getComputedStyle(parent);
+        const clips =
+          ps.overflowY === "auto" ||
+          ps.overflowY === "scroll" ||
+          ps.overflowY === "hidden" ||
+          ps.overflowY === "clip" ||
+          ps.overflowX === "auto" ||
+          ps.overflowX === "scroll" ||
+          ps.overflowX === "hidden" ||
+          ps.overflowX === "clip";
+        if (clips) {
+          const pr = parent.getBoundingClientRect();
+          left = Math.max(left, pr.left);
+          top = Math.max(top, pr.top);
+          right = Math.min(right, pr.right);
+          bottom = Math.min(bottom, pr.bottom);
+        }
+        parent = parent.parentElement;
+      }
+      return { left, top, right, bottom };
+    };
+
     const tooSmall: Array<{ label: string; width: number; height: number }> = [];
     const rects = interactive.map((el) => {
       const r = el.getBoundingClientRect();
+      const vis = getVisibleRect(el);
       const label =
         el.getAttribute("aria-label") ||
         el.textContent?.trim().slice(0, 48) ||
@@ -37,7 +68,7 @@ async function assertTouchTargetsAndNoOverlap(page: Page, scopeLabel: string) {
           height: Math.round(r.height * 10) / 10
         });
       }
-      return { el, label, r };
+      return { el, label, vis };
     });
 
     const overlaps: Array<{ a: string; b: string }> = [];
@@ -46,8 +77,10 @@ async function assertTouchTargetsAndNoOverlap(page: Page, scopeLabel: string) {
         const a = rects[i]!;
         const b = rects[j]!;
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-        const xOverlap = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-        const yOverlap = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (a.vis.right <= a.vis.left || a.vis.bottom <= a.vis.top) continue;
+        if (b.vis.right <= b.vis.left || b.vis.bottom <= b.vis.top) continue;
+        const xOverlap = Math.min(a.vis.right, b.vis.right) - Math.max(a.vis.left, b.vis.left);
+        const yOverlap = Math.min(a.vis.bottom, b.vis.bottom) - Math.max(a.vis.top, b.vis.top);
         if (xOverlap > 1 && yOverlap > 1) {
           overlaps.push({ a: a.label, b: b.label });
         }

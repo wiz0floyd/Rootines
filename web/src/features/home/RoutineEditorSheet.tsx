@@ -637,23 +637,31 @@ export function RoutineEditorSheet({
         onClose={onClose}
         testId="routine-editor-sheet"
         footer={
-          <div className="editor-footer-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={onClose}
-              disabled={isSaving}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form={formId}
-              className="primary-button"
-              disabled={isSaving}
-            >
-              {isSaving ? "Saving…" : "Save Routine"}
-            </button>
+          <div className="modal-footer-stack">
+            {validationError && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                <span aria-hidden="true">⚠</span>
+                <span>{validationError}</span>
+              </div>
+            )}
+            <div className="editor-footer-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onClose}
+                disabled={isSaving}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form={formId}
+                className="primary-button"
+                disabled={isSaving}
+              >
+                {isSaving ? "Saving…" : "Save Routine"}
+              </button>
+            </div>
           </div>
         }
       >
@@ -666,12 +674,6 @@ export function RoutineEditorSheet({
             void handleSave();
           }}
         >
-          {validationError && (
-            <div className="inline-alert inline-alert--error" role="alert">
-              <span aria-hidden="true">⚠</span>
-              <span>{validationError}</span>
-            </div>
-          )}
 
           {/* Title & Icon */}
           <section className="editor-section" aria-label="Routine details">

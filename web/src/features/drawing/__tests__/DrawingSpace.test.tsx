@@ -512,4 +512,50 @@ describe("DrawingSpaceScreen & SketchCanvasModal", () => {
     firePointer("pointercancel", 1, 40, 40);
     expect(within(dialog).getByText(/strokes: 1 \/ 60/i)).toBeInTheDocument();
   });
+
+  it("uses the same circular medallion shape for the drawing canvas, gallery previews, and photo detail viewer (AC-P1UX2)", async () => {
+    const user = userEvent.setup();
+    await seedVault({
+      customIcons: [
+        makeVectorIcon({ id: VECTOR_ICON_ID, label: "Circle Sun" }),
+        makePhotoIcon({ id: PHOTO_ICON_ID, label: "Circle Teddy" })
+      ]
+    });
+    renderDrawingSpace();
+
+    const sunCard = await screen.findByRole("button", { name: /^circle sun/i });
+    const sunSvg = sunCard.querySelector("svg.icon-preview-svg")!;
+    expect(sunSvg).toHaveClass("icon-preview--circle");
+    expect(sunSvg.querySelector("rect")).toBeNull();
+
+    const teddyCard = screen.getByRole("button", { name: /^circle teddy/i });
+    const teddyImg = teddyCard.querySelector("img.icon-preview-img")!;
+    expect(teddyImg).toHaveClass("icon-preview--circle");
+
+    // Photo Detail viewer also shows circular medallion preview and pins Save Name in modal footer (AC-P1UX3)
+    await user.click(teddyCard);
+    const photoDialog = await screen.findByTestId("photo-detail-sheet");
+    expect(photoDialog.querySelector("img.icon-preview-img")).toHaveClass("icon-preview--circle");
+    const photoFooter = photoDialog.querySelector(".modal-footer");
+    expect(photoFooter).not.toBeNull();
+    expect(
+      within(photoFooter as HTMLElement).getByRole("button", { name: /save name/i })
+    ).toBeInTheDocument();
+    await user.click(within(photoDialog).getByRole("button", { name: /close/i }));
+
+    // Opening the drawing canvas renders a circular warm-paper canvas and pins Save/Save as Copy in modal footer (AC-P1UX3)
+    await user.click(sunCard);
+    const canvasDialog = await screen.findByTestId("sketch-canvas-modal");
+    const canvasWrap = canvasDialog.querySelector(".sketch-canvas-wrap")!;
+    expect(canvasWrap).toHaveAttribute("data-canvas-shape", "circle");
+    expect(within(canvasDialog).getByText(/draw inside the circle/i)).toBeInTheDocument();
+    const canvasFooter = canvasDialog.querySelector(".modal-footer");
+    expect(canvasFooter).not.toBeNull();
+    expect(
+      within(canvasFooter as HTMLElement).getByRole("button", { name: /^save$/i })
+    ).toBeInTheDocument();
+    expect(
+      within(canvasFooter as HTMLElement).getByRole("button", { name: /save as copy/i })
+    ).toBeInTheDocument();
+  });
 });
