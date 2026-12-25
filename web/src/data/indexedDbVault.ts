@@ -226,6 +226,9 @@ export class IndexedDbVault {
               db.close();
               this.dbPromise = null;
             };
+            db.onclose = () => {
+              this.dbPromise = null;
+            };
             resolve(db);
           }
         };
@@ -236,6 +239,17 @@ export class IndexedDbVault {
       }
     });
     return this.dbPromise;
+  }
+
+  private async withIdbRetry<R>(op: (db: IDBDatabase) => Promise<R>): Promise<R> {
+    try {
+      const db = await this.openDb();
+      return await op(db);
+    } catch {
+      this.dbPromise = null;
+      const db = await this.openDb();
+      return await op(db);
+    }
   }
 
   private readFromLocalStorage<T>(key: string): { hit: boolean; value: T | null } {
@@ -278,14 +292,16 @@ export class IndexedDbVault {
   async get<T>(key: VaultKey): Promise<T | null> {
     if (this.getIndexedDbFactory()) {
       try {
-        const db = await this.openDb();
-        const result = await new Promise<T | undefined>((resolve, reject) => {
-          const tx = db.transaction(VAULT_STORE_NAME, "readonly");
-          const store = tx.objectStore(VAULT_STORE_NAME);
-          const req = store.get(key);
-          req.onsuccess = () => resolve(req.result as T | undefined);
-          req.onerror = () => reject(req.error ?? new Error("IndexedDB get failed"));
-        });
+        const result = await this.withIdbRetry(
+          (db) =>
+            new Promise<T | undefined>((resolve, reject) => {
+              const tx = db.transaction(VAULT_STORE_NAME, "readonly");
+              const store = tx.objectStore(VAULT_STORE_NAME);
+              const req = store.get(key);
+              req.onsuccess = () => resolve(req.result as T | undefined);
+              req.onerror = () => reject(req.error ?? new Error("IndexedDB get failed"));
+            })
+        );
         return result === undefined ? null : cloneValue(result);
       } catch {
         // Fall through to localStorage / memory fallback
@@ -307,16 +323,21 @@ export class IndexedDbVault {
   async set<T>(key: VaultKey, value: T): Promise<void> {
     if (this.getIndexedDbFactory()) {
       try {
-        const db = await this.openDb();
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(VAULT_STORE_NAME, "readwrite");
-          const store = tx.objectStore(VAULT_STORE_NAME);
-          const req = store.put(value, key);
-          req.onerror = () => reject(req.error ?? new Error("IndexedDB put failed"));
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-          tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
-        });
+        await this.withIdbRetry(
+          (db) =>
+            new Promise<void>((resolve, reject) => {
+              const tx = db.transaction(VAULT_STORE_NAME, "readwrite");
+              const store = tx.objectStore(VAULT_STORE_NAME);
+              const req = store.put(value, key);
+              req.onerror = () => reject(req.error ?? new Error("IndexedDB put failed"));
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+              tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+            })
+        );
+        // Clear any stale fallback tier copies once IDB succeeds
+        this.removeFromLocalStorage(key);
+        this.memoryStore.delete(key);
         return;
       } catch {
         // Fall through to localStorage / memory fallback
@@ -324,7 +345,9 @@ export class IndexedDbVault {
     }
 
     const storedInLs = this.writeToLocalStorage(key, value);
-    if (!storedInLs) {
+    if (storedInLs) {
+      this.memoryStore.delete(key);
+    } else {
       this.memoryStore.set(key, cloneValue(value));
     }
   }
@@ -332,16 +355,18 @@ export class IndexedDbVault {
   async remove(key: VaultKey): Promise<void> {
     if (this.getIndexedDbFactory()) {
       try {
-        const db = await this.openDb();
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(VAULT_STORE_NAME, "readwrite");
-          const store = tx.objectStore(VAULT_STORE_NAME);
-          const req = store.delete(key);
-          req.onerror = () => reject(req.error ?? new Error("IndexedDB delete failed"));
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-          tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
-        });
+        await this.withIdbRetry(
+          (db) =>
+            new Promise<void>((resolve, reject) => {
+              const tx = db.transaction(VAULT_STORE_NAME, "readwrite");
+              const store = tx.objectStore(VAULT_STORE_NAME);
+              const req = store.delete(key);
+              req.onerror = () => reject(req.error ?? new Error("IndexedDB delete failed"));
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+              tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+            })
+        );
       } catch {
         // Continue clearing fallbacks
       }

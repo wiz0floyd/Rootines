@@ -94,21 +94,38 @@ describe("IconPreview", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("decodes vector sketch_<id> and legacy custom:<id> custom icons into SVG paths", () => {
+  it("decodes vector sketch_<id> and legacy custom:<id> custom icons onto warm #FFFDF7 paper with 1.45x eraser", () => {
     const { rerender } = render(
       <IconPreview iconKey="sketch_dino_1" customIcons={SAMPLE_CUSTOM_ICONS} size={48} />
     );
     let svg = screen.getByRole("img", { name: "Green Dino" });
     expect(svg.tagName.toLowerCase()).toBe("svg");
     expect(svg).toHaveAttribute("viewBox", "0 0 100 100");
+    expect(svg.querySelector("rect")).toHaveAttribute("fill", "#FFFDF7");
     expect(svg.querySelector("path")).toHaveAttribute("stroke", SKETCH_COLOR_HEX.coral);
-    expect(svg.querySelector("circle")).toHaveAttribute("fill", "var(--color-card)");
+    expect(svg.querySelector("circle")).toHaveAttribute("fill", "#FFFDF7");
+    expect(Number(svg.querySelector("circle")?.getAttribute("r"))).toBeCloseTo((4 * 1.45) / 2, 1);
 
     rerender(
       <IconPreview iconKey="custom:legacy_3" customIcons={SAMPLE_CUSTOM_ICONS} size={48} />
     );
     svg = screen.getByRole("img", { name: "Legacy Rocket" });
     expect(svg.querySelector("path")).not.toBeNull();
+  });
+
+  it("renders native emoji_, tinted emojic_, and pyjamas/pajamas alias icons", () => {
+    const { rerender } = render(<IconPreview iconKey="emoji_🦕" />);
+    expect(screen.getByRole("img", { name: "Dino" })).toHaveTextContent("🦕");
+
+    rerender(<IconPreview iconKey="emojic_coral:★" />);
+    const tinted = screen.getByRole("img", { name: "Star Symbol" });
+    expect(tinted).toHaveTextContent("★");
+
+    rerender(<IconPreview iconKey="pyjamas" />);
+    expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
+
+    rerender(<IconPreview iconKey="pajamas" />);
+    expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
   });
 
   it("renders photo custom icons as data URI <img> elements matching their mime prefix", () => {

@@ -40,14 +40,14 @@ function renderStageArt(stageId: TreeStageId) {
           <path
             d="M100 146 Q96 156 90 160"
             fill="none"
-            stroke="var(--color-accent-icon)"
+            stroke="var(--color-tree-bark)"
             strokeWidth="3"
             strokeLinecap="round"
           />
           {/* Plump storybook seed */}
           <path
             d="M100 112 C116 122 119 144 100 147 C81 144 84 122 100 112 Z"
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-bark)"
             stroke="var(--color-ink)"
             strokeWidth="2.5"
           />
@@ -122,7 +122,7 @@ function renderStageArt(stageId: TreeStageId) {
           {/* Slender trunk */}
           <path
             d="M94 150 Q96 118 96 90 L104 90 Q104 118 106 150 Z"
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-bark)"
             stroke="var(--color-ink)"
             strokeWidth="2.2"
             strokeLinejoin="round"
@@ -131,7 +131,7 @@ function renderStageArt(stageId: TreeStageId) {
           <path
             d="M97 116 L76 98 M103 110 L124 94"
             fill="none"
-            stroke="var(--color-accent-icon)"
+            stroke="var(--color-tree-bark)"
             strokeWidth="5"
             strokeLinecap="round"
           />
@@ -170,7 +170,7 @@ function renderStageArt(stageId: TreeStageId) {
           {/* Sturdy trunk with roots */}
           <path
             d="M84 154 Q92 142 91 108 L109 108 Q108 142 116 154 Z"
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-bark)"
             stroke="var(--color-ink)"
             strokeWidth="2.4"
             strokeLinejoin="round"
@@ -204,7 +204,7 @@ function renderStageArt(stageId: TreeStageId) {
           {/* Tall graceful trunk */}
           <path
             d="M80 156 Q91 140 90 106 L110 106 Q109 140 120 156 Z"
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-bark)"
             stroke="var(--color-ink)"
             strokeWidth="2.5"
             strokeLinejoin="round"
@@ -232,7 +232,7 @@ function renderStageArt(stageId: TreeStageId) {
               <circle cx="5" cy="0" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
               <circle cx="0" cy="5" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
               <circle cx="-5" cy="0" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
-              <circle cx="0" cy="0" r="3.2" fill="var(--color-accent-icon)" />
+              <circle cx="0" cy="0" r="3.2" fill="var(--color-tree-star)" />
             </g>
           ))}
         </g>
@@ -247,7 +247,7 @@ function renderStageArt(stageId: TreeStageId) {
             cy="78"
             r="68"
             fill="none"
-            stroke="var(--color-accent-icon)"
+            stroke="var(--color-tree-star)"
             strokeWidth="2.5"
             strokeDasharray="6 6"
             opacity="0.8"
@@ -255,7 +255,7 @@ function renderStageArt(stageId: TreeStageId) {
           {/* Grand trunk and roots */}
           <path
             d="M72 158 Q88 142 88 106 L112 106 Q112 142 128 158 Q110 153 100 158 Q90 153 72 158 Z"
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-bark)"
             stroke="var(--color-ink)"
             strokeWidth="2.5"
             strokeLinejoin="round"
@@ -290,7 +290,7 @@ function renderStageArt(stageId: TreeStageId) {
             <path
               key={idx}
               d={starPath(sx, sy, 7, 3)}
-              fill="var(--color-accent-icon)"
+              fill="var(--color-tree-star)"
               stroke="var(--color-ink)"
               strokeWidth="1.2"
             />
@@ -321,7 +321,7 @@ function renderChristmasDecor(stageId: TreeStageId) {
       {/* Golden star topper */}
       <path
         d={starPath(100, topperY, isSmall ? 10 : 13, isSmall ? 4.5 : 5.5)}
-        fill="var(--color-accent-icon)"
+        fill="var(--color-tree-star)"
         stroke="var(--color-ink)"
         strokeWidth="1.8"
         strokeLinejoin="round"
@@ -346,7 +346,7 @@ function renderChristmasDecor(stageId: TreeStageId) {
           <path
             d="M72 64 Q100 82 128 64"
             fill="none"
-            stroke="var(--color-accent-icon)"
+            stroke="var(--color-tree-star)"
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeDasharray="4 4"
@@ -355,7 +355,7 @@ function renderChristmasDecor(stageId: TreeStageId) {
           <circle cx="100" cy="98" r="5.5" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1.5" />
           <circle cx="128" cy="90" r="5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.5" />
           <circle cx="86" cy="72" r="4.5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.4" />
-          <circle cx="114" cy="72" r="4.5" fill="var(--color-accent-icon)" stroke="var(--color-ink)" strokeWidth="1.4" />
+          <circle cx="114" cy="72" r="4.5" fill="var(--color-tree-star)" stroke="var(--color-ink)" strokeWidth="1.4" />
         </g>
       )}
     </g>
@@ -434,7 +434,7 @@ export function GrowingTreeIllustration({
               <path
                 key={idx}
                 d={starPath(pos.cx, pos.cy, 10 * pos.scale, 4.5 * pos.scale)}
-                fill="var(--color-accent-icon)"
+                fill="var(--color-tree-star)"
                 stroke="var(--color-card)"
                 strokeWidth="1.5"
                 strokeLinejoin="round"
@@ -460,7 +460,7 @@ export function GrowingTreeIllustration({
           />
           <path
             d={starPath(142, 163, 8, 3.5)}
-            fill="var(--color-accent-icon)"
+            fill="var(--color-tree-star)"
             stroke="var(--color-ink)"
             strokeWidth="1"
           />

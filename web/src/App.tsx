@@ -85,6 +85,7 @@ function RootinesAppContent() {
     selectedChild,
     deviceId,
     serverClockOffsetMillis,
+    serverClockCalibrated,
     parentSettings,
     publishLiveSession,
     saveCustomIcon
@@ -208,10 +209,15 @@ function RootinesAppContent() {
     }
   }, [deferredInstallPrompt]);
 
-  const handleTimerStateChange = useCallback((next: ActiveTimerState) => {
-    setActiveTimerState(next);
-    void vault.saveActiveTimerState(next);
-  }, []);
+  const handleTimerStateChange = useCallback(
+    (next: ActiveTimerState, persistToVault: boolean = true) => {
+      setActiveTimerState(next);
+      if (persistToVault) {
+        void vault.saveActiveTimerState(next);
+      }
+    },
+    []
+  );
 
   const handleStartRoutine = useCallback(
     (routine: Routine, overrideTargetEpochMillis?: number | null) => {
@@ -240,7 +246,7 @@ function RootinesAppContent() {
       });
       setActiveTimerState(next);
       void vault.saveActiveTimerState(next);
-      void publishLiveSession(toLiveRoutineSession(next, now));
+      void publishLiveSession(toLiveRoutineSession(next, now, serverClockCalibrated));
       const firstSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
       if (firstSeg) {
         void playCue(firstSeg.soundCue, {
@@ -248,6 +254,7 @@ function RootinesAppContent() {
           enabled: parentSettings.chimesEnabled
         });
       }
+      pushAppViewHistory("timer");
       setView("timer");
     },
     [
@@ -257,6 +264,7 @@ function RootinesAppContent() {
       parentSettings.chimesEnabled,
       publishLiveSession,
       selectedChild,
+      serverClockCalibrated,
       serverClockOffsetMillis,
       tokens.isChristmas
     ]
@@ -274,6 +282,7 @@ function RootinesAppContent() {
       );
       setActiveTimerState(adopted);
       void vault.saveActiveTimerState(adopted);
+      pushAppViewHistory("timer");
       setView("timer");
     },
     [deviceId, serverClockOffsetMillis]

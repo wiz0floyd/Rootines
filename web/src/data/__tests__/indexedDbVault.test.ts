@@ -241,5 +241,17 @@ describe("IndexedDbVault", () => {
     expect((await vault.loadScopedVaultSnapshot("cloud:user_1:hh_a"))?.children[0]?.name).toBe("Alice");
     expect((await vault.loadScopedVaultSnapshot("cloud:user_1:hh_b"))?.children[0]?.name).toBe("Bob");
   });
+
+  it("clears stale localStorage fallback copy once IndexedDB write succeeds", async () => {
+    const staleKey = `${vault.dbName}:${VAULT_KEYS.PARENT_SETTINGS}`;
+    localStorage.setItem(staleKey, JSON.stringify({ requireParentGate: false }));
+    await vault.saveParentSettings({
+      ...DEFAULT_PARENT_SETTINGS,
+      requireParentGate: true
+    });
+    expect(localStorage.getItem(staleKey)).toBeNull();
+    const loaded = await vault.loadParentSettings();
+    expect(loaded.requireParentGate).toBe(true);
+  });
 });
 

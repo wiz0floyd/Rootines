@@ -13,6 +13,8 @@
   --color-chip-border-unselected: #6b625b;
   --color-accent-text: #2b6e36;
   --color-accent-icon: #8b5e3c;
+  --color-tree-bark: #7c4e2d;
+  --color-tree-star: #9e6400;
   --color-destructive-text: #a62920;
   --color-card-border: #8b5e3c;
   color-scheme: light;
@@ -32,6 +34,8 @@
   --color-chip-border-unselected: #8e95b0;
   --color-accent-text: #72c97d;
   --color-accent-icon: #f6cb58;
+  --color-tree-bark: #c99668;
+  --color-tree-star: #f6cb58;
   --color-destructive-text: #ff9b94;
   --color-card-border: #8e95b0;
   color-scheme: dark;
@@ -51,6 +55,8 @@
   --color-chip-border-unselected: #6b625b;
   --color-accent-text: #1e6b43;
   --color-accent-icon: #1e6b43;
+  --color-tree-bark: #7a4c2a;
+  --color-tree-star: #9a6100;
   --color-destructive-text: #a82424;
   --color-card-border: #6b625b;
   color-scheme: light;
@@ -70,6 +76,8 @@
   --color-chip-border-unselected: #8aa39a;
   --color-accent-text: #5fd08b;
   --color-accent-icon: #f7cf5b;
+  --color-tree-bark: #cfa072;
+  --color-tree-star: #f7cf5b;
   --color-destructive-text: #ff9b96;
   --color-card-border: #8aa39a;
   color-scheme: dark;

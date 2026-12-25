@@ -75,7 +75,8 @@ describe("GrowingTreeIllustration", () => {
     render(<GrowingTreeIllustration onTimeCompletions={12} isChristmas={true} />);
     const svg = screen.getByRole("img");
     expect(svg.innerHTML).toContain("var(--color-primary-fill)");
-    expect(svg.innerHTML).toContain("var(--color-accent-icon)");
+    expect(svg.innerHTML).toContain("var(--color-tree-bark)");
+    expect(svg.innerHTML).toContain("var(--color-tree-star)");
     expect(svg.innerHTML).toContain("var(--color-paper-warm)");
     expect(svg.innerHTML).toContain("var(--color-card)");
     expect(svg.innerHTML).toContain("var(--color-ink)");

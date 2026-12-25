@@ -215,10 +215,8 @@ function closePauseWindow(
   const pauseDuration = Math.max(0, nowEpochMillis - state.pausedAtEpochMillis);
   return {
     totalPausedMillis: state.totalPausedMillis + pauseDuration,
-    effectiveTargetEpochMillis:
-      state.effectiveTargetEpochMillis !== null
-        ? state.effectiveTargetEpochMillis + pauseDuration
-        : null
+    // Fixed wall-clock deadlines (e.g. school bus at 8:00 AM) never slide backward when paused.
+    effectiveTargetEpochMillis: state.effectiveTargetEpochMillis
   };
 }
 
@@ -642,12 +640,14 @@ function advanceCurrentStep(
       0,
       nowEpochMillis - state.routineStartEpochMillis - totalPausedMillis
     );
-    const finishedOnTime = TreeGrowthEngine.isOverallRoutineOnTime({
-      effectiveTargetEpochMillis,
-      completionEpochMillis: nowEpochMillis,
-      activeElapsedMillis,
-      plannedRoutineMillis: plannedRoutineTotalMillis(segments)
-    });
+    const finishedOnTime =
+      completedSegmentIds.length > 0 &&
+      TreeGrowthEngine.isOverallRoutineOnTime({
+        effectiveTargetEpochMillis,
+        completionEpochMillis: nowEpochMillis,
+        activeElapsedMillis,
+        plannedRoutineMillis: plannedRoutineTotalMillis(segments)
+      });
     return {
       ...state,
       status: "finished",
@@ -999,13 +999,30 @@ export function updateLiveSegmentDuration(
 
   const targetSeg = segments[targetIdx]!;
   const clampedSec = clampInt(newDurationSeconds, 30, 7200);
-  const updatedSeg: RoutineSegment = isCountedFlexSegment(targetSeg)
-    ? {
-        ...targetSeg,
-        durationSeconds: clampedSec,
-        flexUnitSeconds: Math.max(30, Math.round(clampedSec / Math.max(targetSeg.flexUnitCount, 1)))
-      }
-    : { ...targetSeg, durationSeconds: clampedSec };
+  const oldPlannedMs = effectivePlannedSeconds(targetSeg) * 1000;
+
+  let updatedSeg: RoutineSegment;
+  if (isCountedFlexSegment(targetSeg)) {
+    let nextUnitCount = targetSeg.flexUnitCount;
+    let nextUnitSeconds = Math.round(clampedSec / Math.max(nextUnitCount, 1));
+    if (nextUnitSeconds < 30 && nextUnitCount > 1) {
+      nextUnitCount = Math.max(1, Math.floor(clampedSec / 30));
+      nextUnitSeconds = Math.max(30, Math.round(clampedSec / nextUnitCount));
+    } else {
+      nextUnitSeconds = Math.max(30, nextUnitSeconds);
+    }
+    updatedSeg = {
+      ...targetSeg,
+      durationSeconds: nextUnitCount * nextUnitSeconds,
+      flexUnitCount: nextUnitCount,
+      flexUnitSeconds: nextUnitSeconds
+    };
+  } else {
+    updatedSeg = { ...targetSeg, durationSeconds: clampedSec };
+  }
+
+  const updatedPlannedMs = effectivePlannedSeconds(updatedSeg) * 1000;
+  const deltaMs = updatedPlannedMs - oldPlannedMs;
 
   const nextSegments = segments.map((s, idx) => (idx === targetIdx ? updatedSeg : s));
   const nextSaved: Record<string, LiveSavedStepProgress> = { ...state.savedProgressBySegment };
@@ -1019,9 +1036,7 @@ export function updateLiveSegmentDuration(
   let nextOvertimeCue = state.overtimeCuePlayedForSegmentId;
 
   if (targetIdx === state.currentSegmentIndex) {
-    const updatedTotalMs = effectivePlannedSeconds(updatedSeg) * 1000;
-    const deltaMs = updatedTotalMs - state.totalMillisInSegment;
-    nextTotalMs = updatedTotalMs;
+    nextTotalMs = Math.max(30_000, state.totalMillisInSegment + deltaMs);
 
     if (state.status === "running") {
       nextSegmentEnd = state.segmentEndEpochMillis + deltaMs;
@@ -1256,7 +1271,8 @@ export function formatTimerClock(remainingMillis: number, overtimeMillis: number
 
 export function toLiveRoutineSession(
   state: ActiveTimerState,
-  nowEpochMillis: number
+  nowEpochMillis: number,
+  serverClockCalibrated: boolean = true
 ): LiveRoutineSession {
   const offset = state.serverClockOffsetMillis;
   return {
@@ -1290,7 +1306,7 @@ export function toLiveRoutineSession(
     revision: state.revision,
     runId: state.runId,
     watermarkEpochMillis: state.watermarkEpochMillis,
-    serverClockCalibrated: true,
+    serverClockCalibrated,
     publishedAtClientEpochMillis: nowEpochMillis
   };
 }

@@ -82,6 +82,7 @@ export interface RoutineStoreContextValue {
   selectedChild: ChildProfile | null;
   syncStatus: CloudSyncStatus;
   serverClockOffsetMillis: number;
+  serverClockCalibrated: boolean;
   deviceId: string;
   isSupabaseConfigured: boolean;
 
@@ -291,6 +292,7 @@ export function RoutineStoreProvider({
   const [householdMembers, setHouseholdMembers] = useState<HouseholdMemberSummary[]>([]);
   const [liveSessions, setLiveSessions] = useState<Record<string, LiveRoutineSession>>({});
   const [serverClockOffsetMillis, setServerClockOffsetMillis] = useState(0);
+  const [serverClockCalibrated, setServerClockCalibrated] = useState(false);
   const [deviceId, setDeviceId] = useState("");
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(() => ({
     state: "local",
@@ -308,12 +310,25 @@ export function RoutineStoreProvider({
   const householdRef = useRef<Household | null>(household);
   const activeScopeRef = useRef<string>("local");
   const seedFromLocalPendingRef = useRef<boolean>(false);
+  const explicitlyLeftHouseholdRef = useRef<boolean>(false);
   const liveSessionsRef = useRef<Record<string, LiveRoutineSession>>(liveSessions);
   const clockOffsetRef = useRef(serverClockOffsetMillis);
+  const clockCalibratedRef = useRef(serverClockCalibrated);
   const lastClockCalibrationRef = useRef(0);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const liveSessionQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const syncingRef = useRef(false);
   const rerunSyncRef = useRef(false);
+
+  const enqueueLiveSessionOp = useCallback(
+    <T,>(childId: string, op: () => Promise<T>): Promise<T> => {
+      const prev = liveSessionQueuesRef.current.get(childId) ?? Promise.resolve();
+      const next = prev.catch(() => {}).then(op);
+      liveSessionQueuesRef.current.set(childId, next);
+      return next;
+    },
+    []
+  );
 
   useEffect(() => {
     authUserRef.current = authUser;
@@ -572,26 +587,34 @@ export function RoutineStoreProvider({
 
       await commitVaultSnapshot(finalized);
 
-      // 4. Adopt newer remote live sessions non-destructively
-      const nextSessions: Record<string, LiveRoutineSession> = { ...liveSessionsRef.current };
-      for (const remoteSession of remote.liveSessions) {
-        const existing = nextSessions[remoteSession.childId];
+      // 4. Refresh server clock offset BEFORE adopting remote live sessions when uncalibrated or stale
+      if (
+        !clockCalibratedRef.current ||
+        Date.now() - lastClockCalibrationRef.current > LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
+      ) {
+        const offset = await adapter.calibrateServerClockOffset();
+        if (offset !== null) {
+          clockOffsetRef.current = offset;
+          clockCalibratedRef.current = true;
+          lastClockCalibrationRef.current = Date.now();
+          setServerClockOffsetMillis(offset);
+          setServerClockCalibrated(true);
+        }
+      }
+
+      // 5. Reconcile live sessions against authoritative remote snapshot (adopt newer & prune deleted)
+      const remoteByChild = new Map(remote.liveSessions.map((s) => [s.childId, s]));
+      const nextSessions: Record<string, LiveRoutineSession> = {};
+      for (const [childId, remoteSession] of remoteByChild.entries()) {
+        const existing = liveSessionsRef.current[childId];
         if (LiveTimerSyncPolicy.shouldAdoptRemoteSession(existing, remoteSession)) {
-          nextSessions[remoteSession.childId] = remoteSession;
+          nextSessions[childId] = remoteSession;
+        } else if (existing) {
+          nextSessions[childId] = existing;
         }
       }
       liveSessionsRef.current = nextSessions;
       setLiveSessions(nextSessions);
-
-      // 5. Refresh server clock offset when stale
-      if (Date.now() - lastClockCalibrationRef.current > LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS) {
-        const offset = await adapter.calibrateServerClockOffset();
-        if (offset !== null) {
-          clockOffsetRef.current = offset;
-          lastClockCalibrationRef.current = Date.now();
-          setServerClockOffsetMillis(offset);
-        }
-      }
 
       if (adapter.listHouseholdMembers) {
         try {
@@ -690,6 +713,8 @@ export function RoutineStoreProvider({
     setHouseholdMembers([]);
     liveSessionsRef.current = {};
     setLiveSessions({});
+    clockCalibratedRef.current = false;
+    setServerClockCalibrated(false);
     await vaultInstance.saveActiveTimerState(null);
     const localSnapshot =
       (await vaultInstance.loadScopedVaultSnapshot("local")) ?? createSeededSnapshot();
@@ -773,16 +798,25 @@ export function RoutineStoreProvider({
   useEffect(() => {
     if (!adapter.isConfigured) return;
     return adapter.onAuthStateChange((user) => {
+      const prevUserId = authUserRef.current?.id ?? null;
       authUserRef.current = user;
       setAuthUser(user);
       if (!user) {
+        explicitlyLeftHouseholdRef.current = false;
         void resetToLocalScope();
         setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
         return;
       }
+      if (prevUserId && prevUserId === user.id && explicitlyLeftHouseholdRef.current) {
+        return;
+      }
+      if (prevUserId !== user.id) {
+        explicitlyLeftHouseholdRef.current = false;
+      }
       void adapter
         .ensureHousehold(user)
         .then(async (hh) => {
+          if (explicitlyLeftHouseholdRef.current) return;
           await activateCloudScope(user, hh, { allowSeedFromLocal: true });
           void syncNow();
         })
@@ -1481,41 +1515,54 @@ export function RoutineStoreProvider({
   );
 
   const publishLiveSession = useCallback(
-    async (session: LiveRoutineSession): Promise<LiveSessionPublishResult> => {
-      const prev = liveSessionsRef.current[session.childId];
-      const nextSessions = {
-        ...liveSessionsRef.current,
-        [session.childId]: session
-      };
-      liveSessionsRef.current = nextSessions;
-      setLiveSessions(nextSessions);
+    (session: LiveRoutineSession): Promise<LiveSessionPublishResult> => {
+      return enqueueLiveSessionOp(session.childId, async () => {
+        const prev = liveSessionsRef.current[session.childId];
+        const nextSessions = {
+          ...liveSessionsRef.current,
+          [session.childId]: session
+        };
+        liveSessionsRef.current = nextSessions;
+        setLiveSessions(nextSessions);
 
-      if (!adapter.isConfigured || !authUserRef.current || !householdRef.current) {
-        return { applied: true, serverSession: session };
-      }
-
-      if (
-        Date.now() - lastClockCalibrationRef.current >
-        LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
-      ) {
-        const offset = await adapter.calibrateServerClockOffset();
-        if (offset !== null) {
-          clockOffsetRef.current = offset;
-          lastClockCalibrationRef.current = Date.now();
-          setServerClockOffsetMillis(offset);
+        if (!adapter.isConfigured || !authUserRef.current || !householdRef.current) {
+          return { applied: true, serverSession: session };
         }
-      }
 
-      const result = await adapter.publishLiveSessionConflictAware({
-        ...session,
-        householdId: householdRef.current.id
-      });
+        if (
+          !clockCalibratedRef.current ||
+          Date.now() - lastClockCalibrationRef.current >
+            LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
+        ) {
+          const offset = await adapter.calibrateServerClockOffset();
+          if (offset !== null) {
+            clockOffsetRef.current = offset;
+            clockCalibratedRef.current = true;
+            lastClockCalibrationRef.current = Date.now();
+            setServerClockOffsetMillis(offset);
+            setServerClockCalibrated(true);
+          }
+        }
 
-      if (!result.applied && result.serverSession) {
-        const adopt =
-          LiveTimerSyncPolicy.shouldDropStaleWriteOnConflict(session, result.serverSession) ||
-          LiveTimerSyncPolicy.shouldAdoptRemoteSession(prev, result.serverSession);
-        if (adopt) {
+        const result = await adapter.publishLiveSessionConflictAware({
+          ...session,
+          householdId: householdRef.current.id,
+          serverClockCalibrated: clockCalibratedRef.current
+        });
+
+        if (!result.applied && result.serverSession) {
+          const adopt =
+            LiveTimerSyncPolicy.shouldDropStaleWriteOnConflict(session, result.serverSession) ||
+            LiveTimerSyncPolicy.shouldAdoptRemoteSession(prev, result.serverSession);
+          if (adopt) {
+            const reconciled = {
+              ...liveSessionsRef.current,
+              [session.childId]: result.serverSession
+            };
+            liveSessionsRef.current = reconciled;
+            setLiveSessions(reconciled);
+          }
+        } else if (result.applied && result.serverSession) {
           const reconciled = {
             ...liveSessionsRef.current,
             [session.childId]: result.serverSession
@@ -1523,32 +1570,27 @@ export function RoutineStoreProvider({
           liveSessionsRef.current = reconciled;
           setLiveSessions(reconciled);
         }
-      } else if (result.applied && result.serverSession) {
-        const reconciled = {
-          ...liveSessionsRef.current,
-          [session.childId]: result.serverSession
-        };
-        liveSessionsRef.current = reconciled;
-        setLiveSessions(reconciled);
-      }
 
-      return result;
+        return result;
+      });
     },
-    [adapter]
+    [adapter, enqueueLiveSessionOp]
   );
 
   const clearLiveSession = useCallback(
-    async (childId: string): Promise<void> => {
-      const nextSessions = { ...liveSessionsRef.current };
-      delete nextSessions[childId];
-      liveSessionsRef.current = nextSessions;
-      setLiveSessions(nextSessions);
+    (childId: string): Promise<void> => {
+      return enqueueLiveSessionOp(childId, async () => {
+        const nextSessions = { ...liveSessionsRef.current };
+        delete nextSessions[childId];
+        liveSessionsRef.current = nextSessions;
+        setLiveSessions(nextSessions);
 
-      if (adapter.isConfigured && authUserRef.current && householdRef.current) {
-        await adapter.clearLiveSession(householdRef.current.id, childId);
-      }
+        if (adapter.isConfigured && authUserRef.current && householdRef.current) {
+          await adapter.clearLiveSession(householdRef.current.id, childId);
+        }
+      });
     },
-    [adapter]
+    [adapter, enqueueLiveSessionOp]
   );
 
   const runSyncDiagnostics = useCallback((): Promise<SyncCheckReport> => {
@@ -1589,6 +1631,7 @@ export function RoutineStoreProvider({
   );
 
   const signOut = useCallback(async () => {
+    explicitlyLeftHouseholdRef.current = false;
     await adapter.signOut();
     authUserRef.current = null;
     setAuthUser(null);
@@ -1604,6 +1647,7 @@ export function RoutineStoreProvider({
     async (name: string): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to create a family household.");
+      explicitlyLeftHouseholdRef.current = false;
       const hh = await adapter.createHousehold(user, name);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
@@ -1616,6 +1660,7 @@ export function RoutineStoreProvider({
     async (joinCode: string, displayName?: string): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to join a family household.");
+      explicitlyLeftHouseholdRef.current = false;
       const hh = await adapter.joinHouseholdByCode(user, joinCode, displayName);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
@@ -1637,12 +1682,14 @@ export function RoutineStoreProvider({
   const leaveHousehold = useCallback(async (): Promise<void> => {
     const hh = householdRef.current;
     if (!hh) return;
+    explicitlyLeftHouseholdRef.current = true;
     await adapter.leaveHousehold(hh.id);
     await resetToLocalScope();
     setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
   }, [adapter, resetToLocalScope]);
 
   const deleteAccountAndCloudData = useCallback(async (): Promise<void> => {
+    explicitlyLeftHouseholdRef.current = false;
     if (adapter.isConfigured && authUserRef.current) {
       await adapter.deleteMyAccountData();
       await adapter.signOut();
@@ -1656,6 +1703,8 @@ export function RoutineStoreProvider({
     setHouseholdMembers([]);
     liveSessionsRef.current = {};
     setLiveSessions({});
+    clockCalibratedRef.current = false;
+    setServerClockCalibrated(false);
     await vaultInstance.saveActiveTimerState(null);
 
     const freshLocal = createSeededSnapshot();
@@ -1686,6 +1735,7 @@ export function RoutineStoreProvider({
       selectedChild,
       syncStatus,
       serverClockOffsetMillis,
+      serverClockCalibrated,
       deviceId,
       isSupabaseConfigured: adapter.isConfigured,
       updateParentSettings,
@@ -1734,6 +1784,7 @@ export function RoutineStoreProvider({
       selectedChild,
       syncStatus,
       serverClockOffsetMillis,
+      serverClockCalibrated,
       deviceId,
       adapter.isConfigured,
       updateParentSettings,

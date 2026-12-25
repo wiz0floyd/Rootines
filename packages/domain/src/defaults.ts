@@ -7,36 +7,177 @@ import {
   type Routine
 } from "./models.js";
 
+export type BuiltinIconCategory =
+  | "hygiene"
+  | "sleep"
+  | "meals"
+  | "baking_crafts"
+  | "ready"
+  | "books_play"
+  | "love_outings";
+
+export interface BuiltinIconCategoryDef {
+  readonly id: BuiltinIconCategory;
+  readonly label: string;
+}
+
+export const BUILTIN_ICON_CATEGORIES: readonly BuiltinIconCategoryDef[] = [
+  { id: "hygiene", label: "Hygiene & Bath" },
+  { id: "sleep", label: "Sleep & Cozy" },
+  { id: "meals", label: "Food & Drinks" },
+  { id: "baking_crafts", label: "Baking & Crafts" },
+  { id: "ready", label: "Ready & Chores" },
+  { id: "books_play", label: "Books & Play" },
+  { id: "love_outings", label: "Outings & Fun" }
+] as const;
+
 export interface BuiltinIconDef {
   readonly key: string;
   readonly label: string;
   readonly glyph: string;
-  readonly category: "daily" | "bedtime" | "play" | "nature" | "care";
+  readonly category: BuiltinIconCategory;
   readonly defaultColorKey: string;
 }
 
+/**
+ * Full 101-icon catalog matching Android POC `MaterialIconCatalog.kt` plus
+ * Android child avatar keys (`heart`, `rainbow`, `paint`, `music`).
+ * Legacy/US spelling `"pajamas"` resolves cleanly to `"pyjamas"` via `resolveBuiltinIcon`.
+ */
 export const BUILTIN_ICONS: readonly BuiltinIconDef[] = [
-  { key: "star", label: "Star", glyph: "⭐", category: "nature", defaultColorKey: "gold" },
-  { key: "sun", label: "Sun", glyph: "☀️", category: "nature", defaultColorKey: "tangerine" },
-  { key: "moon", label: "Moon", glyph: "🌙", category: "bedtime", defaultColorKey: "periwinkle" },
-  { key: "sleep", label: "Sleep", glyph: "😴", category: "bedtime", defaultColorKey: "periwinkle" },
-  { key: "potty", label: "Potty", glyph: "🚽", category: "daily", defaultColorKey: "sky" },
-  { key: "brush_teeth", label: "Brush Teeth", glyph: "🪥", category: "daily", defaultColorKey: "mint" },
-  { key: "get_dressed", label: "Get Dressed", glyph: "👕", category: "daily", defaultColorKey: "tangerine" },
-  { key: "make_bed", label: "Make Bed", glyph: "🛏️", category: "daily", defaultColorKey: "lavender" },
-  { key: "breakfast", label: "Breakfast", glyph: "🥣", category: "daily", defaultColorKey: "gold" },
-  { key: "besitos", label: "Besitos", glyph: "😘", category: "care", defaultColorKey: "berry" },
-  { key: "car", label: "Car", glyph: "🚗", category: "daily", defaultColorKey: "coral" },
-  { key: "bath", label: "Bath", glyph: "🛁", category: "bedtime", defaultColorKey: "sky" },
-  { key: "book", label: "Book", glyph: "📖", category: "bedtime", defaultColorKey: "gold" },
-  { key: "pajamas", label: "Pajamas", glyph: "🩳", category: "bedtime", defaultColorKey: "lavender" },
-  { key: "toys", label: "Toys", glyph: "🧸", category: "play", defaultColorKey: "coral" },
-  { key: "shoes", label: "Shoes", glyph: "👟", category: "daily", defaultColorKey: "mint" },
-  { key: "backpack", label: "Backpack", glyph: "🎒", category: "daily", defaultColorKey: "sky" },
-  { key: "music", label: "Music", glyph: "🎵", category: "play", defaultColorKey: "lavender" },
-  { key: "hairdryer", label: "Hairdryer", glyph: "💨", category: "bedtime", defaultColorKey: "tangerine" },
-  { key: "lullaby", label: "Lullaby", glyph: "🎶", category: "bedtime", defaultColorKey: "lavender" }
+  // Hygiene & Bath (12)
+  { key: "potty", label: "Potty", glyph: "🚽", category: "hygiene", defaultColorKey: "sky" },
+  { key: "brush_teeth", label: "Brush Teeth", glyph: "🪥", category: "hygiene", defaultColorKey: "mint" },
+  { key: "bath", label: "Bath", glyph: "🛁", category: "hygiene", defaultColorKey: "sky" },
+  { key: "shower", label: "Shower", glyph: "🚿", category: "hygiene", defaultColorKey: "sky" },
+  { key: "hairdryer", label: "Hairdryer", glyph: "💨", category: "hygiene", defaultColorKey: "tangerine" },
+  { key: "wash_hands", label: "Wash Hands", glyph: "🧼", category: "hygiene", defaultColorKey: "mint" },
+  { key: "soap", label: "Soap", glyph: "🧴", category: "hygiene", defaultColorKey: "mint" },
+  { key: "towel", label: "Dry Off", glyph: "🧖", category: "hygiene", defaultColorKey: "sky" },
+  { key: "water", label: "Water", glyph: "💧", category: "hygiene", defaultColorKey: "sky" },
+  { key: "medicine", label: "Medicine", glyph: "💊", category: "hygiene", defaultColorKey: "coral" },
+  { key: "doctor", label: "Checkup", glyph: "🩺", category: "hygiene", defaultColorKey: "coral" },
+  { key: "swim", label: "Swim", glyph: "🏊", category: "hygiene", defaultColorKey: "sky" },
+
+  // Sleep & Cozy (11)
+  { key: "sleep", label: "Sleep", glyph: "😴", category: "sleep", defaultColorKey: "periwinkle" },
+  { key: "make_bed", label: "Make Bed", glyph: "🛏️", category: "sleep", defaultColorKey: "lavender" },
+  { key: "crib", label: "Nap / Crib", glyph: "👶", category: "sleep", defaultColorKey: "lavender" },
+  { key: "lullaby", label: "Lullaby", glyph: "🎶", category: "sleep", defaultColorKey: "lavender" },
+  { key: "moon", label: "Goodnight", glyph: "🌙", category: "sleep", defaultColorKey: "periwinkle" },
+  { key: "quiet", label: "Calm Time", glyph: "🧘", category: "sleep", defaultColorKey: "lavender" },
+  { key: "sparkle", label: "Dream", glyph: "✨", category: "sleep", defaultColorKey: "gold" },
+  { key: "star", label: "Star", glyph: "⭐", category: "sleep", defaultColorKey: "gold" },
+  { key: "cuddle_bunny", label: "Stuffie", glyph: "🐰", category: "sleep", defaultColorKey: "lavender" },
+  { key: "nightlight", label: "Nightlight", glyph: "💡", category: "sleep", defaultColorKey: "gold" },
+  { key: "cloud", label: "Cozy Cloud", glyph: "☁️", category: "sleep", defaultColorKey: "sky" },
+
+  // Food & Drinks (13)
+  { key: "breakfast", label: "Breakfast", glyph: "🥣", category: "meals", defaultColorKey: "gold" },
+  { key: "meal", label: "Mealtime", glyph: "🍽️", category: "meals", defaultColorKey: "tangerine" },
+  { key: "snack", label: "Snack", glyph: "🥨", category: "meals", defaultColorKey: "gold" },
+  { key: "lunch", label: "Lunch", glyph: "🥪", category: "meals", defaultColorKey: "tangerine" },
+  { key: "warm_milk", label: "Milk / Cup", glyph: "🥛", category: "meals", defaultColorKey: "sky" },
+  { key: "water_cup", label: "Drink Water", glyph: "🥤", category: "meals", defaultColorKey: "sky" },
+  { key: "treat", label: "Ice Cream", glyph: "🍦", category: "meals", defaultColorKey: "berry" },
+  { key: "cake", label: "Cake", glyph: "🎂", category: "meals", defaultColorKey: "berry" },
+  { key: "pizza", label: "Pizza", glyph: "🍕", category: "meals", defaultColorKey: "coral" },
+  { key: "noodles", label: "Noodles", glyph: "🍜", category: "meals", defaultColorKey: "tangerine" },
+  { key: "eggs", label: "Eggs", glyph: "🍳", category: "meals", defaultColorKey: "gold" },
+  { key: "smoothie", label: "Smoothie", glyph: "🧃", category: "meals", defaultColorKey: "berry" },
+  { key: "picnic_grill", label: "Cookout", glyph: "🧺", category: "meals", defaultColorKey: "coral" },
+
+  // Baking & Crafts (12)
+  { key: "cookie", label: "Cookies", glyph: "🍪", category: "baking_crafts", defaultColorKey: "tangerine" },
+  { key: "mixing_bowl", label: "Mix Dough", glyph: "🥣", category: "baking_crafts", defaultColorKey: "gold" },
+  { key: "oven", label: "Bake", glyph: "🧁", category: "baking_crafts", defaultColorKey: "tangerine" },
+  { key: "kitchen", label: "Kitchen", glyph: "👩‍🍳", category: "baking_crafts", defaultColorKey: "gold" },
+  { key: "timer_bake", label: "Timer", glyph: "⏱️", category: "baking_crafts", defaultColorKey: "coral" },
+  { key: "cool_down", label: "Cool Down", glyph: "❄️", category: "baking_crafts", defaultColorKey: "sky" },
+  { key: "hourglass", label: "Wait Time", glyph: "⏳", category: "baking_crafts", defaultColorKey: "gold" },
+  { key: "scissors", label: "Cut Paper", glyph: "✂️", category: "baking_crafts", defaultColorKey: "coral" },
+  { key: "paint_brush", label: "Paint", glyph: "🖌️", category: "baking_crafts", defaultColorKey: "berry" },
+  { key: "craft_magic", label: "Craft Magic", glyph: "🪄", category: "baking_crafts", defaultColorKey: "lavender" },
+  { key: "science", label: "Experiment", glyph: "🧪", category: "baking_crafts", defaultColorKey: "mint" },
+  { key: "camera", label: "Take Photo", glyph: "📷", category: "baking_crafts", defaultColorKey: "periwinkle" },
+
+  // Ready & Chores (14)
+  { key: "get_dressed", label: "Get Dressed", glyph: "👕", category: "ready", defaultColorKey: "tangerine" },
+  { key: "pyjamas", label: "Pyjamas", glyph: "🩳", category: "ready", defaultColorKey: "lavender" },
+  { key: "shoes", label: "Put on Shoes", glyph: "👟", category: "ready", defaultColorKey: "mint" },
+  { key: "backpack", label: "Backpack", glyph: "🎒", category: "ready", defaultColorKey: "sky" },
+  { key: "school", label: "Preschool", glyph: "🏫", category: "ready", defaultColorKey: "gold" },
+  { key: "tidy_up", label: "Tidy Up", glyph: "🧹", category: "ready", defaultColorKey: "mint" },
+  { key: "laundry", label: "Laundry", glyph: "🧺", category: "ready", defaultColorKey: "sky" },
+  { key: "trash", label: "Throw Away", glyph: "🗑️", category: "ready", defaultColorKey: "mint" },
+  { key: "sun", label: "Morning Sun", glyph: "☀️", category: "ready", defaultColorKey: "tangerine" },
+  { key: "alarm", label: "Wake Up", glyph: "⏰", category: "ready", defaultColorKey: "coral" },
+  { key: "umbrella", label: "Rain Gear", glyph: "☂️", category: "ready", defaultColorKey: "sky" },
+  { key: "shopping", label: "Errands", glyph: "🛍️", category: "ready", defaultColorKey: "berry" },
+  { key: "home", label: "At Home", glyph: "🏡", category: "ready", defaultColorKey: "mint" },
+  { key: "garden", label: "Water Plants", glyph: "🪴", category: "ready", defaultColorKey: "mint" },
+
+  // Books & Play (18)
+  { key: "book", label: "Book", glyph: "📖", category: "books_play", defaultColorKey: "gold" },
+  { key: "story", label: "Storytime", glyph: "📚", category: "books_play", defaultColorKey: "gold" },
+  { key: "toys", label: "Toys", glyph: "🧸", category: "books_play", defaultColorKey: "coral" },
+  { key: "robot", label: "Playtime", glyph: "🤖", category: "books_play", defaultColorKey: "periwinkle" },
+  { key: "puzzle", label: "Puzzle", glyph: "🧩", category: "books_play", defaultColorKey: "mint" },
+  { key: "art", label: "Art / Draw", glyph: "🎨", category: "books_play", defaultColorKey: "berry" },
+  { key: "write", label: "Homework", glyph: "✏️", category: "books_play", defaultColorKey: "tangerine" },
+  { key: "piano", label: "Piano", glyph: "🎹", category: "books_play", defaultColorKey: "periwinkle" },
+  { key: "music", label: "Music", glyph: "🎵", category: "books_play", defaultColorKey: "lavender" },
+  { key: "headphones", label: "Audiobook", glyph: "🎧", category: "books_play", defaultColorKey: "periwinkle" },
+  { key: "soccer", label: "Soccer", glyph: "⚽", category: "books_play", defaultColorKey: "mint" },
+  { key: "basketball", label: "Ball Play", glyph: "🏀", category: "books_play", defaultColorKey: "tangerine" },
+  { key: "bike", label: "Bike Ride", glyph: "🚲", category: "books_play", defaultColorKey: "sky" },
+  { key: "screen", label: "Show Time", glyph: "📺", category: "books_play", defaultColorKey: "periwinkle" },
+  { key: "game", label: "Game Time", glyph: "🎮", category: "books_play", defaultColorKey: "periwinkle" },
+  { key: "rocket", label: "Blast Off", glyph: "🚀", category: "books_play", defaultColorKey: "coral" },
+  { key: "trophy", label: "Big Win", glyph: "🏆", category: "books_play", defaultColorKey: "gold" },
+  { key: "gift", label: "Surprise", glyph: "🎁", category: "books_play", defaultColorKey: "berry" },
+
+  // Love & Outings (24)
+  { key: "besitos", label: "Besitos", glyph: "😘", category: "love_outings", defaultColorKey: "berry" },
+  { key: "heart", label: "Heart", glyph: "❤️", category: "love_outings", defaultColorKey: "berry" },
+  { key: "rainbow", label: "Rainbow", glyph: "🌈", category: "love_outings", defaultColorKey: "sky" },
+  { key: "family", label: "Family Hug", glyph: "👨‍👩‍👧", category: "love_outings", defaultColorKey: "berry" },
+  { key: "wave", label: "Say Goodbye", glyph: "👋", category: "love_outings", defaultColorKey: "tangerine" },
+  { key: "smile", label: "Happy Face", glyph: "😊", category: "love_outings", defaultColorKey: "gold" },
+  { key: "kid_face", label: "Little Helper", glyph: "🧒", category: "love_outings", defaultColorKey: "tangerine" },
+  { key: "pet", label: "Feed Pet", glyph: "🐶", category: "love_outings", defaultColorKey: "tangerine" },
+  { key: "park", label: "Park", glyph: "🌳", category: "love_outings", defaultColorKey: "mint" },
+  { key: "forest", label: "Nature Walk", glyph: "🌲", category: "love_outings", defaultColorKey: "mint" },
+  { key: "grass", label: "Backyard", glyph: "🌿", category: "love_outings", defaultColorKey: "mint" },
+  { key: "flower", label: "Flowers", glyph: "🌸", category: "love_outings", defaultColorKey: "berry" },
+  { key: "bug", label: "Critters", glyph: "🐞", category: "love_outings", defaultColorKey: "coral" },
+  { key: "spa", label: "Gentle Stretch", glyph: "🪷", category: "love_outings", defaultColorKey: "lavender" },
+  { key: "beach", label: "Beach Day", glyph: "🏖️", category: "love_outings", defaultColorKey: "sky" },
+  { key: "hike", label: "Adventure", glyph: "🥾", category: "love_outings", defaultColorKey: "mint" },
+  { key: "cabin", label: "Camp / Cabin", glyph: "🏕️", category: "love_outings", defaultColorKey: "mint" },
+  { key: "party", label: "Celebrate", glyph: "🎉", category: "love_outings", defaultColorKey: "berry" },
+  { key: "car", label: "Car Ride", glyph: "🚗", category: "love_outings", defaultColorKey: "coral" },
+  { key: "bus", label: "School Bus", glyph: "🚌", category: "love_outings", defaultColorKey: "gold" },
+  { key: "train", label: "Train Ride", glyph: "🚂", category: "love_outings", defaultColorKey: "coral" },
+  { key: "boat", label: "Boat Ride", glyph: "⛵", category: "love_outings", defaultColorKey: "sky" },
+  { key: "plane", label: "Trip", glyph: "✈️", category: "love_outings", defaultColorKey: "sky" },
+  { key: "stroller", label: "Stroller Walk", glyph: "🚼", category: "love_outings", defaultColorKey: "lavender" }
 ] as const;
+
+const BUILTIN_ICON_ALIASES: Readonly<Record<string, string>> = {
+  pajamas: "pyjamas",
+  paint: "paint_brush"
+};
+
+const BUILTIN_ICONS_BY_KEY: ReadonlyMap<string, BuiltinIconDef> = new Map(
+  BUILTIN_ICONS.map((item) => [item.key, item])
+);
+
+export function resolveBuiltinIcon(iconKey: string): BuiltinIconDef | undefined {
+  const trimmed = iconKey.trim();
+  const canonical = BUILTIN_ICON_ALIASES[trimmed] ?? trimmed;
+  return BUILTIN_ICONS_BY_KEY.get(canonical);
+}
 
 export function createDefaultChild(householdId: string): ChildProfile {
   return {

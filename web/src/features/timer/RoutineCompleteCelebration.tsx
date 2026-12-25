@@ -30,6 +30,12 @@ function getHeadline(timerState: ActiveTimerState, oneTimeKeptAsDaily: boolean):
   if (timerState.excusedStarAwarded) {
     return "Flexible & Focused! Golden Star!";
   }
+  if (
+    timerState.completedSegmentIds.length === 0 &&
+    timerState.routineSnapshot.segments.length > 0
+  ) {
+    return "All Steps Skipped — Try Again Next Time!";
+  }
   return "Routine Complete! Great Effort!";
 }
 

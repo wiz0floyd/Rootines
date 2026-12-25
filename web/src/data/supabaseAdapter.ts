@@ -560,6 +560,11 @@ export interface SupabaseAdapter {
     entityType: CloudDeleteEntityType,
     entityId: string
   ): Promise<void>;
+  clearEntityTombstone?(
+    householdId: string,
+    entityType: CloudDeleteEntityType,
+    entityId: string
+  ): Promise<void>;
   publishLiveSessionConflictAware(session: LiveRoutineSession): Promise<LiveSessionPublishResult>;
   clearLiveSession(householdId: string, childId: string): Promise<void>;
   subscribeHouseholdRealtime(
@@ -590,6 +595,8 @@ export function createSupabaseAdapter(
           detectSessionInUrl: true
         }
       });
+
+  const ensureHouseholdInFlight = new Map<string, Promise<Household>>();
 
   const requireClient = (): SupabaseClient => {
     if (!client) {
@@ -682,6 +689,8 @@ export function createSupabaseAdapter(
           : undefined
       });
       if (error) throw new Error(error.message);
+      // When email confirmation is required, Supabase returns data.user with data.session === null.
+      if (!data.session) return null;
       return mapSupabaseUser(data.user);
     },
 
@@ -689,7 +698,7 @@ export function createSupabaseAdapter(
       const c = requireClient();
       const redirectTo =
         typeof window !== "undefined" && window.location?.origin
-          ? window.location.origin
+          ? `${window.location.origin}${window.location.pathname || "/"}`
           : undefined;
       const { error } = await c.auth.signInWithOtp({
         email: email.trim(),
@@ -716,24 +725,50 @@ export function createSupabaseAdapter(
       };
     },
 
-    async ensureHousehold(user) {
-      const c = requireClient();
-      const { data: profile, error: profileErr } = await c
-        .from("user_profiles")
-        .select("active_household_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (profileErr) throw new Error(profileErr.message);
+    ensureHousehold(user) {
+      const existingPromise = ensureHouseholdInFlight.get(user.id);
+      if (existingPromise) return existingPromise;
 
-      const activeId =
-        typeof profile?.active_household_id === "string"
-          ? profile.active_household_id.trim()
-          : "";
-      if (activeId.length > 0) {
-        const existing = await fetchHouseholdById(activeId);
-        if (existing) return existing;
-      }
-      return createHousehold(user, "Our Family");
+      const task = (async () => {
+        const c = requireClient();
+        const { data: profile, error: profileErr } = await c
+          .from("user_profiles")
+          .select("active_household_id")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (profileErr) throw new Error(profileErr.message);
+
+        const activeId =
+          typeof profile?.active_household_id === "string"
+            ? profile.active_household_id.trim()
+            : "";
+        if (activeId.length > 0) {
+          const existing = await fetchHouseholdById(activeId);
+          if (existing) return existing;
+        }
+
+        // Check existing household_members before creating a duplicate household
+        const { data: memberships, error: memErr } = await c
+          .from("household_members")
+          .select("household_id")
+          .eq("user_id", user.id)
+          .order("joined_at", { ascending: true })
+          .limit(1);
+        if (!memErr && Array.isArray(memberships) && memberships.length > 0) {
+          const fallbackId = String((memberships[0] as { household_id?: string }).household_id ?? "").trim();
+          if (fallbackId.length > 0) {
+            const existing = await fetchHouseholdById(fallbackId);
+            if (existing) return existing;
+          }
+        }
+
+        return createHousehold(user, "Our Family");
+      })().finally(() => {
+        ensureHouseholdInFlight.delete(user.id);
+      });
+
+      ensureHouseholdInFlight.set(user.id, task);
+      return task;
     },
 
     createHousehold,
@@ -873,6 +908,16 @@ export function createSupabaseAdapter(
       if (error) throw new Error(error.message);
     },
 
+    async clearEntityTombstone(householdId, entityType, entityId) {
+      const c = requireClient();
+      const { error } = await c.rpc("clear_entity_tombstone", {
+        p_household_id: householdId,
+        p_entity_type: entityType,
+        p_entity_id: entityId
+      });
+      if (error) throw new Error(error.message);
+    },
+
     async publishLiveSessionConflictAware(session) {
       if (!client) {
         return {
@@ -882,17 +927,27 @@ export function createSupabaseAdapter(
         };
       }
 
-      const payload = liveSessionToRow(session);
-      const { data, error } = await client
-        .from("active_sessions")
-        .upsert(payload, { onConflict: "household_id,child_id" })
-        .select("*")
-        .single();
+      let upsertErrorMessage: string | undefined;
+      try {
+        const payload = liveSessionToRow(session);
+        const { data, error } = await client
+          .from("active_sessions")
+          .upsert(payload, { onConflict: "household_id,child_id" })
+          .select("*")
+          .single();
 
-      if (!error && data) {
+        if (!error && data) {
+          return {
+            applied: true,
+            serverSession: rowToLiveSession(data as ActiveSessionRow)
+          };
+        }
+        upsertErrorMessage = error?.message;
+      } catch (err) {
         return {
-          applied: true,
-          serverSession: rowToLiveSession(data as ActiveSessionRow)
+          applied: false,
+          serverSession: null,
+          error: err instanceof Error ? err.message : "Network error publishing live session."
         };
       }
 
@@ -909,7 +964,7 @@ export function createSupabaseAdapter(
           return {
             applied: false,
             serverSession: rowToLiveSession(authoritative as ActiveSessionRow),
-            error: error?.message
+            error: upsertErrorMessage
           };
         }
       } catch {
@@ -919,7 +974,7 @@ export function createSupabaseAdapter(
       return {
         applied: false,
         serverSession: null,
-        error: error?.message ?? "Could not publish live session."
+        error: upsertErrorMessage ?? "Could not publish live session."
       };
     },
 

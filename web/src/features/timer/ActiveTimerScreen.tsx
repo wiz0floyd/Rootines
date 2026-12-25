@@ -39,7 +39,7 @@ import "./timer.css";
 export interface ActiveTimerScreenProps {
   timerState: ActiveTimerState;
   isChristmas: boolean;
-  onStateChange: (next: ActiveTimerState) => void;
+  onStateChange: (next: ActiveTimerState, persistToVault?: boolean) => void;
   onExitToHome: () => void;
 }
 
@@ -78,7 +78,8 @@ export function ActiveTimerScreen({
     updateRoutine,
     publishLiveSession,
     clearLiveSession,
-    serverClockOffsetMillis
+    serverClockOffsetMillis,
+    serverClockCalibrated
   } = useRoutineStore();
 
   const [isLiveEditOpen, setIsLiveEditOpen] = useState(false);
@@ -140,7 +141,12 @@ export function ActiveTimerScreen({
         : "Standard Screen";
 
   const commitState = useCallback(
-    (next: ActiveTimerState, publishSession = false, nowEpochMillis = Date.now()) => {
+    (
+      next: ActiveTimerState,
+      publishSession = false,
+      nowEpochMillis = Date.now(),
+      persistToVault = true
+    ) => {
       const stamped = publishSession
         ? stampLocalActor(next, {
             deviceId,
@@ -148,14 +154,16 @@ export function ActiveTimerScreen({
           })
         : next;
       stateRef.current = stamped;
-      onStateChangeRef.current(stamped);
+      onStateChangeRef.current(stamped, persistToVault);
       if (publishSession) {
         const synced =
           serverClockOffsetMillis !== stamped.serverClockOffsetMillis
             ? { ...stamped, serverClockOffsetMillis }
             : stamped;
         void Promise.resolve(
-          publishLiveSession(toLiveRoutineSession(synced, nowEpochMillis))
+          publishLiveSession(
+            toLiveRoutineSession(synced, nowEpochMillis, serverClockCalibrated)
+          )
         ).then((result) => {
           if (result && !result.applied && result.serverSession) {
             const reconciled = adoptRemoteLiveSession(
@@ -167,21 +175,31 @@ export function ActiveTimerScreen({
             );
             if (reconciled !== stateRef.current) {
               stateRef.current = reconciled;
-              onStateChangeRef.current(reconciled);
+              onStateChangeRef.current(reconciled, true);
             }
           }
         });
       }
     },
-    [authUser?.displayName, deviceId, publishLiveSession, serverClockOffsetMillis]
+    [
+      authUser?.displayName,
+      deviceId,
+      publishLiveSession,
+      serverClockCalibrated,
+      serverClockOffsetMillis
+    ]
   );
 
   // Adopt newer remote live session updates in real time without re-publishing
   const remoteSession = liveSessions[timerState.childId];
   useEffect(() => {
     if (!remoteSession) return;
+    // Ignore echoes authored by this same device so in-flight ticks aren't jittered
+    if (remoteSession.updatedByDeviceId && remoteSession.updatedByDeviceId === deviceId) {
+      return;
+    }
     const current = stateRef.current;
-    const localWire = toLiveRoutineSession(current, Date.now());
+    const localWire = toLiveRoutineSession(current, Date.now(), serverClockCalibrated);
     if (!LiveTimerSyncPolicy.shouldAdoptRemoteSession(localWire, remoteSession)) {
       return;
     }
@@ -194,9 +212,9 @@ export function ActiveTimerScreen({
     );
     if (adopted !== current) {
       stateRef.current = adopted;
-      onStateChangeRef.current(adopted);
+      onStateChangeRef.current(adopted, true);
     }
-  }, [deviceId, remoteSession, serverClockOffsetMillis]);
+  }, [deviceId, remoteSession, serverClockCalibrated, serverClockOffsetMillis]);
 
   // 250ms tick interval + instant visibilitychange recalculation while running
   useEffect(() => {
@@ -207,12 +225,14 @@ export function ActiveTimerScreen({
       if (current.status !== "running") return;
       const now = Date.now();
       let next = tickActiveTimer(current, now);
+      let enteredOvertime = false;
       const currentSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
       if (
         currentSeg &&
         next.overtimeMillisInSegment > 0 &&
         next.overtimeCuePlayedForSegmentId !== currentSeg.segmentId
       ) {
+        enteredOvertime = true;
         next = {
           ...next,
           overtimeCuePlayedForSegmentId: currentSeg.segmentId
@@ -226,7 +246,8 @@ export function ActiveTimerScreen({
         );
       }
       if (next !== current) {
-        commitState(next, false, now);
+        // Only persist to IndexedDB on structural changes (e.g. entering overtime), not 4x/sec ticks
+        commitState(next, false, now, enteredOvertime);
       }
     };
 

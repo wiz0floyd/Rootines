@@ -706,5 +706,109 @@ describe("routineStore", () => {
       expect.objectContaining({ id: "default_bedtime_routine" })
     );
   });
+
+  it("prunes remotely deleted liveSessions on syncNow, tracks serverClockCalibrated, and does not recreate household on TOKEN_REFRESHED after leaveHousehold", async () => {
+    const vault = new IndexedDbVault(`test_vault_p1_sync_${Date.now()}`);
+    const hh = {
+      id: "11111111-1111-4111-8111-111111111111",
+      ownerId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      name: "Family",
+      joinCode: "ABC234",
+      proLiveSync: true
+    };
+    const user = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      email: "mom@example.com",
+      displayName: "Mom"
+    };
+    let remoteSessions = [
+      {
+        householdId: hh.id,
+        childId: "child_primary",
+        childName: "Kiddo",
+        routineSnapshot: DefaultRoutines.morningPreschool(hh.id, user.id),
+        status: "running" as const,
+        currentSegmentIndex: 0,
+        currentSegmentActiveItems: 1,
+        totalMillisInSegment: 180_000,
+        segmentEndEpochMillis: Date.now() + 180_000,
+        pausedRemainingMillis: 0,
+        pausedOvertimeMillis: 0,
+        routineStartEpochMillis: Date.now(),
+        totalPausedMillis: 0,
+        effectiveTargetEpochMillis: 0,
+        completedSegmentIds: [],
+        skippedSegmentIds: [],
+        savedProgressBySegment: {},
+        segmentOvertimeMillisById: {},
+        finishedOnTime: false,
+        hasLiveRoutineChanges: false,
+        updatedByDeviceId: "dev_remote",
+        updatedByName: "Dad",
+        revision: 1,
+        runId: "run_1",
+        watermarkEpochMillis: Date.now(),
+        serverClockCalibrated: true,
+        publishedAtClientEpochMillis: Date.now()
+      }
+    ];
+    let authCb: ((u: typeof user | null) => void) | null = null;
+    const ensureHousehold = vi.fn(async () => hh);
+    const mockAdapter = {
+      ...createSupabaseAdapter("", ""),
+      isConfigured: true,
+      getSession: vi.fn(async () => ({ user, session: {} as never })),
+      onAuthStateChange: vi.fn((cb) => {
+        authCb = cb;
+        return () => {};
+      }),
+      ensureHousehold,
+      leaveHousehold: vi.fn(async () => {}),
+      pullHouseholdSnapshot: vi.fn(async () => ({
+        children: [],
+        routines: [],
+        customIcons: [],
+        deleteRegister: [],
+        liveSessions: remoteSessions
+      })),
+      upsertChild: vi.fn(async (c) => c),
+      upsertRoutine: vi.fn(async (r) => r),
+      upsertCustomIcon: vi.fn(async (i) => i),
+      deleteEntityWithTombstone: vi.fn(async () => {}),
+      calibrateServerClockOffset: vi.fn(async () => 250),
+      subscribeHouseholdRealtime: vi.fn(() => () => {})
+    };
+
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <RoutineStoreProvider adapter={mockAdapter} vaultInstance={vault}>
+        {children}
+      </RoutineStoreProvider>
+    );
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.serverClockCalibrated).toBe(true));
+    expect(result.current.serverClockOffsetMillis).toBe(250);
+    expect(result.current.liveSessions.child_primary?.runId).toBe("run_1");
+
+    // Remote clears session -> next syncNow prunes it cleanly!
+    remoteSessions = [];
+    await act(async () => {
+      await result.current.syncNow();
+    });
+    expect(result.current.liveSessions.child_primary).toBeUndefined();
+
+    // Leave household -> subsequent TOKEN_REFRESHED (same user) must NOT recreate household
+    const ensureCallsBeforeLeave = ensureHousehold.mock.calls.length;
+    await act(async () => {
+      await result.current.leaveHousehold();
+    });
+    expect(result.current.household).toBeNull();
+    expect(result.current.serverClockCalibrated).toBe(false);
+
+    await act(async () => {
+      authCb?.(user);
+    });
+    expect(ensureHousehold.mock.calls.length).toBe(ensureCallsBeforeLeave);
+  });
 });
 

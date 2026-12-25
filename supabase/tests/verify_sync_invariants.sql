@@ -297,17 +297,72 @@ BEGIN
   END;
   ASSERT v_failed, 'Regressing watermark_epoch_millis MUST still be rejected with calibration columns present';
 
-  -- 11. Account deletion: Parent B leaves multi-member household without wiping Parent A's household
-  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
-  PERFORM public.delete_my_account_data();
-  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
-  SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
-  ASSERT v_count = 1, 'Household must remain intact for Parent A after Parent B deletes account';
+  -- 11. Migration 004 hardening: paused new run_id allowed after finished run
+  UPDATE public.active_sessions
+  SET status = 'finished', revision = 2, watermark_epoch_millis = v_now + 2000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_3';
 
-  -- Parent A (now sole member) deletes account -> household cascades cleanly
+  UPDATE public.active_sessions
+  SET status = 'paused', run_id = 'run_paused_new', revision = 1, watermark_epoch_millis = v_now + 3000
+  WHERE household_id = 'hh_family_1' AND child_id = 'child_3';
+
+  -- 12. Migration 004 hardening: hyphen-tolerant join_household_by_code & idempotent re-join
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  SELECT join_code INTO v_join_code FROM public.households WHERE id = 'hh_family_1';
+  PERFORM public.join_household_by_code(substr(v_join_code, 1, 3) || '-' || substr(v_join_code, 4, 3), 'Dad Rejoined');
+
+  -- 13. Migration 004 hardening: clear_entity_tombstone works for members and rejects non-members
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  INSERT INTO public.delete_register (household_id, entity_type, entity_id, deleted_by_uid, deleted_at_epoch_millis)
+  VALUES ('hh_family_1', 'routine', 'r_revive_test', parent_a, v_now)
+  ON CONFLICT DO NOTHING;
+
+  PERFORM set_config('request.jwt.claim.sub', outsider::text, true);
+  v_failed := false;
+  BEGIN
+    PERFORM public.clear_entity_tombstone('hh_family_1', 'routine', 'r_revive_test');
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Outsider MUST NOT be able to clear household tombstones';
+
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  PERFORM public.clear_entity_tombstone('hh_family_1', 'routine', 'r_revive_test');
+  SELECT count(*) INTO v_count
+  FROM public.delete_register
+  WHERE household_id = 'hh_family_1' AND entity_id = 'r_revive_test';
+  ASSERT v_count = 0, 'clear_entity_tombstone must remove tombstone for member';
+
+  -- 14. Migration 004 hardening: server_now_epoch_millis is VOLATILE & PUBLIC execute revoked
+  ASSERT (
+    SELECT provolatile = 'v'
+    FROM pg_proc
+    WHERE pronamespace = 'public'::regnamespace AND proname = 'server_now_epoch_millis'
+  ), 'server_now_epoch_millis must be VOLATILE';
+
+  ASSERT NOT has_function_privilege('public', 'public.delete_my_account_data()', 'EXECUTE'),
+    'PUBLIC must not have EXECUTE privilege on delete_my_account_data';
+  ASSERT NOT has_function_privilege('public', 'public.clear_entity_tombstone(text, text, text)', 'EXECUTE'),
+    'PUBLIC must not have EXECUTE privilege on clear_entity_tombstone';
+
+  -- 15. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B!
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  PERFORM public.delete_my_account_data();
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  SELECT count(*) INTO v_count
+  FROM public.households
+  WHERE id = 'hh_family_1' AND owner_id = parent_b;
+  ASSERT v_count = 1, 'Household ownership must transfer to Parent B when owner Parent A deletes account';
+
+  SELECT count(*) INTO v_count
+  FROM public.household_members
+  WHERE household_id = 'hh_family_1' AND user_id = parent_b AND role = 'owner';
+  ASSERT v_count = 1, 'Remaining member role must be promoted to owner on owner account deletion';
+
+  -- Parent B (now sole member) deletes account -> household cascades cleanly
   PERFORM public.delete_my_account_data();
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 17 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 23 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
 END $$;
