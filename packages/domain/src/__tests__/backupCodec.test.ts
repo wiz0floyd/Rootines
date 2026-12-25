@@ -403,6 +403,28 @@ describe("AC-P1BK1..AC-P1BK4 & Issue #6: RoutineBackupCodec v3", () => {
       RoutineBackupCodec.decodeCustomIconsOnly("{}", { householdId: "hh", userId: "u" })
     ).toThrow(/no valid/i);
   });
+
+  it("preserves optional storagePath on CustomSketchIcon across v3 encode/decode round-trips", () => {
+    const iconId = "33333333-3333-4333-8333-333333333333";
+    const icons: CustomSketchIcon[] = [
+      {
+        id: iconId,
+        householdId: "hh_1",
+        createdByUserId: "u1",
+        label: "Cloud Photo",
+        iconType: "photo",
+        strokesData: SAMPLE_PHOTO_DATA,
+        storagePath: "hh_1/33333333-3333-4333-8333-333333333333.webp"
+      }
+    ];
+    const encodedPack = RoutineBackupCodec.encodeCustomIconsOnly(icons);
+    const decodedPack = RoutineBackupCodec.decodeCustomIconsOnly(encodedPack, {
+      householdId: "hh_2",
+      userId: "u2",
+      remapLegacyIds: false
+    });
+    expect(decodedPack[0]?.storagePath).toBe("hh_1/33333333-3333-4333-8333-333333333333.webp");
+  });
 });
 
 describe("BackupMergePlanner", () => {

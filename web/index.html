@@ -16,13 +16,25 @@
       (function () {
         try {
           var saved = window.localStorage.getItem("rootines.theme");
-          if (
+          var theme =
             saved === "daylight" ||
             saved === "bedtime-dark" ||
             saved === "christmas-daylight" ||
             saved === "christmas-dark"
-          ) {
-            document.documentElement.dataset.theme = saved;
+              ? saved
+              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "bedtime-dark"
+                : "daylight";
+          document.documentElement.dataset.theme = theme;
+          var colors = {
+            daylight: "#2B6E36",
+            "bedtime-dark": "#191B26",
+            "christmas-daylight": "#1E6B43",
+            "christmas-dark": "#111C19"
+          };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta && colors[theme]) {
+            meta.setAttribute("content", colors[theme]);
           }
         } catch (e) {
           // Ignore storage restrictions in private browsing

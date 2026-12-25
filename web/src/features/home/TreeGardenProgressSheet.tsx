@@ -1,4 +1,4 @@
-import { TREE_STAGES, TreeGrowthEngine, type ChildProfile } from "@rootines/domain";
+import { TREE_STAGES, TreeGrowthEngine, type ChildProfile, type Routine } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import { ModalSheet } from "../../components/ModalSheet";
 import "../../components/shared.css";
@@ -7,6 +7,7 @@ import "./home.css";
 export interface TreeGardenProgressSheetProps {
   isOpen: boolean;
   child: ChildProfile;
+  routines?: readonly Routine[];
   isChristmas: boolean;
   onClose: () => void;
   onOpenParentsCorner: () => void;
@@ -14,11 +15,12 @@ export interface TreeGardenProgressSheetProps {
 
 /**
  * Displays a child's Growing Tree growth details, 6-stage milestone ladder
- * with non-color cues, and the exclusive Parents Corner entry point (AC-P1HOME1 / AC-PC1).
+ * with non-color cues, per-routine star breakdown, and the exclusive Parents Corner entry point (AC-P1HOME1 / AC-PC1).
  */
 export function TreeGardenProgressSheet({
   isOpen,
   child,
+  routines = [],
   isChristmas,
   onClose,
   onOpenParentsCorner
@@ -28,6 +30,15 @@ export function TreeGardenProgressSheet({
   const currentStageIndex = TREE_STAGES.findIndex((stage) => stage.id === treeState.stage.id);
   const nextStage = currentStageIndex >= 0 ? TREE_STAGES[currentStageIndex + 1] : undefined;
   const runWord = treeState.totalCompletions === 1 ? "run" : "runs";
+
+  const routineBreakdown = routines
+    .filter((r) => !r.oneTime)
+    .map((r) => {
+      const onTime = r.childOnTimeCounts[child.id] ?? r.onTimeCompletions;
+      const total = Math.max(r.childTotalCounts[child.id] ?? r.totalCompletions, onTime);
+      return { id: r.id, title: r.title, onTime, total };
+    })
+    .filter((item) => item.total > 0);
 
   return (
     <ModalSheet
@@ -67,6 +78,27 @@ export function TreeGardenProgressSheet({
             : "Top tree stage reached!"}
         </p>
       </div>
+
+      {routineBreakdown.length > 0 ? (
+        <section aria-labelledby="tree-routine-stars-heading">
+          <h3 id="tree-routine-stars-heading" className="section-heading">
+            On-Time Stars by Routine
+          </h3>
+          <ul className="tree-stage-ladder" aria-label="On-time stars by routine">
+            {routineBreakdown.map((item) => (
+              <li key={item.id} className="tree-stage-item">
+                <div className="tree-stage-item-main">
+                  <span className="tree-stage-item-title">{item.title}</span>
+                  <span className="tree-stage-item-req">
+                    {item.total} {item.total === 1 ? "run" : "runs"}
+                  </span>
+                </div>
+                <span className="badge-pill">{item.onTime} ★</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section aria-labelledby="tree-stages-heading">
         <h3 id="tree-stages-heading" className="section-heading">

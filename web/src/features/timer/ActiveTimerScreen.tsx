@@ -41,6 +41,7 @@ export interface ActiveTimerScreenProps {
   isChristmas: boolean;
   onStateChange: (next: ActiveTimerState, persistToVault?: boolean) => void;
   onExitToHome: () => void;
+  onMinimizeToHome?: () => void;
 }
 
 function formatTargetClock(epochMillis: number): string {
@@ -63,7 +64,8 @@ export function ActiveTimerScreen({
   timerState,
   isChristmas,
   onStateChange,
-  onExitToHome
+  onExitToHome,
+  onMinimizeToHome
 }: ActiveTimerScreenProps) {
   const {
     authUser,
@@ -76,6 +78,8 @@ export function ActiveTimerScreen({
     recordRoutineCompletion,
     adjustChildStars,
     updateRoutine,
+    deleteRoutine,
+    updateParentSettings,
     publishLiveSession,
     clearLiveSession,
     serverClockOffsetMillis,
@@ -386,6 +390,7 @@ export function ActiveTimerScreen({
       {
         ...stateRef.current,
         routineSnapshot: promoted,
+        hasLiveRoutineChanges: false,
         completionCommitted: true
       },
       false
@@ -399,6 +404,10 @@ export function ActiveTimerScreen({
       saveChangesChecked &&
       current.hasLiveRoutineChanges &&
       !current.routineSnapshot.oneTime;
+    const shouldDeleteUnpromotedOneTime =
+      current.status === "finished" &&
+      current.routineSnapshot.oneTime &&
+      !oneTimeKeptAsDaily;
 
     void (async () => {
       if (completionPromiseRef.current) {
@@ -415,16 +424,18 @@ export function ActiveTimerScreen({
             }
           : current.routineSnapshot;
         await updateRoutine(routineToSave);
+      } else if (shouldDeleteUnpromotedOneTime) {
+        await deleteRoutine(current.routineSnapshot.id);
       }
       await clearLiveSession(current.childId);
     })();
     onExitToHome();
-  }, [clearLiveSession, onExitToHome, saveChangesChecked, updateRoutine]);
+  }, [clearLiveSession, deleteRoutine, oneTimeKeptAsDaily, onExitToHome, saveChangesChecked, updateRoutine]);
 
   const playTransitionCue = useCallback(
-    (next: ActiveTimerState) => {
+    (next: ActiveTimerState, completedStep = false) => {
       if (next.status === "finished") {
-        void playCue("celebration", {
+        void playCue(next.finishedOnTime ? "celebration" : "celebrationLate", {
           isChristmas,
           enabled: parentSettings.chimesEnabled
         });
@@ -432,7 +443,7 @@ export function ActiveTimerScreen({
         return;
       }
       const nextSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
-      void playCue(nextSeg?.soundCue || "chime", {
+      void playCue(completedStep ? "starPop" : nextSeg?.soundCue || "chime", {
         isChristmas,
         enabled: parentSettings.chimesEnabled
       });
@@ -461,7 +472,16 @@ export function ActiveTimerScreen({
     const now = Date.now();
     const next = completeCurrentStep(stateRef.current, now);
     commitState(next, true, now);
-    playTransitionCue(next);
+    playTransitionCue(next, true);
+  };
+
+  const handlePreviousStep = () => {
+    const current = stateRef.current;
+    if (current.currentSegmentIndex <= 0) return;
+    const now = Date.now();
+    const next = jumpToStep(current, current.currentSegmentIndex - 1, now);
+    commitState(next, true, now);
+    playTransitionCue(next, false);
   };
 
   const handleSkipStep = () => {
@@ -575,6 +595,13 @@ export function ActiveTimerScreen({
                 By {formatTargetClock(timerState.effectiveTargetEpochMillis)}
               </span>
             ) : null}
+            {timerState.updatedByDeviceId &&
+            timerState.updatedByDeviceId !== deviceId &&
+            timerState.updatedByName ? (
+              <span className="badge-pill">
+                Live · Updated by {timerState.updatedByName}
+              </span>
+            ) : null}
           </div>
           <span
             className={`badge-pill ${wakeLock.held ? "" : "badge-pill--muted"}`.trim()}
@@ -585,6 +612,38 @@ export function ActiveTimerScreen({
         </div>
 
         <h1 className="timer-routine-title">{timerState.routineSnapshot.title}</h1>
+
+        <div className="action-row">
+          {onMinimizeToHome ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onMinimizeToHome}
+            >
+              Minimize
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="choice-pill"
+            aria-pressed={!parentSettings.chimesEnabled}
+            onClick={() =>
+              void updateParentSettings?.({ chimesEnabled: !parentSettings.chimesEnabled })
+            }
+          >
+            <span aria-hidden="true">{parentSettings.chimesEnabled ? "🔔" : "🔇"}</span>
+            <span>{parentSettings.chimesEnabled ? "Sound On" : "Muted"}</span>
+          </button>
+          {timerState.currentSegmentIndex > 0 ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={handlePreviousStep}
+            >
+              Previous Step
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {hasFlexAdjustments ? (

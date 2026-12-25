@@ -810,5 +810,85 @@ describe("routineStore", () => {
     });
     expect(ensureHousehold.mock.calls.length).toBe(ensureCallsBeforeLeave);
   });
+
+  it("prepends new custom icons to index 0 and clears dangling icon references on deleteCustomIcon", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    await act(async () => {
+      await result.current.saveCustomIcon({
+        id: "icon_older",
+        householdId: "local_household",
+        createdByUserId: "local_user",
+        label: "Older",
+        iconType: "vector",
+        strokesData: "mint|m|0.100,0.100;0.900,0.900"
+      });
+      await result.current.saveCustomIcon({
+        id: "icon_newer",
+        householdId: "local_household",
+        createdByUserId: "local_user",
+        label: "Newer",
+        iconType: "vector",
+        strokesData: "sky|m|0.100,0.100;0.900,0.900"
+      });
+    });
+
+    expect(result.current.customIcons.map((i) => i.id)).toEqual(["icon_newer", "icon_older"]);
+
+    const child = result.current.children[0]!;
+    const routine = result.current.routines[0]!;
+    await act(async () => {
+      await result.current.updateChild({ ...child, avatarIconKey: "sketch_icon_newer" });
+      await result.current.updateRoutine({
+        ...routine,
+        iconKey: "sketch_icon_newer",
+        segments: routine.segments.map((seg, idx) =>
+          idx === 0 ? { ...seg, iconKey: "custom:icon_newer" } : seg
+        )
+      });
+    });
+
+    await act(async () => {
+      await result.current.deleteCustomIcon("icon_newer");
+    });
+
+    const updatedChild = result.current.children.find((c) => c.id === child.id)!;
+    const updatedRoutine = result.current.routines.find((r) => r.id === routine.id)!;
+    expect(updatedChild.avatarIconKey).toBe("star");
+    expect(updatedRoutine.iconKey).toBe("");
+    expect(updatedRoutine.segments[0]?.iconKey).toBe("star");
+  });
+
+  it("duplicates a routine with fresh segmentIds, zero completions, and max+1 sortOrder", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    const source = result.current.routines[0]!;
+    await act(async () => {
+      await result.current.recordRoutineCompletion(source.id, true, result.current.children[0]!.id);
+    });
+
+    let copyId = "";
+    await act(async () => {
+      const copy = await result.current.duplicateRoutine(source.id);
+      expect(copy).not.toBeNull();
+      copyId = copy!.id;
+    });
+
+    const copy = result.current.routines.find((r) => r.id === copyId)!;
+    expect(copy.id).not.toBe(source.id);
+    expect(copy.title).toContain("Copy");
+    expect(copy.onTimeCompletions).toBe(0);
+    expect(copy.totalCompletions).toBe(0);
+    expect(copy.childOnTimeCounts).toEqual({});
+    expect(copy.childTotalCounts).toEqual({});
+    expect(copy.sortOrder).toBeGreaterThan(
+      Math.max(...result.current.routines.filter((r) => r.id !== copyId).map((r) => r.sortOrder))
+    );
+    expect(copy.segments.map((s) => s.segmentId)).not.toEqual(
+      source.segments.map((s) => s.segmentId)
+    );
+  });
 });
 

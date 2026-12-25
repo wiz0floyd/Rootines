@@ -166,18 +166,51 @@ function RootinesAppContent() {
     };
   }, []);
 
-  // Restore an interrupted foreground timer from the IndexedDB Local Vault on reopen.
+  // Unlock Web Audio on the user's first pointer gesture anywhere in the app (mobile Safari/Chrome).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleFirstGesture = () => {
+      void unlockAudioContext();
+    };
+    window.addEventListener("pointerdown", handleFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstGesture);
+    };
+  }, []);
+
+  // Restore an interrupted foreground timer (or Celebration screen) from IndexedDB on reopen,
+  // expiring abandoned sessions older than 18 hours and suppressing stale overtime chimes.
   useEffect(() => {
     if (!isReady || timerHydrated) return;
     let cancelled = false;
+    const MAX_TIMER_AGE_MS = 18 * 60 * 60 * 1000;
     void (async () => {
       try {
         const saved = await vault.loadActiveTimerState<ActiveTimerState>();
         if (cancelled) return;
-        if (saved && saved.status !== "finished" && saved.routineSnapshot?.segments?.length > 0) {
-          const reconciled =
-            saved.status === "running" ? tickActiveTimer(saved, Date.now()) : saved;
+        if (saved && saved.routineSnapshot?.segments?.length > 0) {
+          const now = Date.now();
+          const ageMs =
+            saved.routineStartEpochMillis > 0 ? now - saved.routineStartEpochMillis : 0;
+          if (ageMs > MAX_TIMER_AGE_MS) {
+            await vault.saveActiveTimerState(null);
+            return;
+          }
+          let reconciled =
+            saved.status === "running" ? tickActiveTimer(saved, now) : saved;
+          const activeSeg = reconciled.routineSnapshot.segments[reconciled.currentSegmentIndex];
+          if (
+            activeSeg &&
+            reconciled.overtimeMillisInSegment > 0 &&
+            reconciled.overtimeCuePlayedForSegmentId !== activeSeg.segmentId
+          ) {
+            reconciled = {
+              ...reconciled,
+              overtimeCuePlayedForSegmentId: activeSeg.segmentId
+            };
+          }
           setActiveTimerState(reconciled);
+          pushAppViewHistory("timer");
           setView("timer");
         }
       } catch {
@@ -288,6 +321,11 @@ function RootinesAppContent() {
     [deviceId, serverClockOffsetMillis]
   );
 
+  const handleMinimizeTimerToHome = useCallback(() => {
+    setView("home");
+    replaceAppViewHistory("home");
+  }, []);
+
   const handleExitTimerToHome = useCallback(() => {
     parentGateUnlockedRef.current = false;
     setActiveTimerState(null);
@@ -345,14 +383,24 @@ function RootinesAppContent() {
           {isHome ? (
             <h1 className="app-title">{APP_IDENTITY.appName}</h1>
           ) : (
-            <span className="app-title" aria-label={APP_IDENTITY.appName}>
-              {APP_IDENTITY.appName}
-            </span>
+            <span className="app-title">{APP_IDENTITY.appName}</span>
           )}
-          <span className="status-pill" aria-label={`Active theme: ${tokens.label}`}>
-            <span aria-hidden="true">✓</span>
-            <span>{tokens.label}</span>
-          </span>
+          <div className="action-row">
+            <span className="status-pill">
+              <span aria-hidden="true">✓</span>
+              <span>{tokens.label}</span>
+            </span>
+            <button
+              type="button"
+              className="choice-pill"
+              aria-pressed={tokens.isDark}
+              aria-label={tokens.isDark ? "Daylight mode" : "Bedtime mode"}
+              onClick={toggleDark}
+            >
+              <span aria-hidden="true">{tokens.isDark ? "☀️" : "🌙"}</span>
+              <span>{tokens.isDark ? "Daylight" : "Bedtime"}</span>
+            </button>
+          </div>
         </div>
         {isHome && <p className="app-tagline">{APP_IDENTITY.tagline}</p>}
       </header>
@@ -370,6 +418,7 @@ function RootinesAppContent() {
             isChristmas={tokens.isChristmas}
             onStateChange={handleTimerStateChange}
             onExitToHome={handleExitTimerToHome}
+            onMinimizeToHome={handleMinimizeTimerToHome}
           />
         ) : view === "drawing" ? (
           <DrawingSpaceScreen

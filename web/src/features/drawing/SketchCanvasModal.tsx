@@ -445,7 +445,12 @@ export function SketchCanvasModal({
       return;
     }
 
-    const trimmedLabel = label.trim().slice(0, MAX_LABEL_LENGTH) || DEFAULT_DRAWING_LABEL;
+    const rawTrimmed = label.trim() || DEFAULT_DRAWING_LABEL;
+    const labelWithCopy =
+      asCopy && editingIcon && rawTrimmed.toLowerCase() === editingIcon.label.trim().toLowerCase()
+        ? `${rawTrimmed.slice(0, MAX_LABEL_LENGTH - 7).trim()} (Copy)`
+        : rawTrimmed;
+    const trimmedLabel = labelWithCopy.slice(0, MAX_LABEL_LENGTH) || DEFAULT_DRAWING_LABEL;
     const preserveId = !asCopy && editingIcon !== null;
     const iconToSave: CustomSketchIcon = {
       id: preserveId ? editingIcon.id : createSketchUuid(),

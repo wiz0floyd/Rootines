@@ -402,11 +402,15 @@ function encodeRoutine(routine: Routine): Record<string, unknown> {
 }
 
 function encodeCustomIcon(icon: CustomSketchIcon): Record<string, unknown> {
-  return {
+  const out: Record<string, unknown> = {
     id: icon.id.trim() || `drw_${generateUuidV4().replace(/-/g, "").slice(0, 10)}`,
     label: icon.label.trim().slice(0, 30) || "My Drawing",
     strokesData: (icon.strokesData ?? "").slice(0, SketchStrokeCodec.MAX_ENCODED_LENGTH)
   };
+  if (typeof icon.storagePath === "string" && icon.storagePath.trim().length > 0) {
+    out.storagePath = icon.storagePath.trim().slice(0, 512);
+  }
+  return out;
 }
 
 function decodeCustomIconObject(
@@ -419,7 +423,8 @@ function decodeCustomIconObject(
   const strokesData = optString(obj, "strokesData", "")
     .trim()
     .slice(0, SketchStrokeCodec.MAX_ENCODED_LENGTH);
-  if (strokesData.length === 0) return null;
+  const storagePath = optString(obj, "storagePath", "").trim().slice(0, 512);
+  if (strokesData.length === 0 && storagePath.length === 0) return null;
 
   const rawId = optString(obj, "id", "").trim();
   const id = resolveEntityId(
@@ -431,14 +436,16 @@ function decodeCustomIconObject(
     options.preserveExistingIds?.icons
   );
   const label = optString(obj, "label", "My Drawing").trim().slice(0, 30) || "My Drawing";
-  return {
+  const decoded: CustomSketchIcon = {
     id,
     householdId: options.householdId,
     createdByUserId: options.userId,
     label,
-    iconType: isPhotoIconData(strokesData) ? "photo" : "vector",
-    strokesData
+    iconType: isPhotoIconData(strokesData) || storagePath.length > 0 ? "photo" : "vector",
+    ...(strokesData.length > 0 ? { strokesData } : {}),
+    ...(storagePath.length > 0 ? { storagePath } : {})
   };
+  return decoded;
 }
 
 export const RoutineBackupCodec = {

@@ -181,6 +181,30 @@ export function RoutineCompleteCelebration({
           </p>
         </div>
 
+        {(() => {
+          const overtimeEntries = timerState.routineSnapshot.segments
+            .map((seg) => ({
+              id: seg.segmentId,
+              title: seg.title,
+              ms: timerState.segmentOvertimeMillisById[seg.segmentId] ?? 0
+            }))
+            .filter((item) => item.ms > 0);
+          if (overtimeEntries.length === 0) return null;
+          return (
+            <div className="inline-alert" role="region" aria-label="Overtime summary">
+              <strong>Steps with extra time:</strong>{" "}
+              {overtimeEntries
+                .map(
+                  (entry) =>
+                    `${entry.title} (+${TreeGrowthEngine.formatDurationMinutesSeconds(
+                      Math.ceil(entry.ms / 1000)
+                    )})`
+                )
+                .join(", ")}
+            </div>
+          );
+        })()}
+
         {showExcusedCheckbox ? (
           <button
             type="button"

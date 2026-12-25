@@ -99,9 +99,14 @@ export function useWakeLock(active: boolean): WakeLockState {
     }
 
     let cancelled = false;
+    let pendingRetry = false;
 
     const acquire = async () => {
-      if (cancelled || sentinelRef.current || inFlightRef.current) return;
+      if (cancelled || sentinelRef.current) return;
+      if (inFlightRef.current) {
+        pendingRetry = true;
+        return;
+      }
       inFlightRef.current = true;
       try {
         const sentinel = await activeApi.request("screen");
@@ -140,6 +145,10 @@ export function useWakeLock(active: boolean): WakeLockState {
         }
       } finally {
         inFlightRef.current = false;
+        if (pendingRetry && !cancelled && mountedRef.current && !sentinelRef.current) {
+          pendingRetry = false;
+          void acquire();
+        }
       }
     };
 
@@ -156,6 +165,7 @@ export function useWakeLock(active: boolean): WakeLockState {
 
     return () => {
       cancelled = true;
+      pendingRetry = false;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }

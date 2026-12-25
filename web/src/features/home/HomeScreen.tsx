@@ -568,6 +568,7 @@ export function HomeScreen({
         <TreeGardenProgressSheet
           isOpen={progressSheetOpen}
           child={activeChild}
+          routines={routines}
           isChristmas={isChristmas}
           onClose={() => setProgressSheetOpen(false)}
           onOpenParentsCorner={() => {

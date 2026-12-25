@@ -406,10 +406,10 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       />
     );
 
-    // Finish step 1 -> plays step 2 cue ("twinkle") with Christmas mode
+    // Finish step 1 -> plays tactile starPop chime with Christmas mode
     fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
     expect(screen.getByRole("heading", { level: 2, name: "Put On Shoes" })).toBeInTheDocument();
-    expect(playCueMock).toHaveBeenCalledWith("twinkle", { isChristmas: true, enabled: true });
+    expect(playCueMock).toHaveBeenCalledWith("starPop", { isChristmas: true, enabled: true });
 
     // Finish step 2 -> enters celebration and commits completion once
     fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));

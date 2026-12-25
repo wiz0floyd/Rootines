@@ -101,6 +101,7 @@ export interface RoutineStoreContextValue {
   ): Promise<ChildProfile>;
 
   createRoutine(routine: Omit<Routine, "id"> & { id?: string }): Promise<Routine>;
+  duplicateRoutine(routineId: string): Promise<Routine | null>;
   updateRoutine(routine: Routine): Promise<void>;
   reorderRoutines(orderedIds: string[]): Promise<void>;
   recordRoutineCompletion(
@@ -999,11 +1000,17 @@ export function RoutineStoreProvider({
         return;
       }
 
-      const remaining = current.children
-        .filter((c) => c.id !== childId)
-        .map((c, idx) => ({ ...c, sortOrder: idx }));
       const nextPending = new Set(current.pendingChildUpserts);
       nextPending.delete(childId);
+      const remaining = current.children
+        .filter((c) => c.id !== childId)
+        .map((c, idx) => {
+          if (c.sortOrder !== idx) {
+            nextPending.add(c.id);
+            return { ...c, sortOrder: idx };
+          }
+          return c;
+        });
 
       const nextPendingRoutines = new Set(current.pendingRoutineUpserts);
       const nextRoutines = current.routines.map((routine) => {
@@ -1037,6 +1044,13 @@ export function RoutineStoreProvider({
         pendingChildUpserts: nextPending,
         pendingRoutineUpserts: nextPendingRoutines
       });
+
+      if (liveSessionsRef.current[childId]) {
+        const nextSessions = { ...liveSessionsRef.current };
+        delete nextSessions[childId];
+        liveSessionsRef.current = nextSessions;
+        setLiveSessions(nextSessions);
+      }
 
       if (settingsRef.current.selectedChildId === childId) {
         await updateParentSettings({ selectedChildId: remaining[0]?.id ?? null });
@@ -1093,6 +1107,10 @@ export function RoutineStoreProvider({
   const createRoutine = useCallback(
     async (input: Omit<Routine, "id"> & { id?: string }): Promise<Routine> => {
       const current = vaultRef.current;
+      const maxSort = current.routines.reduce(
+        (acc, r) => (Number.isFinite(r.sortOrder) && r.sortOrder > acc ? r.sortOrder : acc),
+        -1
+      );
       const nextRoutine: Routine = {
         ...input,
         id: input.id && input.id.trim().length > 0 ? input.id.trim() : createEntityUuid(),
@@ -1101,7 +1119,7 @@ export function RoutineStoreProvider({
         sortOrder:
           Number.isFinite(input.sortOrder) && input.sortOrder >= 0
             ? input.sortOrder
-            : current.routines.length
+            : maxSort + 1
       };
       const nextPending = new Set(current.pendingRoutineUpserts);
       nextPending.add(nextRoutine.id);
@@ -1118,6 +1136,31 @@ export function RoutineStoreProvider({
       return nextRoutine;
     },
     [commitVaultSnapshot, scheduleCloudSync]
+  );
+
+  const duplicateRoutine = useCallback(
+    async (routineId: string): Promise<Routine | null> => {
+      const current = vaultRef.current;
+      const source = current.routines.find((r) => r.id === routineId);
+      if (!source) return null;
+      const copyTitle = `${source.title.trim()} (Copy)`.slice(0, 40);
+      return createRoutine({
+        ...source,
+        id: undefined,
+        title: copyTitle,
+        sortOrder: -1,
+        onTimeCompletions: 0,
+        totalCompletions: 0,
+        lastCompletedOnTime: false,
+        childOnTimeCounts: {},
+        childTotalCounts: {},
+        segments: source.segments.map((seg, idx) => ({
+          ...seg,
+          segmentId: `seg_${createEntityUuid().replace(/-/g, "").slice(0, 8)}_${idx}`
+        }))
+      });
+    },
+    [createRoutine]
   );
 
   const updateRoutine = useCallback(
@@ -1272,11 +1315,17 @@ export function RoutineStoreProvider({
   const deleteRoutine = useCallback(
     async (routineId: string): Promise<void> => {
       const current = vaultRef.current;
-      const remaining = current.routines
-        .filter((r) => r.id !== routineId)
-        .map((r, idx) => ({ ...r, sortOrder: idx }));
       const nextPending = new Set(current.pendingRoutineUpserts);
       nextPending.delete(routineId);
+      const remaining = current.routines
+        .filter((r) => r.id !== routineId)
+        .map((r, idx) => {
+          if (r.sortOrder !== idx) {
+            nextPending.add(r.id);
+            return { ...r, sortOrder: idx };
+          }
+          return r;
+        });
 
       const tombstoneKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, routineId);
       const nextTombstones = {
@@ -1315,7 +1364,7 @@ export function RoutineStoreProvider({
       const exists = current.customIcons.some((i) => i.id === normalized.id);
       const nextIcons = exists
         ? current.customIcons.map((i) => (i.id === normalized.id ? normalized : i))
-        : [...current.customIcons, normalized];
+        : [normalized, ...current.customIcons];
       const nextPending = new Set(current.pendingIconUpserts);
       nextPending.add(normalized.id);
       const nextTombstones = { ...current.tombstones };
@@ -1337,8 +1386,35 @@ export function RoutineStoreProvider({
     async (iconId: string): Promise<void> => {
       const current = vaultRef.current;
       const remaining = current.customIcons.filter((i) => i.id !== iconId);
-      const nextPending = new Set(current.pendingIconUpserts);
-      nextPending.delete(iconId);
+      const nextPendingIcons = new Set(current.pendingIconUpserts);
+      nextPendingIcons.delete(iconId);
+
+      // Clear dangling sketch_<id> / custom:<id> references across children, routines, and segments
+      const nextPendingChildren = new Set(current.pendingChildUpserts);
+      const nextChildren = current.children.map((child) => {
+        if (extractCustomIconId(child.avatarIconKey) === iconId) {
+          nextPendingChildren.add(child.id);
+          return { ...child, avatarIconKey: "star" };
+        }
+        return child;
+      });
+
+      const nextPendingRoutines = new Set(current.pendingRoutineUpserts);
+      const nextRoutines = current.routines.map((routine) => {
+        let changed = false;
+        const nextIconKey =
+          extractCustomIconId(routine.iconKey) === iconId ? ((changed = true), "") : routine.iconKey;
+        const nextSegments = routine.segments.map((seg) => {
+          if (extractCustomIconId(seg.iconKey) === iconId) {
+            changed = true;
+            return { ...seg, iconKey: "star" };
+          }
+          return seg;
+        });
+        if (!changed) return routine;
+        nextPendingRoutines.add(routine.id);
+        return { ...routine, iconKey: nextIconKey, segments: nextSegments };
+      });
 
       const tombstoneKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, iconId);
       const nextTombstones = {
@@ -1354,9 +1430,13 @@ export function RoutineStoreProvider({
 
       await commitVaultSnapshot({
         ...current,
+        children: nextChildren,
+        routines: nextRoutines,
         customIcons: remaining,
         tombstones: nextTombstones,
-        pendingIconUpserts: nextPending
+        pendingChildUpserts: nextPendingChildren,
+        pendingRoutineUpserts: nextPendingRoutines,
+        pendingIconUpserts: nextPendingIcons
       });
       scheduleCloudSync();
     },
@@ -1745,6 +1825,7 @@ export function RoutineStoreProvider({
       deleteChild,
       adjustChildStars,
       createRoutine,
+      duplicateRoutine,
       updateRoutine,
       reorderRoutines,
       recordRoutineCompletion,
@@ -1794,6 +1875,7 @@ export function RoutineStoreProvider({
       deleteChild,
       adjustChildStars,
       createRoutine,
+      duplicateRoutine,
       updateRoutine,
       reorderRoutines,
       recordRoutineCompletion,

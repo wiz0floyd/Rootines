@@ -62,10 +62,7 @@ const FLEX_UNIT_SECONDS_OPTIONS: readonly { readonly seconds: number; readonly l
   { seconds: 600, label: "10m" }
 ] as const;
 
-const EDITOR_SOUND_CUES: readonly { readonly key: string; readonly label: string }[] = [
-  ...SOUND_CUE_OPTIONS,
-  { key: "lullaby", label: "Gentle Lullaby" }
-];
+const EDITOR_SOUND_CUES: readonly { readonly key: string; readonly label: string }[] = SOUND_CUE_OPTIONS;
 
 type IconPickerTarget =
   | { kind: "routine" }
@@ -539,6 +536,27 @@ export function RoutineEditorSheet({
       const resolvedDays = oneTime ? [] : ScheduleDays.normalize(targetDays);
       const resolvedReminderEnabled = targetTimeEnabled ? startReminderEnabled : false;
 
+      const normalizedAssignedChildIds =
+        children.length <= 1 ||
+        (assignedChildIds.length >= children.length &&
+          children.every((c) => assignedChildIds.includes(c.id)))
+          ? []
+          : [...assignedChildIds];
+
+      const seenSegIds = new Set<string>();
+      const uniqueSegments = preparedSegments.map((seg, idx) => {
+        let segId = seg.segmentId;
+        while (seenSegIds.has(segId)) {
+          segId = `${seg.segmentId}_${idx}`;
+        }
+        seenSegIds.add(segId);
+        return {
+          ...seg,
+          segmentId: segId,
+          title: seg.title.trim().slice(0, 40)
+        };
+      });
+
       let savedRoutine: Routine;
       if (routine) {
         const latestRoutine = routines.find((r) => r.id === routine.id) ?? routine;
@@ -548,14 +566,14 @@ export function RoutineEditorSheet({
           iconKey,
           themeKey,
           oneTime,
-          assignedChildIds: [...assignedChildIds],
+          assignedChildIds: normalizedAssignedChildIds,
           targetTimeEnabled,
           targetHour,
           targetMinute,
           targetDays: resolvedDays,
           startReminderEnabled: resolvedReminderEnabled,
           startReminderMinutesBefore,
-          segments: preparedSegments
+          segments: uniqueSegments
         };
         await updateRoutine(savedRoutine);
       } else {
@@ -566,20 +584,20 @@ export function RoutineEditorSheet({
           iconKey,
           themeKey,
           oneTime,
-          assignedChildIds: [...assignedChildIds],
+          assignedChildIds: normalizedAssignedChildIds,
           targetTimeEnabled,
           targetHour,
           targetMinute,
           targetDays: resolvedDays,
           startReminderEnabled: resolvedReminderEnabled,
           startReminderMinutesBefore,
-          sortOrder: routines.length,
+          sortOrder: -1,
           onTimeCompletions: 0,
           totalCompletions: 0,
           lastCompletedOnTime: false,
           childOnTimeCounts: {},
           childTotalCounts: {},
-          segments: preparedSegments
+          segments: uniqueSegments
         });
       }
       onSaved?.(savedRoutine);

@@ -45,11 +45,13 @@ const CHILD_AVATAR_KEYS = [
 
 const CHILD_COLOR_OPTIONS = [
   { key: "mint", label: "Mint" },
+  { key: "coral", label: "Coral" },
   { key: "sky", label: "Sky" },
+  { key: "gold", label: "Gold" },
   { key: "tangerine", label: "Tangerine" },
   { key: "lavender", label: "Lavender" },
   { key: "berry", label: "Berry" },
-  { key: "gold", label: "Gold" }
+  { key: "periwinkle", label: "Periwinkle" }
 ] as const;
 
 const REMINDER_LEAD_OPTIONS = [
@@ -366,12 +368,12 @@ export function ParentsCornerScreen({
   const handleApplyExactCount = () => {
     const trimmed = exactCountInput.trim();
     if (!/^\d+$/.test(trimmed)) {
-      setExactCountError("Enter a whole number between 0 and 999.");
+      setExactCountError(`Enter a whole number between 0 and ${StarAdjustmentMath.MAX_STARS}.`);
       return;
     }
     const parsed = Number.parseInt(trimmed, 10);
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 999) {
-      setExactCountError("Enter a whole number between 0 and 999.");
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > StarAdjustmentMath.MAX_STARS) {
+      setExactCountError(`Enter a whole number between 0 and ${StarAdjustmentMath.MAX_STARS}.`);
       return;
     }
     setExactCountError(null);
@@ -412,6 +414,7 @@ export function ParentsCornerScreen({
         avatarIconKey: newChildAvatar,
         colorKey: newChildColor
       });
+      await store.updateParentSettings({ selectedChildId: created.id });
       setNewChildName("");
       setNewChildAvatar("star");
       setNewChildColor("mint");
@@ -860,7 +863,7 @@ export function ParentsCornerScreen({
                     type="number"
                     className="text-input"
                     min={0}
-                    max={999}
+                    max={StarAdjustmentMath.MAX_STARS}
                     value={exactCountInput}
                     onChange={(e) => setExactCountInput(e.target.value)}
                   />

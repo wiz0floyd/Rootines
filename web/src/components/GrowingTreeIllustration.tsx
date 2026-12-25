@@ -393,8 +393,10 @@ export function GrowingTreeIllustration({
 
   const canopyStarCount = Math.min(state.totalOnTimeCompletions, STAR_POSITIONS.length);
 
+  const isWideBadge = state.totalOnTimeCompletions >= 1000;
+
   return (
-    <figure className="growing-tree-figure">
+    <div className="growing-tree-figure">
       <svg
         role="img"
         aria-label={resolvedLabel}
@@ -449,9 +451,9 @@ export function GrowingTreeIllustration({
         {/* High-contrast star count badge */}
         <g data-testid="tree-star-badge">
           <rect
-            x="126"
+            x={isWideBadge ? "112" : "126"}
             y="148"
-            width="58"
+            width={isWideBadge ? "72" : "58"}
             height="30"
             rx="15"
             fill="var(--color-card)"
@@ -459,16 +461,16 @@ export function GrowingTreeIllustration({
             strokeWidth="2.5"
           />
           <path
-            d={starPath(142, 163, 8, 3.5)}
+            d={starPath(isWideBadge ? 128 : 142, 163, 8, 3.5)}
             fill="var(--color-tree-star)"
             stroke="var(--color-ink)"
             strokeWidth="1"
           />
           <text
-            x="164"
+            x={isWideBadge ? "158" : "164"}
             y="168"
             textAnchor="middle"
-            fontSize="14"
+            fontSize={isWideBadge ? "12" : "14"}
             fontWeight="700"
             fill="var(--color-ink)"
           >
@@ -476,6 +478,6 @@ export function GrowingTreeIllustration({
           </text>
         </g>
       </svg>
-    </figure>
+    </div>
   );
 }
