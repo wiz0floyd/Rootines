@@ -783,4 +783,95 @@ describe("ParentsCornerScreen", () => {
     expect(exported.version).toBe(3);
     expect(exported.app).toBe("Rootines");
   });
+
+  it("supports picking a custom vector drawing avatar via IconPickerModal and reordering children with equal sortOrder (AC-P1PC3)", async () => {
+    const user = userEvent.setup();
+    const vaultInstance = new IndexedDbVault(`test_avatars_${Math.random()}`);
+    await vaultInstance.markInitialized();
+    await vaultInstance.saveVaultSnapshot({
+      householdId: "local_household",
+      children: [
+        {
+          id: "c_1",
+          householdId: "local_household",
+          name: "Alpha",
+          avatarIconKey: "star",
+          colorKey: "sky",
+          sortOrder: 0,
+          onTimeCompletions: 1,
+          totalCompletions: 1,
+          progressRevision: 0,
+          starAdjustmentHistory: []
+        },
+        {
+          id: "c_2",
+          householdId: "local_household",
+          name: "Beta",
+          avatarIconKey: "sun",
+          colorKey: "mint",
+          sortOrder: 0,
+          onTimeCompletions: 2,
+          totalCompletions: 2,
+          progressRevision: 0,
+          starAdjustmentHistory: []
+        }
+      ],
+      routines: [],
+      customIcons: [
+        {
+          id: "drw_rocket_avatar",
+          householdId: "local_household",
+          createdByUserId: "local_user",
+          label: "Rocket",
+          iconType: "vector",
+          strokesData: "coral|m|0.100,0.800;0.500,0.100;0.900,0.800"
+        }
+      ],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(),
+      updatedAtMillis: Date.now()
+    });
+
+    renderParentsCorner({ vaultInstance });
+    await screen.findByRole("button", { name: "Move Beta up" });
+
+    // Reorder when both start at sortOrder: 0
+    await user.click(screen.getByRole("button", { name: "Move Beta up" }));
+    await waitFor(async () => {
+      const snap = await vaultInstance.loadVaultSnapshot();
+      expect(snap?.children.map((c) => c.id)).toEqual(["c_2", "c_1"]);
+      expect(snap?.children.map((c) => c.sortOrder)).toEqual([0, 1]);
+    });
+
+    // Pick custom vector icon in Edit Child form
+    await user.click(screen.getByRole("button", { name: "Edit Alpha" }));
+    await user.click(screen.getByRole("button", { name: /choose avatar icon/i }));
+    const picker = await screen.findByTestId("icon-picker-modal");
+    await user.click(within(picker).getByRole("tab", { name: /my icons/i }));
+    await user.click(within(picker).getByRole("button", { name: /rocket/i }));
+    await user.click(screen.getByRole("button", { name: /save child/i }));
+
+    await waitFor(async () => {
+      const snap = await vaultInstance.loadVaultSnapshot();
+      const alpha = snap?.children.find((c) => c.id === "c_1");
+      expect(alpha?.avatarIconKey).toBe("sketch_drw_rocket_avatar");
+    });
+
+    // Pick custom vector icon in Add Child form
+    await user.click(screen.getByRole("button", { name: /add child/i }));
+    await user.type(screen.getByLabelText(/child name/i), "Nova");
+    await user.click(screen.getByRole("button", { name: /choose avatar icon/i }));
+    const picker2 = await screen.findByTestId("icon-picker-modal");
+    await user.click(within(picker2).getByRole("tab", { name: /my icons/i }));
+    await user.click(within(picker2).getByRole("button", { name: /rocket/i }));
+    await user.click(screen.getByRole("button", { name: /add profile/i }));
+
+    await waitFor(async () => {
+      const snap = await vaultInstance.loadVaultSnapshot();
+      const nova = snap?.children.find((c) => c.name === "Nova");
+      expect(nova?.avatarIconKey).toBe("sketch_drw_rocket_avatar");
+    });
+  });
 });

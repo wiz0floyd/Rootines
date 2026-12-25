@@ -128,7 +128,9 @@ function createSpies() {
       ) => Promise<ChildProfile>
     >(),
     publishLiveSession: vi.fn<(session: LiveRoutineSession) => Promise<{ applied: boolean; serverSession: LiveRoutineSession }>>(),
-    clearLiveSession: vi.fn<(childId: string) => Promise<void>>()
+    clearLiveSession: vi.fn<(childId: string) => Promise<void>>(),
+    updateRoutine: vi.fn<(routine: Routine) => Promise<void>>(),
+    deleteRoutine: vi.fn<(routineId: string) => Promise<void>>()
   };
 }
 
@@ -140,8 +142,12 @@ function TimerHarness({
   customIcons = [],
   onExitToHome = vi.fn(),
   onStateChangeSpy,
+  remoteLiveSessions,
   spies
-}: HarnessOptions & { spies: ReturnType<typeof createSpies> }) {
+}: HarnessOptions & {
+  spies: ReturnType<typeof createSpies>;
+  remoteLiveSessions?: Record<string, LiveRoutineSession>;
+}) {
   const [timerState, setTimerState] = useState<ActiveTimerState>(initialState);
   const [storeState, setStoreState] = useState<MockStoreState>({
     children: [initialChild],
@@ -202,12 +208,20 @@ function TimerHarness({
     });
   });
 
+  spies.updateRoutine.mockResolvedValue(undefined);
+  spies.deleteRoutine.mockResolvedValue(undefined);
+
   mockStoreRef.current = {
     ...storeState,
+    liveSessions: remoteLiveSessions ?? storeState.liveSessions,
+    deviceId: "dev_1",
+    authUser: { id: "user_1", email: "mom@example.com", displayName: "Mom" },
     recordRoutineCompletion: spies.recordRoutineCompletion,
     adjustChildStars: spies.adjustChildStars,
     publishLiveSession: spies.publishLiveSession,
-    clearLiveSession: spies.clearLiveSession
+    clearLiveSession: spies.clearLiveSession,
+    updateRoutine: spies.updateRoutine,
+    deleteRoutine: spies.deleteRoutine
   };
 
   return (
@@ -583,7 +597,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(spies.publishLiveSession).toHaveBeenCalled();
 
     // Adjust Brush Teeth duration +1m
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add 1 minute to Brush Teeth" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "+1m — add 1 minute to Brush Teeth" }));
     expect(screen.getByTestId("timer-clock")).toHaveTextContent("02:45");
 
     // Validation error when submitting empty quick step title
@@ -688,12 +702,247 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "Subtract 1 minute from Quick Wave" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add 1 minute to Long Trip" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "−1m — subtract 1 minute from Quick Wave" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "+1m — add 1 minute to Long Trip" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add 1 minute to Quick Wave" }));
+    fireEvent.click(screen.getByRole("button", { name: "+1m — add 1 minute to Quick Wave" }));
     expect(onUpdateDuration).toHaveBeenCalledWith("seg_min", 90);
-    fireEvent.click(screen.getByRole("button", { name: "Subtract 1 minute from Long Trip" }));
+    fireEvent.click(screen.getByRole("button", { name: "−1m — subtract 1 minute from Long Trip" }));
     expect(onUpdateDuration).toHaveBeenCalledWith("seg_max", 7140);
+  });
+
+  it("adopts newer remote pause/finish session updates without double-committing completion", async () => {
+    const spies = createSpies();
+    const routine = createRoutine();
+    const initialState = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+    const remotePaused: LiveRoutineSession = {
+      householdId: "hh_1",
+      childId: "child_1",
+      childName: "Maya",
+      routineSnapshot: routine,
+      status: "paused",
+      currentSegmentIndex: 1,
+      currentSegmentActiveItems: 1,
+      totalMillisInSegment: 60_000,
+      segmentEndEpochMillis: 0,
+      pausedRemainingMillis: 45_000,
+      pausedOvertimeMillis: 0,
+      routineStartEpochMillis: initialState.routineStartEpochMillis,
+      totalPausedMillis: 0,
+      effectiveTargetEpochMillis: 0,
+      completedSegmentIds: ["seg_brush"],
+      skippedSegmentIds: [],
+      savedProgressBySegment: {},
+      segmentOvertimeMillisById: {},
+      finishedOnTime: false,
+      hasLiveRoutineChanges: false,
+      updatedByDeviceId: "dev_partner",
+      updatedByName: "Dad",
+      revision: initialState.revision + 2,
+      runId: initialState.runId,
+      watermarkEpochMillis: initialState.watermarkEpochMillis + 5_000,
+      serverClockCalibrated: true,
+      publishedAtClientEpochMillis: Date.now()
+    };
+
+    const { rerender } = render(
+      <TimerHarness initialState={initialState} spies={spies} remoteLiveSessions={{}} />
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Brush Teeth" })).toBeInTheDocument();
+
+    rerender(
+      <TimerHarness
+        initialState={initialState}
+        spies={spies}
+        remoteLiveSessions={{ child_1: remotePaused }}
+      />
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Put On Shoes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+
+    // Partner finishes a brand-new run -> adopts without calling recordRoutineCompletion again
+    const remoteFinished: LiveRoutineSession = {
+      ...remotePaused,
+      status: "finished",
+      finishedOnTime: true,
+      runId: "run_partner_done",
+      revision: 3,
+      watermarkEpochMillis: remotePaused.watermarkEpochMillis + 10_000
+    };
+    rerender(
+      <TimerHarness
+        initialState={initialState}
+        spies={spies}
+        remoteLiveSessions={{ child_1: remoteFinished }}
+      />
+    );
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /Way to go! You earned a Golden Star!/i })
+    ).toBeInTheDocument();
+    expect(spies.recordRoutineCompletion).not.toHaveBeenCalled();
+  });
+
+  it("supports toggling Flexible, Skip/Restore, and Remove on uncompleted non-current steps in LiveRoutineEditSheet", () => {
+    const spies = createSpies();
+    const routine = createRoutine({
+      segments: [
+        {
+          segmentId: "s_1",
+          title: "Brush Teeth",
+          iconKey: "toothbrush",
+          durationSeconds: 120,
+          colorKey: "ocean",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        },
+        {
+          segmentId: "s_2",
+          title: "Read Story",
+          iconKey: "book",
+          durationSeconds: 180,
+          colorKey: "meadow",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        }
+      ]
+    });
+    const initialState = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+
+    render(<TimerHarness initialState={initialState} spies={spies} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Steps" }));
+    const sheet = screen.getByTestId("live-edit-sheet");
+
+    const flexBtn = within(sheet).getByRole("button", { name: "Flexible for Read Story" });
+    expect(flexBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(flexBtn);
+    expect(flexBtn).toHaveAttribute("aria-pressed", "true");
+
+    const skipBtn = within(sheet).getByRole("button", { name: "Skip Read Story" });
+    fireEvent.click(skipBtn);
+    expect(within(sheet).getByRole("button", { name: "Restore Read Story" })).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Restore Read Story" }));
+    expect(within(sheet).getByRole("button", { name: "Skip Read Story" })).toBeInTheDocument();
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Remove Read Story" }));
+    expect(within(sheet).queryByText("Read Story")).toBeNull();
+  });
+
+  it("shows level-up badge and Save changes to routine checkbox after live edits on celebration", async () => {
+    const spies = createSpies();
+    const routine = createRoutine({
+      segments: [
+        {
+          segmentId: "s_only",
+          title: "Quick Task",
+          iconKey: "star",
+          durationSeconds: 60,
+          colorKey: "mint",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        }
+      ]
+    });
+    const initialState = {
+      ...startRoutineRun({
+        routine,
+        childId: "child_1",
+        childName: "Maya",
+        deviceId: "dev_1",
+        updatedByName: "Mom",
+        nowEpochMillis: Date.now()
+      }),
+      hasLiveRoutineChanges: true
+    };
+    const onExitToHome = vi.fn();
+
+    render(
+      <TimerHarness
+        initialState={initialState}
+        initialChild={createChild({ onTimeCompletions: 0, totalCompletions: 0 })}
+        onExitToHome={onExitToHome}
+        spies={spies}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Done Step" }));
+    const levelUp = await screen.findByTestId("celebration-level-up");
+    expect(levelUp).toHaveTextContent(/Little Sprout/i);
+
+    const saveChangesCheckbox = screen.getByRole("checkbox", { name: /save changes to routine/i });
+    expect(saveChangesCheckbox).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(saveChangesCheckbox);
+    expect(saveChangesCheckbox).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Home" }));
+    expect(spies.updateRoutine).toHaveBeenCalledWith(expect.objectContaining({ id: routine.id }));
+    expect(onExitToHome).toHaveBeenCalledTimes(1);
+  });
+
+  it("promotes completed one-time adventure via Keep as Daily Routine without auto-counting stars", async () => {
+    const spies = createSpies();
+    const routine = createRoutine({
+      oneTime: true,
+      title: "Park Picnic",
+      segments: [
+        {
+          segmentId: "s_picnic",
+          title: "Pack Basket",
+          iconKey: "breakfast",
+          durationSeconds: 60,
+          colorKey: "gold",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        }
+      ]
+    });
+    const initialState = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+
+    render(<TimerHarness initialState={initialState} spies={spies} />);
+    fireEvent.click(screen.getByRole("button", { name: "Done Step" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Adventure Complete!" })
+    ).toBeInTheDocument();
+    expect(spies.recordRoutineCompletion).not.toHaveBeenCalled();
+
+    const keepBtn = screen.getByRole("button", { name: /keep as daily routine/i });
+    fireEvent.click(keepBtn);
+
+    await waitFor(() => {
+      expect(spies.updateRoutine).toHaveBeenCalledWith(
+        expect.objectContaining({ id: routine.id, oneTime: false })
+      );
+      expect(spies.recordRoutineCompletion).toHaveBeenCalledWith(routine.id, true, "child_1");
+      expect(screen.getByRole("button", { name: /saved as daily routine/i })).toBeDisabled();
+    });
   });
 });

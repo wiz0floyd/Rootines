@@ -367,6 +367,15 @@
   overflow-wrap: anywhere;
 }
 
+.live-edit-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .live-edit-quick-form {
   display: flex;
   flex-direction: column;

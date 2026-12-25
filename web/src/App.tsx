@@ -1,16 +1,29 @@
-import { useCallback, useEffect, useState } from "react";
-import { APP_IDENTITY, type Routine } from "@rootines/domain";
-import { unlockAudioContext } from "./audio/chimeAudioEngine";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { APP_IDENTITY, type LiveRoutineSession, type Routine } from "@rootines/domain";
+import { playCue, unlockAudioContext } from "./audio/chimeAudioEngine";
 import { vault } from "./data/indexedDbVault";
 import { RoutineStoreProvider, useRoutineStore } from "./data/routineStore";
-import { DrawingSpaceScreen } from "./features/drawing";
+import { DrawingSpaceScreen, SketchCanvasModal } from "./features/drawing";
 import { HomeScreen } from "./features/home";
 import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
 import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
-import { startRoutineRun, type ActiveTimerState } from "./timer/timerEngine";
+import {
+  adoptRemoteLiveSession,
+  startRoutineRun,
+  tickActiveTimer,
+  toLiveRoutineSession,
+  type ActiveTimerState
+} from "./timer/timerEngine";
 
 type AppView = "home" | "timer" | "drawing" | "parents";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+const INSTALL_DISMISSED_KEY = "rootines.installDismissed";
 
 function isRunningStandalone(): boolean {
   if (typeof window === "undefined") return false;
@@ -21,26 +34,121 @@ function isRunningStandalone(): boolean {
   );
 }
 
+function isIosSafariBrowser(): boolean {
+  if (typeof window === "undefined" || isRunningStandalone()) return false;
+  const ua = window.navigator.userAgent ?? "";
+  const isIosDevice =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
+  if (!isIosDevice) return false;
+  const isOtherIosBrowser = /CriOS|FxiOS|OPiOS|EdgiOS/i.test(ua);
+  return !isOtherIosBrowser && /Safari/i.test(ua);
+}
+
+function readInstallDismissed(): boolean {
+  if (isRunningStandalone()) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(INSTALL_DISMISSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeInstallDismissed(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(INSTALL_DISMISSED_KEY, "true");
+  } catch {
+    // Ignore storage quota/privacy mode failures.
+  }
+}
+
+function pushAppViewHistory(nextView: AppView): void {
+  if (typeof window === "undefined" || !window.history?.pushState) return;
+  window.history.pushState({ rootinesView: nextView }, "");
+}
+
+function replaceAppViewHistory(nextView: AppView): void {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  window.history.replaceState({ rootinesView: nextView }, "");
+}
+
 function RootinesAppContent() {
   const { themeKey, tokens, setThemeKey, toggleDark, toggleChristmas } = useTheme();
   const {
     isReady,
+    householdId,
+    authUser,
+    customIcons,
     selectedChild,
     deviceId,
     serverClockOffsetMillis,
-    parentSettings
+    parentSettings,
+    publishLiveSession,
+    saveCustomIcon
   } = useRoutineStore();
 
   const [view, setView] = useState<AppView>("home");
   const [installDismissed, setInstallDismissed] = useState<boolean>(() =>
-    isRunningStandalone()
+    readInstallDismissed()
   );
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isIosSafari] = useState<boolean>(() => isIosSafariBrowser());
   const [activeTimerState, setActiveTimerState] = useState<ActiveTimerState | null>(null);
   const [timerHydrated, setTimerHydrated] = useState(false);
   const [showParentGate, setShowParentGate] = useState(false);
   const [drawingInitialEditIconId, setDrawingInitialEditIconId] = useState<string | null>(
     null
   );
+  const [pickerEditIconId, setPickerEditIconId] = useState<string | null>(null);
+
+  // Capture browser install prompt and completion events.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setInstallDismissed(true);
+      writeInstallDismissed();
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, []);
+
+  const hasActiveTimerRef = useRef(false);
+  hasActiveTimerRef.current = activeTimerState !== null;
+
+  // Return cleanly to Home on browser Back from Drawing Space or Parents Corner.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    replaceAppViewHistory("home");
+    const handlePopState = (event: PopStateEvent) => {
+      const targetView = (event.state as { rootinesView?: AppView } | null)?.rootinesView;
+      if (targetView === "drawing" || targetView === "parents") {
+        setView(targetView);
+        return;
+      }
+      if (targetView === "timer" && hasActiveTimerRef.current) {
+        setView("timer");
+        return;
+      }
+      setDrawingInitialEditIconId(null);
+      setView("home");
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   // Restore an interrupted foreground timer from the IndexedDB Local Vault on reopen.
   useEffect(() => {
@@ -51,7 +159,9 @@ function RootinesAppContent() {
         const saved = await vault.loadActiveTimerState<ActiveTimerState>();
         if (cancelled) return;
         if (saved && saved.status !== "finished" && saved.routineSnapshot?.segments?.length > 0) {
-          setActiveTimerState(saved);
+          const reconciled =
+            saved.status === "running" ? tickActiveTimer(saved, Date.now()) : saved;
+          setActiveTimerState(reconciled);
           setView("timer");
         }
       } catch {
@@ -67,6 +177,22 @@ function RootinesAppContent() {
     };
   }, [isReady, timerHydrated]);
 
+  const handleDismissInstall = useCallback(() => {
+    setInstallDismissed(true);
+    writeInstallDismissed();
+  }, []);
+
+  const handlePromptInstall = useCallback(async () => {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    const result = await deferredInstallPrompt.userChoice;
+    setDeferredInstallPrompt(null);
+    if (result.outcome === "accepted") {
+      setInstallDismissed(true);
+      writeInstallDismissed();
+    }
+  }, [deferredInstallPrompt]);
+
   const handleTimerStateChange = useCallback((next: ActiveTimerState) => {
     setActiveTimerState(next);
     void vault.saveActiveTimerState(next);
@@ -76,6 +202,7 @@ function RootinesAppContent() {
     (routine: Routine) => {
       // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
       void unlockAudioContext();
+      const now = Date.now();
       const childId = selectedChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
       const childName = selectedChild?.name ?? "Kiddo";
       const next = startRoutineRun({
@@ -83,49 +210,90 @@ function RootinesAppContent() {
         childId,
         childName,
         deviceId,
-        updatedByName: "Parent",
-        nowEpochMillis: Date.now(),
+        updatedByName: authUser?.displayName ?? "Parent",
+        nowEpochMillis: now,
         serverClockOffsetMillis
       });
       setActiveTimerState(next);
       void vault.saveActiveTimerState(next);
+      void publishLiveSession(toLiveRoutineSession(next, now));
+      const firstSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
+      if (firstSeg) {
+        void playCue(firstSeg.soundCue, {
+          isChristmas: tokens.isChristmas,
+          enabled: parentSettings.chimesEnabled
+        });
+      }
       setView("timer");
     },
-    [deviceId, selectedChild, serverClockOffsetMillis]
+    [
+      authUser?.displayName,
+      deviceId,
+      parentSettings.chimesEnabled,
+      publishLiveSession,
+      selectedChild,
+      serverClockOffsetMillis,
+      tokens.isChristmas
+    ]
+  );
+
+  const handleResumeLiveSession = useCallback(
+    (session: LiveRoutineSession) => {
+      void unlockAudioContext();
+      const adopted = adoptRemoteLiveSession(
+        null,
+        session,
+        serverClockOffsetMillis,
+        Date.now(),
+        deviceId
+      );
+      setActiveTimerState(adopted);
+      void vault.saveActiveTimerState(adopted);
+      setView("timer");
+    },
+    [deviceId, serverClockOffsetMillis]
   );
 
   const handleExitTimerToHome = useCallback(() => {
     setActiveTimerState(null);
     void vault.saveActiveTimerState(null);
     setView("home");
+    replaceAppViewHistory("home");
   }, []);
 
   const handleOpenParentsCorner = useCallback(() => {
     if (parentSettings.requireParentGate) {
       setShowParentGate(true);
     } else {
+      pushAppViewHistory("parents");
       setView("parents");
     }
   }, [parentSettings.requireParentGate]);
 
   const handleParentGatePassed = useCallback(() => {
     setShowParentGate(false);
+    pushAppViewHistory("parents");
     setView("parents");
   }, []);
 
   const handleOpenDrawingSpace = useCallback(() => {
     setDrawingInitialEditIconId(null);
+    pushAppViewHistory("drawing");
     setView("drawing");
   }, []);
 
   const handleEditCustomIconFromPicker = useCallback((iconId: string) => {
-    setDrawingInitialEditIconId(iconId);
-    setView("drawing");
+    setPickerEditIconId(iconId);
   }, []);
 
   const handleClearInitialEdit = useCallback(() => {
     setDrawingInitialEditIconId(null);
   }, []);
+
+  const pickerEditingIcon =
+    pickerEditIconId !== null
+      ? (customIcons.find((icon) => icon.id === pickerEditIconId) ?? null)
+      : null;
 
   const isHome = view === "home";
 
@@ -171,6 +339,7 @@ function RootinesAppContent() {
             onBack={() => {
               setDrawingInitialEditIconId(null);
               setView("home");
+              replaceAppViewHistory("home");
             }}
             initialEditIconId={drawingInitialEditIconId}
             onClearInitialEdit={handleClearInitialEdit}
@@ -183,14 +352,21 @@ function RootinesAppContent() {
             onSelectTheme={setThemeKey}
             onToggleDark={toggleDark}
             onToggleChristmas={toggleChristmas}
-            onBack={() => setView("home")}
+            onBack={() => {
+              setView("home");
+              replaceAppViewHistory("home");
+            }}
           />
         ) : (
           <HomeScreen
             isChristmas={tokens.isChristmas}
             showInstallCard={!installDismissed}
-            onDismissInstall={() => setInstallDismissed(true)}
+            canPromptInstall={deferredInstallPrompt !== null}
+            isIosSafari={isIosSafari}
+            onPromptInstall={() => void handlePromptInstall()}
+            onDismissInstall={handleDismissInstall}
             onStartRoutine={handleStartRoutine}
+            onResumeLiveSession={handleResumeLiveSession}
             onOpenDrawingSpace={handleOpenDrawingSpace}
             onOpenParentsCorner={handleOpenParentsCorner}
             onEditCustomIconFromPicker={handleEditCustomIconFromPicker}
@@ -202,6 +378,19 @@ function RootinesAppContent() {
         isOpen={showParentGate}
         onClose={() => setShowParentGate(false)}
         onPassed={handleParentGatePassed}
+      />
+
+      <SketchCanvasModal
+        key={pickerEditIconId ?? "closed-picker"}
+        isOpen={pickerEditingIcon !== null}
+        editingIcon={pickerEditingIcon}
+        householdId={householdId}
+        userId={authUser?.id ?? "local_user"}
+        onClose={() => setPickerEditIconId(null)}
+        onSave={async (icon) => {
+          await saveCustomIcon(icon);
+          setPickerEditIconId(null);
+        }}
       />
     </div>
   );

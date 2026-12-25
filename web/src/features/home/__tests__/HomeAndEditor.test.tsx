@@ -582,4 +582,120 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       expect(screen.queryByText("Bedtime Routine")).not.toBeInTheDocument();
     });
   });
+
+  it("shows Resume button for active live session, assigned-child badges, and Install App / iOS guidance", async () => {
+    const user = userEvent.setup();
+    const onResumeLiveSession = vi.fn();
+    const onPromptInstall = vi.fn();
+    const morning: Routine = {
+      ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+      assignedChildIds: ["c_zoe"]
+    };
+    const activeSession: LiveRoutineSession = {
+      householdId: "local_household",
+      childId: "c_zoe",
+      childName: "Zoe",
+      routineSnapshot: morning,
+      status: "running",
+      currentSegmentIndex: 0,
+      currentSegmentActiveItems: 1,
+      totalMillisInSegment: 180_000,
+      segmentEndEpochMillis: Date.now() + 180_000,
+      pausedRemainingMillis: 0,
+      pausedOvertimeMillis: 0,
+      routineStartEpochMillis: Date.now(),
+      totalPausedMillis: 0,
+      effectiveTargetEpochMillis: Date.now() + 1_800_000,
+      completedSegmentIds: [],
+      skippedSegmentIds: [],
+      savedProgressBySegment: {},
+      segmentOvertimeMillisById: {},
+      finishedOnTime: true,
+      hasLiveRoutineChanges: false,
+      updatedByDeviceId: "dev_other",
+      updatedByName: "Dad",
+      revision: 1,
+      runId: "run_resume",
+      watermarkEpochMillis: Date.now()
+    };
+
+    await seedVault({
+      children: [
+        { ...createDefaultChild("local_household"), id: "c_zoe", name: "Zoe", sortOrder: 0 },
+        { ...createDefaultChild("local_household"), id: "c_leo", name: "Leo", sortOrder: 1 }
+      ],
+      routines: [morning]
+    });
+
+    render(
+      <StoreWrapper>
+        <LiveSessionSeeder session={activeSession} />
+        <HomeScreen
+          isChristmas={false}
+          showInstallCard
+          canPromptInstall
+          isIosSafari
+          onPromptInstall={onPromptInstall}
+          onStartRoutine={vi.fn()}
+          onResumeLiveSession={onResumeLiveSession}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const installRegion = await screen.findByRole("region", { name: /install on home screen/i });
+    expect(within(installRegion).getByText(/share.*add to home screen/i)).toBeInTheDocument();
+    await user.click(within(installRegion).getByRole("button", { name: /install app/i }));
+    expect(onPromptInstall).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByText("For Zoe")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("seed-live-session"));
+    const resumeBtn = await screen.findByRole("button", { name: "Resume Morning Preschool" });
+    await user.click(resumeBtn);
+    expect(onResumeLiveSession).toHaveBeenCalledWith(expect.objectContaining({ runId: "run_resume" }));
+  });
+
+  it("lets Minutes be cleared/retyped cleanly without snapping Seconds to 30 and plays Preview Chime even when muted", async () => {
+    const user = userEvent.setup();
+    const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
+    await seedVault();
+    await vault.saveParentSettings({
+      requireParentGate: true,
+      chimesEnabled: false,
+      defaultReminderLeadMinutes: 10,
+      selectedChildId: null
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    const minInput = within(editor).getAllByLabelText("Minutes")[0] as HTMLInputElement;
+    const secInput = within(editor).getAllByLabelText("Seconds")[0] as HTMLInputElement;
+    await user.clear(minInput);
+    expect(minInput).toHaveValue(null);
+    expect(secInput).toHaveValue(0);
+    await user.type(minInput, "4");
+    expect(minInput).toHaveValue(4);
+    expect(secInput).toHaveValue(0);
+
+    const previewBtn = within(editor).getAllByRole("button", { name: /preview chime/i })[0]!;
+    await user.click(previewBtn);
+    expect(playCueSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ enabled: true })
+    );
+  });
 });

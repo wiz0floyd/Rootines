@@ -136,6 +136,36 @@ function resolveCueLabel(cueKey: string): string {
   return EDITOR_SOUND_CUES.find((option) => option.key === cueKey)?.label ?? "Marimba Chime";
 }
 
+function draftFromSeconds(seconds: number): { mins: string; secs: string } {
+  const safe = Math.max(0, Math.trunc(seconds));
+  return {
+    mins: String(Math.floor(safe / 60)),
+    secs: String(safe % 60)
+  };
+}
+
+function buildDurationDrafts(
+  segments: readonly RoutineSegment[]
+): Record<string, { mins: string; secs: string }> {
+  const drafts: Record<string, { mins: string; secs: string }> = {};
+  for (const seg of segments) {
+    drafts[seg.segmentId] = draftFromSeconds(effectivePlannedSeconds(seg));
+  }
+  return drafts;
+}
+
+function parseDurationDraft(draft: { mins: string; secs: string }): number | null {
+  const trimmedMins = draft.mins.trim();
+  const trimmedSecs = draft.secs.trim();
+  if (trimmedMins === "" && trimmedSecs === "") return null;
+  const parsedMins = trimmedMins === "" ? 0 : Number.parseInt(trimmedMins, 10);
+  const parsedSecs = trimmedSecs === "" ? 0 : Number.parseInt(trimmedSecs, 10);
+  if (Number.isNaN(parsedMins) || Number.isNaN(parsedSecs)) return null;
+  const safeMins = Math.max(0, parsedMins);
+  const safeSecs = Math.max(0, Math.min(parsedSecs, 59));
+  return safeMins * 60 + safeSecs;
+}
+
 /**
  * Full-featured accessible Routine Editor modal sheet supporting:
  * - Create & edit routines, icons (with inline custom sketch Edit), card themes, and child assignment
@@ -184,6 +214,9 @@ export function RoutineEditorSheet({
     USE_DEFAULT_REMINDER_MINUTES
   );
   const [segments, setSegments] = useState<RoutineSegment[]>([createNewSegment(1)]);
+  const [durationDrafts, setDurationDrafts] = useState<
+    Record<string, { mins: string; secs: string }>
+  >({});
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -202,6 +235,10 @@ export function RoutineEditorSheet({
     lastInitKeyRef.current = initKey;
 
     if (routine) {
+      const nextSegments =
+        routine.segments.length > 0
+          ? routine.segments.map((seg) => ({ ...seg }))
+          : [createNewSegment(1)];
       setTitle(routine.title);
       setIconKey(routine.iconKey || "star");
       setThemeKey(routine.themeKey);
@@ -213,12 +250,10 @@ export function RoutineEditorSheet({
       setTargetDays(ScheduleDays.normalize(routine.targetDays));
       setStartReminderEnabled(routine.startReminderEnabled);
       setStartReminderMinutesBefore(routine.startReminderMinutesBefore);
-      setSegments(
-        routine.segments.length > 0
-          ? routine.segments.map((seg) => ({ ...seg }))
-          : [createNewSegment(1)]
-      );
+      setSegments(nextSegments);
+      setDurationDrafts(buildDurationDrafts(nextSegments));
     } else {
+      const initialSegments = [createNewSegment(1)];
       setTitle("");
       setIconKey("star");
       setThemeKey("sunrise");
@@ -230,7 +265,8 @@ export function RoutineEditorSheet({
       setTargetDays([]);
       setStartReminderEnabled(false);
       setStartReminderMinutesBefore(USE_DEFAULT_REMINDER_MINUTES);
-      setSegments([createNewSegment(1)]);
+      setSegments(initialSegments);
+      setDurationDrafts(buildDurationDrafts(initialSegments));
     }
     setValidationError(null);
     setConfirmingDelete(false);
@@ -337,10 +373,15 @@ export function RoutineEditorSheet({
   };
 
   const handleAddStep = () => {
+    const newSeg = createNewSegment(segments.length + 1);
     setSegments((prev) => {
       if (prev.length >= MAX_STEPS) return prev;
-      return [...prev, createNewSegment(prev.length + 1)];
+      return [...prev, newSeg];
     });
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [newSeg.segmentId]: draftFromSeconds(effectivePlannedSeconds(newSeg))
+    }));
   };
 
   const handleRemoveStep = (segmentId: string) => {
@@ -348,9 +389,15 @@ export function RoutineEditorSheet({
       if (prev.length <= 1) return prev;
       return prev.filter((seg) => seg.segmentId !== segmentId);
     });
+    setDurationDrafts((prev) => {
+      const next = { ...prev };
+      delete next[segmentId];
+      return next;
+    });
   };
 
   const handleFlexToggle = (seg: RoutineSegment) => {
+    const nextSeconds = effectivePlannedSeconds(seg);
     updateSegment(seg.segmentId, (prev) => {
       if (prev.flexible) {
         return {
@@ -367,10 +414,20 @@ export function RoutineEditorSheet({
         flexUnitCount: prev.flexUnitCount >= 1 ? Math.min(prev.flexUnitCount, 12) : 1
       };
     });
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: draftFromSeconds(nextSeconds)
+    }));
   };
 
   const handleFlexCountChange = (seg: RoutineSegment, nextCount: number) => {
     const clampedCount = Math.min(Math.max(Math.trunc(nextCount), 1), 12);
+    const nextDuration =
+      clampedCount === 1
+        ? effectivePlannedSeconds(seg)
+        : clampDurationSeconds(
+            clampedCount * (seg.flexUnitSeconds >= MIN_STEP_SECONDS ? seg.flexUnitSeconds : 120)
+          );
     updateSegment(seg.segmentId, (prev) => {
       if (clampedCount === 1) {
         return {
@@ -388,29 +445,56 @@ export function RoutineEditorSheet({
         durationSeconds: clampDurationSeconds(clampedCount * nextUnitSeconds)
       };
     });
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: draftFromSeconds(nextDuration)
+    }));
   };
 
   const handleFlexUnitSecondsSelect = (seg: RoutineSegment, unitSeconds: number) => {
+    const count = Math.max(seg.flexUnitCount, 2);
+    const nextDuration = clampDurationSeconds(count * unitSeconds);
     updateSegment(seg.segmentId, (prev) => {
-      const count = Math.max(prev.flexUnitCount, 2);
+      const prevCount = Math.max(prev.flexUnitCount, 2);
       return {
         ...prev,
-        flexUnitCount: count,
+        flexUnitCount: prevCount,
         flexUnitSeconds: unitSeconds,
-        durationSeconds: clampDurationSeconds(count * unitSeconds)
+        durationSeconds: clampDurationSeconds(prevCount * unitSeconds)
       };
     });
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: draftFromSeconds(nextDuration)
+    }));
   };
 
   const handleDurationChange = (seg: RoutineSegment, minutesRaw: string, secondsRaw: string) => {
-    const mins = Number.parseInt(minutesRaw, 10);
-    const secs = Number.parseInt(secondsRaw, 10);
-    const safeMins = Number.isNaN(mins) ? 0 : Math.max(0, mins);
-    const safeSecs = Number.isNaN(secs) ? 0 : Math.max(0, Math.min(secs, 59));
-    const total = clampDurationSeconds(safeMins * 60 + safeSecs);
+    const nextDraft = { mins: minutesRaw, secs: secondsRaw };
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: nextDraft
+    }));
+    const parsedTotal = parseDurationDraft(nextDraft);
+    if (parsedTotal !== null && parsedTotal >= MIN_STEP_SECONDS && parsedTotal <= MAX_STEP_SECONDS) {
+      updateSegment(seg.segmentId, (prev) => ({
+        ...prev,
+        durationSeconds: parsedTotal
+      }));
+    }
+  };
+
+  const handleDurationBlur = (seg: RoutineSegment) => {
+    const currentDraft = durationDrafts[seg.segmentId] ?? draftFromSeconds(effectivePlannedSeconds(seg));
+    const parsedTotal = parseDurationDraft(currentDraft);
+    const clamped = clampDurationSeconds(parsedTotal ?? effectivePlannedSeconds(seg));
     updateSegment(seg.segmentId, (prev) => ({
       ...prev,
-      durationSeconds: total
+      durationSeconds: clamped
+    }));
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: draftFromSeconds(clamped)
     }));
   };
 
@@ -432,10 +516,15 @@ export function RoutineEditorSheet({
 
     const preparedSegments: RoutineSegment[] = segments.map((seg) => {
       const counted = isCountedFlexSegment(seg);
+      const draft = durationDrafts[seg.segmentId];
+      const parsedDraftTotal = !counted && draft ? parseDurationDraft(draft) : null;
+      const resolvedDuration = counted
+        ? effectivePlannedSeconds(seg)
+        : clampDurationSeconds(parsedDraftTotal ?? effectivePlannedSeconds(seg));
       return {
         ...seg,
         title: seg.title.trim().slice(0, 50),
-        durationSeconds: effectivePlannedSeconds(seg),
+        durationSeconds: resolvedDuration,
         flexUnitCount: counted ? Math.min(Math.max(seg.flexUnitCount, 2), 12) : 1,
         flexUnitSeconds: counted
           ? clampDurationSeconds(seg.flexUnitSeconds)
@@ -806,8 +895,10 @@ export function RoutineEditorSheet({
               renderItem={(seg, idx, controls) => {
                 const stepLabel = seg.title.trim() || `Step ${idx + 1}`;
                 const plannedSeconds = effectivePlannedSeconds(seg);
-                const mins = Math.floor(plannedSeconds / 60);
-                const secs = plannedSeconds % 60;
+                const fallbackDraft = draftFromSeconds(plannedSeconds);
+                const draft = durationDrafts[seg.segmentId] ?? fallbackDraft;
+                const draftMins = draft.mins;
+                const draftSecs = draft.secs;
                 const countedFlex = isCountedFlexSegment(seg);
                 const stepTitleId = `${baseId}-step-title-${seg.segmentId}`;
                 const stepMinId = `${baseId}-step-min-${seg.segmentId}`;
@@ -881,10 +972,11 @@ export function RoutineEditorSheet({
                             min={0}
                             max={120}
                             className="text-input"
-                            value={mins}
+                            value={draftMins}
                             onChange={(event) =>
-                              handleDurationChange(seg, event.target.value, String(secs))
+                              handleDurationChange(seg, event.target.value, draftSecs)
                             }
+                            onBlur={() => handleDurationBlur(seg)}
                           />
                         </div>
                         <div className="form-field editor-duration-field">
@@ -898,10 +990,11 @@ export function RoutineEditorSheet({
                             min={0}
                             max={59}
                             className="text-input"
-                            value={secs}
+                            value={draftSecs}
                             onChange={(event) =>
-                              handleDurationChange(seg, String(mins), event.target.value)
+                              handleDurationChange(seg, draftMins, event.target.value)
                             }
+                            onBlur={() => handleDurationBlur(seg)}
                           />
                         </div>
                       </div>
@@ -935,7 +1028,7 @@ export function RoutineEditorSheet({
                         onClick={() => {
                           void playCue(seg.soundCue, {
                             isChristmas,
-                            enabled: parentSettings.chimesEnabled
+                            enabled: true
                           });
                         }}
                       >

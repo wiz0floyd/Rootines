@@ -11,14 +11,21 @@ export interface RoutineCompleteCelebrationProps {
   isChristmas: boolean;
   onBackToHome: () => void;
   onToggleExcusedStar: (awarded: boolean) => Promise<void>;
+  previousOnTimeCount?: number;
+  saveChangesChecked?: boolean;
+  onToggleSaveChanges?: () => void;
+  oneTimeKeptAsDaily?: boolean;
+  onKeepOneTimeAsDaily?: () => Promise<void>;
 }
 
-function getHeadline(timerState: ActiveTimerState): string {
-  if (timerState.routineSnapshot.oneTime) {
+function getHeadline(timerState: ActiveTimerState, oneTimeKeptAsDaily: boolean): string {
+  if (timerState.routineSnapshot.oneTime && !oneTimeKeptAsDaily) {
     return "Adventure Complete!";
   }
   if (timerState.finishedOnTime) {
-    return "Way to go! You earned a Golden Star!";
+    return oneTimeKeptAsDaily
+      ? "Saved as Daily! Golden Star!"
+      : "Way to go! You earned a Golden Star!";
   }
   if (timerState.excusedStarAwarded) {
     return "Flexible & Focused! Golden Star!";
@@ -30,10 +37,16 @@ export function RoutineCompleteCelebration({
   timerState,
   isChristmas,
   onBackToHome,
-  onToggleExcusedStar
+  onToggleExcusedStar,
+  previousOnTimeCount,
+  saveChangesChecked = false,
+  onToggleSaveChanges,
+  oneTimeKeptAsDaily = false,
+  onKeepOneTimeAsDaily
 }: RoutineCompleteCelebrationProps) {
   const { children } = useRoutineStore();
   const [isToggling, setIsToggling] = useState(false);
+  const [isPromoting, setIsPromoting] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const toggleInFlightRef = useRef(false);
 
@@ -46,10 +59,23 @@ export function RoutineCompleteCelebration({
     : 1;
 
   const treeState = TreeGrowthEngine.evaluate(displayOnTime, displayTotal);
+  const priorOnTime = previousOnTimeCount ?? displayOnTime;
+  const priorTreeState = TreeGrowthEngine.evaluate(priorOnTime, Math.max(priorOnTime, displayTotal));
+  const leveledUp =
+    (!timerState.routineSnapshot.oneTime || oneTimeKeptAsDaily) &&
+    treeState.stage.minOnTimeCompletions > priorTreeState.stage.minOnTimeCompletions;
+
   const progressPercent = Math.round(treeState.progressToNextStage * 100);
-  const headline = getHeadline(timerState);
+  const headline = getHeadline(timerState, oneTimeKeptAsDaily);
   const showExcusedCheckbox =
     !timerState.finishedOnTime && !timerState.routineSnapshot.oneTime;
+  const showSaveLiveChangesCheckbox =
+    timerState.hasLiveRoutineChanges &&
+    !timerState.routineSnapshot.oneTime &&
+    Boolean(onToggleSaveChanges);
+  const showPromoteOneTime =
+    (timerState.routineSnapshot.oneTime || oneTimeKeptAsDaily) &&
+    Boolean(onKeepOneTimeAsDaily);
   const starWord = treeState.totalOnTimeCompletions === 1 ? "star" : "stars";
   const nextMilestone = treeState.stage.nextMilestone;
 
@@ -71,6 +97,17 @@ export function RoutineCompleteCelebration({
     }
   };
 
+  const handlePromote = async () => {
+    if (!onKeepOneTimeAsDaily || oneTimeKeptAsDaily || isPromoting) return;
+    setIsPromoting(true);
+    try {
+      await onKeepOneTimeAsDaily();
+      setAnnouncement(`${timerState.routineSnapshot.title} saved as a daily routine.`);
+    } finally {
+      setIsPromoting(false);
+    }
+  };
+
   return (
     <section
       className="timer-screen"
@@ -86,8 +123,15 @@ export function RoutineCompleteCelebration({
 
         <h1 className="celebration-headline">{headline}</h1>
 
+        {leveledUp ? (
+          <div className="badge-pill" data-testid="celebration-level-up" role="status">
+            <span aria-hidden="true">★</span>
+            <span>Level up! {treeState.stage.title}!</span>
+          </div>
+        ) : null}
+
         <p className="celebration-subtitle">
-          {timerState.routineSnapshot.oneTime
+          {timerState.routineSnapshot.oneTime && !oneTimeKeptAsDaily
             ? "You finished this special adventure together."
             : timerState.finishedOnTime
               ? "Every step wrapped up right on time. Your Growing Tree loves it!"
@@ -154,6 +198,42 @@ export function RoutineCompleteCelebration({
             <span className="excused-check-status" aria-hidden="true">
               {timerState.excusedStarAwarded ? "Checked" : "Unchecked"}
             </span>
+          </button>
+        ) : null}
+
+        {showSaveLiveChangesCheckbox ? (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={saveChangesChecked}
+            className="excused-star-button"
+            onClick={onToggleSaveChanges}
+          >
+            <span className="excused-check-box" aria-hidden="true">
+              {saveChangesChecked ? "✓" : ""}
+            </span>
+            <span className="excused-check-text">
+              <span className="excused-check-title">Save changes to routine</span>
+              <span className="excused-check-desc">
+                Keep your live step edits for next time this routine runs.
+              </span>
+            </span>
+            <span className="excused-check-status" aria-hidden="true">
+              {saveChangesChecked ? "Checked" : "Unchecked"}
+            </span>
+          </button>
+        ) : null}
+
+        {showPromoteOneTime ? (
+          <button
+            type="button"
+            className="secondary-button celebration-home-button"
+            disabled={oneTimeKeptAsDaily || isPromoting}
+            onClick={() => {
+              void handlePromote();
+            }}
+          >
+            {oneTimeKeptAsDaily ? "✓ Saved as Daily Routine" : "Keep as Daily Routine"}
           </button>
         ) : null}
 

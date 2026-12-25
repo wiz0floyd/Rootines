@@ -25,6 +25,9 @@ export interface LiveRoutineEditSheetProps {
   onReorder: (orderedIds: string[]) => void;
   onUpdateDuration: (segmentId: string, seconds: number) => void;
   onAddStep: (segment: RoutineSegment) => void;
+  onToggleFlexible?: (segmentId: string) => void;
+  onToggleSkip?: (segmentId: string) => void;
+  onRemoveStep?: (segmentId: string) => void;
 }
 
 function createQuickSegmentId(): string {
@@ -44,7 +47,10 @@ export function LiveRoutineEditSheet({
   onClose,
   onReorder,
   onUpdateDuration,
-  onAddStep
+  onAddStep,
+  onToggleFlexible,
+  onToggleSkip,
+  onRemoveStep
 }: LiveRoutineEditSheetProps) {
   const titleInputId = useId();
   const titleErrorId = useId();
@@ -139,8 +145,8 @@ export function LiveRoutineEditSheet({
       }
     >
       <p className="card-copy">
-        Reorder steps, tweak durations, or add a quick step right after the current step without
-        resetting the running clock.
+        Reorder steps, tweak durations, toggle flexibility, skip or remove upcoming steps, or add a
+        quick step without resetting the running clock.
       </p>
 
       <SortableList
@@ -152,9 +158,15 @@ export function LiveRoutineEditSheet({
         renderItem={(seg, index, controls) => {
           const isCurrent =
             index === timerState.currentSegmentIndex && timerState.status !== "finished";
+          const isCompleted = completedSet.has(seg.segmentId);
+          const isSkipped = skippedSet.has(seg.segmentId);
           const currentSec = effectivePlannedSeconds(seg);
           const minReached = currentSec <= MIN_DURATION_SECONDS;
           const maxReached = currentSec >= MAX_DURATION_SECONDS;
+          const showStepActions =
+            !isCompleted &&
+            (Boolean(onToggleFlexible) ||
+              (!isCurrent && (Boolean(onToggleSkip) || Boolean(onRemoveStep))));
 
           return (
             <div
@@ -179,7 +191,7 @@ export function LiveRoutineEditSheet({
                   type="button"
                   className="secondary-button live-edit-sheet-button"
                   disabled={minReached}
-                  aria-label={`Subtract 1 minute from ${seg.title}`}
+                  aria-label={`−1m — subtract 1 minute from ${seg.title}`}
                   onClick={() =>
                     onUpdateDuration(
                       seg.segmentId,
@@ -196,7 +208,7 @@ export function LiveRoutineEditSheet({
                   type="button"
                   className="secondary-button live-edit-sheet-button"
                   disabled={maxReached}
-                  aria-label={`Add 1 minute to ${seg.title}`}
+                  aria-label={`+1m — add 1 minute to ${seg.title}`}
                   onClick={() =>
                     onUpdateDuration(
                       seg.segmentId,
@@ -207,6 +219,59 @@ export function LiveRoutineEditSheet({
                   +1m
                 </button>
               </div>
+
+              {showStepActions ? (
+                <div className="live-edit-step-actions">
+                  {onToggleFlexible ? (
+                    <button
+                      type="button"
+                      className="choice-pill live-edit-sheet-button"
+                      aria-pressed={seg.flexible}
+                      aria-label={`Flexible for ${seg.title}`}
+                      onClick={() => {
+                        onToggleFlexible(seg.segmentId);
+                        setAnnouncement(
+                          `${seg.title} marked ${seg.flexible ? "fixed" : "flexible"}.`
+                        );
+                      }}
+                    >
+                      {seg.flexible ? <span aria-hidden="true">✓</span> : null}
+                      <span>Flexible</span>
+                    </button>
+                  ) : null}
+
+                  {!isCurrent && onToggleSkip ? (
+                    <button
+                      type="button"
+                      className="secondary-button live-edit-sheet-button"
+                      aria-label={`${isSkipped ? "Restore" : "Skip"} ${seg.title}`}
+                      onClick={() => {
+                        onToggleSkip(seg.segmentId);
+                        setAnnouncement(
+                          isSkipped ? `Restored ${seg.title}.` : `Skipped ${seg.title}.`
+                        );
+                      }}
+                    >
+                      {isSkipped ? "Restore" : "Skip"}
+                    </button>
+                  ) : null}
+
+                  {!isCurrent && onRemoveStep ? (
+                    <button
+                      type="button"
+                      className="danger-button live-edit-sheet-button"
+                      disabled={segments.length <= 1}
+                      aria-label={`Remove ${seg.title}`}
+                      onClick={() => {
+                        onRemoveStep(seg.segmentId);
+                        setAnnouncement(`Removed ${seg.title}.`);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           );
         }}

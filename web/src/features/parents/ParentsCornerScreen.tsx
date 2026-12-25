@@ -13,6 +13,7 @@ import {
 import { playCue } from "../../audio/chimeAudioEngine";
 import { AccessibleSwitchRow } from "../../components/AccessibleSwitchRow";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
+import { IconPickerModal } from "../../components/IconPickerModal";
 import { IconPreview } from "../../components/IconPreview";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import type { SyncCheckReport, SyncProbeStep } from "../../data/supabaseAdapter";
@@ -295,6 +296,7 @@ export function ParentsCornerScreen({
   const [editProfileName, setEditProfileName] = useState("");
   const [editProfileAvatar, setEditProfileAvatar] = useState("star");
   const [editProfileColor, setEditProfileColor] = useState("mint");
+  const [avatarPickerTarget, setAvatarPickerTarget] = useState<"new" | "edit" | null>(null);
 
   const [pendingDeleteChildId, setPendingDeleteChildId] = useState<string | null>(null);
   const [childFeedback, setChildFeedback] = useState<string | null>(null);
@@ -420,6 +422,7 @@ export function ParentsCornerScreen({
   };
 
   const startEditChild = (child: ChildProfile) => {
+    setShowAddChildForm(false);
     setEditingProfileId(child.id);
     setEditProfileName(child.name);
     setEditProfileAvatar(child.avatarIconKey);
@@ -455,13 +458,16 @@ export function ParentsCornerScreen({
 
   const handleMoveChild = async (index: number, delta: -1 | 1) => {
     const targetIdx = index + delta;
-    const a = children[index];
-    const b = children[targetIdx];
-    if (!a || !b) return;
+    if (targetIdx < 0 || targetIdx >= children.length) return;
+    const nextIds = children.map((child) => child.id);
+    const moved = nextIds[index];
+    const displaced = nextIds[targetIdx];
+    if (!moved || !displaced) return;
+    nextIds[index] = displaced;
+    nextIds[targetIdx] = moved;
     setChildError(null);
     try {
-      await store.updateChild({ ...a, sortOrder: b.sortOrder });
-      await store.updateChild({ ...b, sortOrder: a.sortOrder });
+      await store.reorderChildren(nextIds);
     } catch (err) {
       setChildError(err instanceof Error ? err.message : "Could not reorder children.");
     }
@@ -1014,6 +1020,14 @@ export function ParentsCornerScreen({
 
             <div className="parents-reason-group">
               <span className="form-label">Avatar icon</span>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setAvatarPickerTarget("new")}
+              >
+                <IconPreview iconKey={newChildAvatar} customIcons={customIcons} size={24} decorative />
+                <span>Choose Avatar Icon</span>
+              </button>
               <div className="parents-avatar-grid" role="group" aria-label="New child avatar">
                 {avatarChoices.map((icon) => {
                   const selected = newChildAvatar === icon.key;
@@ -1161,6 +1175,19 @@ export function ParentsCornerScreen({
 
                     <div className="parents-reason-group">
                       <span className="form-label">Avatar icon</span>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setAvatarPickerTarget("edit")}
+                      >
+                        <IconPreview
+                          iconKey={editProfileAvatar}
+                          customIcons={customIcons}
+                          size={24}
+                          decorative
+                        />
+                        <span>Choose Avatar Icon</span>
+                      </button>
                       <div className="parents-avatar-grid" role="group" aria-label={`Avatar for ${child.name}`}>
                         {avatarChoices.map((icon) => {
                           const selected = editProfileAvatar === icon.key;
@@ -1741,6 +1768,21 @@ export function ParentsCornerScreen({
           </div>
         </div>
       </section>
+
+      <IconPickerModal
+        isOpen={avatarPickerTarget !== null}
+        selectedIconKey={avatarPickerTarget === "edit" ? editProfileAvatar : newChildAvatar}
+        customIcons={customIcons}
+        onClose={() => setAvatarPickerTarget(null)}
+        onSelect={(iconKey) => {
+          if (avatarPickerTarget === "edit") {
+            setEditProfileAvatar(iconKey);
+          } else {
+            setNewChildAvatar(iconKey);
+          }
+          setAvatarPickerTarget(null);
+        }}
+      />
     </div>
   );
 }

@@ -19,8 +19,12 @@ import "./home.css";
 export interface HomeScreenProps {
   isChristmas: boolean;
   showInstallCard?: boolean;
+  canPromptInstall?: boolean;
+  isIosSafari?: boolean;
+  onPromptInstall?: () => void;
   onDismissInstall?: () => void;
   onStartRoutine: (routine: Routine) => void;
+  onResumeLiveSession?: (session: LiveRoutineSession) => void;
   onOpenDrawingSpace: () => void;
   onOpenParentsCorner: () => void;
   onEditCustomIconFromPicker?: (iconId: string) => void;
@@ -50,13 +54,34 @@ function computeRoutineTotalMinutes(routine: Routine): number {
   return Math.max(1, Math.ceil(totalSeconds / 60));
 }
 
-function isRoutineActive(
+function findActiveSession(
   routineId: string,
-  liveSessions: Record<string, LiveRoutineSession>
-): boolean {
-  return Object.values(liveSessions).some(
+  liveSessions: Record<string, LiveRoutineSession>,
+  preferredChildId?: string
+): LiveRoutineSession | undefined {
+  const matching = Object.values(liveSessions).filter(
     (session) => session.routineSnapshot.id === routineId && session.status !== "finished"
   );
+  if (matching.length === 0) return undefined;
+  if (preferredChildId) {
+    const preferred = matching.find((session) => session.childId === preferredChildId);
+    if (preferred) return preferred;
+  }
+  return matching[0];
+}
+
+function resolveAssignedChildNames(
+  routine: Routine,
+  children: ReadonlyArray<{ id: string; name: string }>
+): string[] {
+  if (children.length <= 1 || routine.assignedChildIds.length === 0) return [];
+  const byId = new Map(children.map((child) => [child.id, child.name]));
+  const names: string[] = [];
+  for (const childId of routine.assignedChildIds) {
+    const name = byId.get(childId);
+    if (name) names.push(name);
+  }
+  return names;
 }
 
 /**
@@ -64,13 +89,17 @@ function isRoutineActive(
  * - No top-level Parents button/card (entered exclusively via Growing Tree progress sheet)
  * - Child switcher FlowRow chips when multiple children exist
  * - Theme-reactive Growing Tree hero card + Drawing Space 1-tap card
- * - Reorderable Daily Routines + One-Time Adventures with schedule summary pills
+ * - Reorderable Daily Routines + One-Time Adventures with schedule summary & assigned-child pills
  */
 export function HomeScreen({
   isChristmas,
   showInstallCard = false,
+  canPromptInstall = false,
+  isIosSafari = false,
+  onPromptInstall,
   onDismissInstall,
   onStartRoutine,
+  onResumeLiveSession,
   onOpenDrawingSpace,
   onOpenParentsCorner,
   onEditCustomIconFromPicker
@@ -159,9 +188,20 @@ export function HomeScreen({
         <section className="install-card" aria-label="Install on Home Screen">
           <h2 className="card-heading">Install on Home Screen</h2>
           <p className="card-copy">
-            Keep Rootines one tap away for full-screen timers and reliable offline routines.
+            {isIosSafari
+              ? "Tap Share → Add to Home Screen to keep Rootines one tap away for full-screen timers and offline routines."
+              : "Keep Rootines one tap away for full-screen timers and reliable offline routines."}
           </p>
           <div className="install-actions">
+            {canPromptInstall && onPromptInstall && (
+              <button
+                type="button"
+                className="primary-button"
+                onClick={onPromptInstall}
+              >
+                Install App
+              </button>
+            )}
             <button
               type="button"
               className="secondary-button"
@@ -293,7 +333,9 @@ export function HomeScreen({
             ariaLabel="Daily Routines"
             renderItem={(routine, _index, controls) => {
               const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
-              const active = isRoutineActive(routine.id, liveSessions);
+              const activeSession = findActiveSession(routine.id, liveSessions, activeChild?.id);
+              const active = Boolean(activeSession);
+              const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
               const stepWord = routine.segments.length === 1 ? "step" : "steps";
 
@@ -321,12 +363,17 @@ export function HomeScreen({
                     {controls.renderControls()}
                   </div>
 
-                  {(scheduleSummary || active) && (
+                  {(scheduleSummary || active || assignedNames.length > 0) && (
                     <div className="home-routine-badges">
                       {active && (
                         <span className="badge-pill">
                           <span aria-hidden="true">●</span>
                           <span>Active now</span>
+                        </span>
+                      )}
+                      {assignedNames.length > 0 && (
+                        <span className="badge-pill badge-pill--muted">
+                          For {assignedNames.join(", ")}
                         </span>
                       )}
                       {scheduleSummary && (
@@ -339,10 +386,16 @@ export function HomeScreen({
                     <button
                       type="button"
                       className="primary-button"
-                      aria-label={`Start ${routine.title}`}
-                      onClick={() => onStartRoutine(routine)}
+                      aria-label={`${activeSession ? "Resume" : "Start"} ${routine.title}`}
+                      onClick={() => {
+                        if (activeSession && onResumeLiveSession) {
+                          onResumeLiveSession(activeSession);
+                        } else {
+                          onStartRoutine(routine);
+                        }
+                      }}
                     >
-                      Start
+                      {activeSession ? "Resume" : "Start"}
                     </button>
                     <button
                       type="button"
@@ -368,7 +421,9 @@ export function HomeScreen({
           <ul className="home-routine-list">
             {oneTimeRoutines.map((routine) => {
               const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
-              const active = isRoutineActive(routine.id, liveSessions);
+              const activeSession = findActiveSession(routine.id, liveSessions, activeChild?.id);
+              const active = Boolean(activeSession);
+              const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
               const stepWord = routine.segments.length === 1 ? "step" : "steps";
 
@@ -396,12 +451,17 @@ export function HomeScreen({
                       </div>
                     </div>
 
-                    {(scheduleSummary || active) && (
+                    {(scheduleSummary || active || assignedNames.length > 0) && (
                       <div className="home-routine-badges">
                         {active && (
                           <span className="badge-pill">
                             <span aria-hidden="true">●</span>
                             <span>Active now</span>
+                          </span>
+                        )}
+                        {assignedNames.length > 0 && (
+                          <span className="badge-pill badge-pill--muted">
+                            For {assignedNames.join(", ")}
                           </span>
                         )}
                         {scheduleSummary && (
@@ -414,10 +474,16 @@ export function HomeScreen({
                       <button
                         type="button"
                         className="primary-button"
-                        aria-label={`Start ${routine.title}`}
-                        onClick={() => onStartRoutine(routine)}
+                        aria-label={`${activeSession ? "Resume" : "Start"} ${routine.title}`}
+                        onClick={() => {
+                          if (activeSession && onResumeLiveSession) {
+                            onResumeLiveSession(activeSession);
+                          } else {
+                            onStartRoutine(routine);
+                          }
+                        }}
                       >
-                        Start
+                        {activeSession ? "Resume" : "Start"}
                       </button>
                       <button
                         type="button"
@@ -457,7 +523,6 @@ export function HomeScreen({
         onEditCustomIcon={
           onEditCustomIconFromPicker
             ? (iconId) => {
-                setEditorOpen(false);
                 onEditCustomIconFromPicker(iconId);
               }
             : undefined

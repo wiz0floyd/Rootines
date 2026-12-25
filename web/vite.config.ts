@@ -36,13 +36,25 @@ export default defineConfig({
             src: pwa.icon192,
             sizes: "192x192",
             type: "image/png",
-            purpose: "any maskable"
+            purpose: "any"
+          },
+          {
+            src: pwa.icon192,
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "maskable"
           },
           {
             src: pwa.icon512,
             sizes: "512x512",
             type: "image/png",
-            purpose: "any maskable"
+            purpose: "any"
+          },
+          {
+            src: pwa.icon512,
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable"
           }
         ]
       },

@@ -202,18 +202,33 @@ test.describe("Phase 1 End-to-End User Flows", () => {
       })
       .toBeGreaterThan(60);
 
+    // Open Edit Steps (LiveRoutineEditSheet), audit WCAG/targets, toggle Flexible, and close
+    await page.getByRole("button", { name: "Edit Steps" }).click();
+    const liveEditSheet = page.getByTestId("live-edit-sheet");
+    await expect(liveEditSheet).toBeVisible();
+    await assertWcagAndTargets(page, "compact-360px / daylight / LiveRoutineEditSheet");
+    const flexToggle = liveEditSheet.getByRole("button", { name: "Flexible for Put On Shoes" });
+    await flexToggle.click();
+    await expect(flexToggle).toHaveAttribute("aria-pressed", "true");
+    await liveEditSheet.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(liveEditSheet).toBeHidden();
+
     // Complete all steps -> Celebration screen appears
     await page.getByRole("button", { name: "Done Step", exact: true }).click();
     const awardCheckbox = page.getByRole("checkbox", { name: /award golden star anyway/i });
     await expect(awardCheckbox).toBeVisible();
+    await expect(
+      page.getByRole("checkbox", { name: /save changes to routine/i })
+    ).toBeVisible();
     await assertWcagAndTargets(page, "compact-360px / daylight / RoutineCompleteCelebration");
 
-    // Toggle excused Golden Star on
+    // Toggle excused Golden Star on -> verify level-up badge to Little Sprout
     await awardCheckbox.click();
     await expect(awardCheckbox).toHaveAttribute("aria-checked", "true");
     await expect(
       page.getByRole("heading", { level: 1, name: "Flexible & Focused! Golden Star!" })
     ).toBeVisible();
+    await expect(page.getByTestId("celebration-level-up")).toContainText("Little Sprout");
 
     // Return Home and confirm star count increased from 0 to 1
     await page.getByRole("button", { name: "Back to Home" }).click();
@@ -334,6 +349,15 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");
     await waitForHomeHydrated(page);
+
+    // Dismissing the Install card persists across reload
+    const installCard = page.getByRole("region", { name: "Install on Home Screen" });
+    await expect(installCard).toBeVisible();
+    await installCard.getByRole("button", { name: "Dismiss" }).click();
+    await expect(installCard).toHaveCount(0);
+    await page.reload();
+    await waitForHomeHydrated(page);
+    await expect(page.getByRole("region", { name: "Install on Home Screen" })).toHaveCount(0);
 
     // Enter Parents Corner via Tree Progress Sheet -> Parent Gate
     await page.getByRole("button", { name: /tiny sprout/i }).click();
@@ -470,12 +494,25 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     const alertMsg = backupSection.getByRole("alert");
     await expect(alertMsg).toContainText(/valid json/i);
 
+    // Select a custom drawing avatar for Kiddo via IconPickerModal in Parents Corner
+    await page.getByRole("button", { name: "Edit Kiddo" }).click();
+    await page.getByRole("button", { name: "Choose Avatar Icon" }).click();
+    const iconPicker = page.getByTestId("icon-picker-modal");
+    await expect(iconPicker).toBeVisible();
+    await iconPicker.getByRole("tab", { name: /my icons/i }).click();
+    await iconPicker.getByRole("button", { name: /^Rocket/ }).click();
+    await expect(iconPicker).toBeHidden();
+    await page.getByRole("button", { name: "Save Child" }).click();
+    await expect(page.getByText(/Updated profile for Kiddo\./)).toBeVisible();
+
     // Navigate back to Home and verify existing + imported data and legacy cross-references render
     await page.getByRole("button", { name: "Back to Home" }).click();
     await waitForHomeHydrated(page);
 
     const childSwitcher = page.getByRole("group", { name: "Choose child profile" });
-    await expect(childSwitcher.getByRole("button", { name: /Kiddo/ })).toBeVisible();
+    const kiddoChip = childSwitcher.getByRole("button", { name: /Kiddo/ });
+    await expect(kiddoChip).toBeVisible();
+    await expect(kiddoChip.locator("svg.icon-preview-svg")).toBeVisible();
     const zoeChip = childSwitcher.getByRole("button", { name: /Zoe/ });
     await expect(zoeChip).toBeVisible();
     // Zoe's custom:drw_rocket avatar renders as a vector SVG preview (not fallback emoji)

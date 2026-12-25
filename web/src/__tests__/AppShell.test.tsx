@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { resetVaultForTests } from "../data/indexedDbVault";
@@ -153,5 +153,121 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
 
     await user.click(dismissButton);
     expect(screen.queryByRole("region", { name: /install on home screen/i })).not.toBeInTheDocument();
+    expect(window.localStorage.getItem("rootines.installDismissed")).toBe("true");
+  });
+
+  it("persists install dismissal across remount and supports beforeinstallprompt Install App button", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("rootines.installDismissed", "true");
+    const first = render(<App />);
+    await screen.findByRole("heading", { name: /morning preschool/i });
+    expect(screen.queryByRole("region", { name: /install on home screen/i })).not.toBeInTheDocument();
+    first.unmount();
+
+    window.localStorage.removeItem("rootines.installDismissed");
+    render(<App />);
+    await screen.findByRole("heading", { name: /morning preschool/i });
+
+    const promptMock = vi.fn().mockResolvedValue(undefined);
+    const installEvent = new Event("beforeinstallprompt") as Event & {
+      preventDefault: () => void;
+      prompt: () => Promise<void>;
+      userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+    };
+    installEvent.preventDefault = vi.fn();
+    installEvent.prompt = promptMock;
+    installEvent.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(installEvent);
+
+    const installBtn = await screen.findByRole("button", { name: /install app/i });
+    await user.click(installBtn);
+    expect(promptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports browser Back (popstate) from Drawing Space to Home without altering pathname", async () => {
+    const user = userEvent.setup();
+    const initialPath = window.location.pathname;
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /drawing space/i }));
+    expect(await screen.findByRole("heading", { level: 1, name: /drawing space/i })).toBeInTheDocument();
+    expect(window.location.pathname).toBe(initialPath);
+
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { rootinesView: "home" } }));
+    expect(await screen.findByRole("heading", { level: 1, name: /rootines/i })).toBeInTheDocument();
+    expect(window.location.pathname).toBe(initialPath);
+  });
+
+  it("opens SketchCanvasModal in place over RoutineEditorSheet preserving unsaved draft title", async () => {
+    const user = userEvent.setup();
+    const { vault } = await import("../data/indexedDbVault");
+    const { DefaultRoutines, createDefaultChild, SketchStrokeCodec } = await import("@rootines/domain");
+    await vault.markInitialized();
+    await vault.saveVaultSnapshot({
+      householdId: "local_household",
+      children: [createDefaultChild("local_household")],
+      routines: [DefaultRoutines.morningPreschool("local_household", "local_user")],
+      customIcons: [
+        {
+          id: "drw_inplace_star",
+          householdId: "local_household",
+          createdByUserId: "local_user",
+          label: "InPlaceStar",
+          iconType: "vector",
+          strokesData: SketchStrokeCodec.encode([
+            {
+              colorKey: "coral",
+              widthCode: "m",
+              points: [
+                { x: 0.2, y: 0.2 },
+                { x: 0.8, y: 0.8 }
+              ]
+            }
+          ])
+        }
+      ],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(),
+      updatedAtMillis: Date.now()
+    });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+    const titleInput = within(editor).getByLabelText(/routine title/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, "Draft Unsaved Title");
+
+    await user.click(within(editor).getByRole("button", { name: /choose routine icon/i }));
+    const picker = await screen.findByTestId("icon-picker-modal");
+    await user.click(within(picker).getByRole("tab", { name: /my icons/i }));
+    await user.click(within(picker).getByRole("button", { name: "Edit InPlaceStar" }));
+
+    const sketchModal = await screen.findByTestId("sketch-canvas-modal");
+    expect(sketchModal).toBeVisible();
+    expect(screen.getByTestId("routine-editor-sheet")).toBeInTheDocument();
+
+    await user.click(within(sketchModal).getByRole("button", { name: /close dialog/i }));
+    await screen.findByTestId("routine-editor-sheet");
+    expect(within(screen.getByTestId("routine-editor-sheet")).getByLabelText(/routine title/i)).toHaveValue(
+      "Draft Unsaved Title"
+    );
+  });
+
+  it("plays the first step chime when starting a routine from Home", async () => {
+    const user = userEvent.setup();
+    const audio = await import("../audio/chimeAudioEngine");
+    const playCueSpy = vi.spyOn(audio, "playCue").mockResolvedValue(true);
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /start morning preschool/i }));
+    await screen.findByTestId("timer-clock");
+
+    expect(playCueSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ enabled: true })
+    );
   });
 });
