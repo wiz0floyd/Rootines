@@ -384,4 +384,61 @@ describe("AC-P1SYNC5: LiveTimerSyncPolicy", () => {
     expect(LiveTimerSyncPolicy.shouldDropStaleWriteOnConflict(stalePause, finishedServer)).toBe(true);
     expect(LiveTimerSyncPolicy.shouldDropStaleWriteOnConflict(freshRun, finishedServer)).toBe(false);
   });
+
+  it("revives tombstones and applies imported routine/icon metadata when explicit restore options are set", () => {
+    const tombstoneRoutineKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, "routine_1");
+    const tombstoneIconKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, "icon_1");
+    const vault = makeVault({
+      routines: [makeRoutine({ id: "routine_existing", title: "Old Title", onTimeCompletions: 8, totalCompletions: 9 })],
+      customIcons: [makeIcon({ id: "icon_existing", label: "Old Label" })],
+      tombstones: {
+        [tombstoneRoutineKey]: {
+          entityType: CloudDeleteEntry.TYPE_ROUTINE,
+          entityId: "routine_1",
+          deletedAtEpochMillis: 5_000,
+          deletedByUid: "u1",
+          pendingCloudSync: false
+        },
+        [tombstoneIconKey]: {
+          entityType: CloudDeleteEntry.TYPE_ICON,
+          entityId: "icon_1",
+          deletedAtEpochMillis: 5_000,
+          deletedByUid: "u1",
+          pendingCloudSync: false
+        }
+      }
+    });
+
+    const restored = NonDestructiveSyncMerger.mergeLocalModeBundle(
+      vault,
+      {
+        children: [],
+        routines: [
+          makeRoutine({ id: "routine_1", title: "Restored Deleted Routine" }),
+          makeRoutine({ id: "routine_existing", title: "Updated Title", onTimeCompletions: 3, totalCompletions: 4 })
+        ],
+        customIcons: [
+          makeIcon({ id: "icon_1", label: "Restored Icon" }),
+          makeIcon({ id: "icon_existing", label: "Updated Icon" })
+        ]
+      },
+      { reviveTombstones: true, preferImportedMetadata: true }
+    );
+
+    expect(restored.routines.find((r) => r.id === "routine_1")?.title).toBe("Restored Deleted Routine");
+    expect(restored.tombstones[tombstoneRoutineKey]).toBeUndefined();
+    expect(restored.tombstones[tombstoneIconKey]).toBeUndefined();
+    expect(restored.routines.find((r) => r.id === "routine_existing")).toMatchObject({
+      title: "Updated Title",
+      onTimeCompletions: 8,
+      totalCompletions: 9
+    });
+    expect(restored.customIcons.find((i) => i.id === "icon_1")?.label).toBe("Restored Icon");
+    expect(restored.customIcons.find((i) => i.id === "icon_existing")?.label).toBe("Updated Icon");
+    expect(restored.pendingRoutineUpserts.has("routine_1")).toBe(true);
+    expect(restored.pendingRoutineUpserts.has("routine_existing")).toBe(true);
+    expect(restored.pendingIconUpserts.has("icon_1")).toBe(true);
+    expect(restored.pendingIconUpserts.has("icon_existing")).toBe(true);
+  });
 });
+

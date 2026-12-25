@@ -312,6 +312,7 @@ export function ParentsCornerScreen({
   const [authError, setAuthError] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [newHouseholdName, setNewHouseholdName] = useState("");
+  const [confirmLeaveHousehold, setConfirmLeaveHousehold] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
 
   // Backup & Restore state
@@ -1586,15 +1587,44 @@ export function ParentsCornerScreen({
                     Regenerate Code
                   </button>
                 </div>
-                <div className="parents-action-row">
-                  <button
-                    type="button"
-                    className="danger-button"
-                    onClick={() => void handleLeaveHousehold()}
-                  >
-                    Leave Household
-                  </button>
-                </div>
+                {confirmLeaveHousehold ? (
+                  <div className="parents-confirm-box" role="alertdialog" aria-label="Confirm leaving household">
+                    <p className="card-copy">
+                      {store.householdMembers.length > 1
+                        ? `Leave ${household.name}? You will disconnect from this shared household while other caregivers keep all synced family data.`
+                        : `You are the only member of ${household.name}. Leaving will permanently delete this cloud household and all synced cloud data. Your offline device data remains saved locally.`}
+                    </p>
+                    <div className="parents-action-row">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => setConfirmLeaveHousehold(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="danger-button"
+                        onClick={() => {
+                          setConfirmLeaveHousehold(false);
+                          void handleLeaveHousehold();
+                        }}
+                      >
+                        Confirm Leave Household
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="parents-action-row">
+                    <button
+                      type="button"
+                      className="danger-button"
+                      onClick={() => setConfirmLeaveHousehold(true)}
+                    >
+                      Leave Household
+                    </button>
+                  </div>
+                )}
               </div>
             ) : null}
 

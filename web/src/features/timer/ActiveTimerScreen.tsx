@@ -21,6 +21,7 @@ import {
   removeLiveSegment,
   reorderLiveSegments,
   skipCurrentStep,
+  stampLocalActor,
   tickActiveTimer,
   toLiveRoutineSession,
   toggleLiveSegmentFlexible,
@@ -65,8 +66,10 @@ export function ActiveTimerScreen({
   onExitToHome
 }: ActiveTimerScreenProps) {
   const {
+    authUser,
     customIcons,
     children,
+    routines,
     parentSettings,
     liveSessions,
     deviceId,
@@ -90,10 +93,13 @@ export function ActiveTimerScreen({
   const committedRunIdRef = useRef<string | null>(
     timerState.completionCommitted ? timerState.runId : null
   );
+  const completionPromiseRef = useRef<Promise<void> | null>(null);
   const preExcuseCountsRef = useRef<{ onTime: number; total: number } | null>(null);
   const preRunOnTimeRef = useRef<{ runId: string; onTime: number } | null>(null);
   const childrenRef = useRef(children);
   childrenRef.current = children;
+  const routinesRef = useRef(routines ?? []);
+  routinesRef.current = routines ?? [];
 
   // Capture baseline on-time star count per runId before completion commits
   if (
@@ -113,6 +119,7 @@ export function ActiveTimerScreen({
     if (lastRunIdRef.current !== timerState.runId) {
       lastRunIdRef.current = timerState.runId;
       committedRunIdRef.current = timerState.completionCommitted ? timerState.runId : null;
+      completionPromiseRef.current = null;
       preExcuseCountsRef.current = null;
       setSaveChangesChecked(false);
       setOneTimeKeptAsDaily(false);
@@ -134,13 +141,19 @@ export function ActiveTimerScreen({
 
   const commitState = useCallback(
     (next: ActiveTimerState, publishSession = false, nowEpochMillis = Date.now()) => {
-      stateRef.current = next;
-      onStateChangeRef.current(next);
+      const stamped = publishSession
+        ? stampLocalActor(next, {
+            deviceId,
+            updatedByName: authUser?.displayName ?? "Parent"
+          })
+        : next;
+      stateRef.current = stamped;
+      onStateChangeRef.current(stamped);
       if (publishSession) {
         const synced =
-          serverClockOffsetMillis !== next.serverClockOffsetMillis
-            ? { ...next, serverClockOffsetMillis }
-            : next;
+          serverClockOffsetMillis !== stamped.serverClockOffsetMillis
+            ? { ...stamped, serverClockOffsetMillis }
+            : stamped;
         void Promise.resolve(
           publishLiveSession(toLiveRoutineSession(synced, nowEpochMillis))
         ).then((result) => {
@@ -160,7 +173,7 @@ export function ActiveTimerScreen({
         });
       }
     },
-    [deviceId, publishLiveSession, serverClockOffsetMillis]
+    [authUser?.displayName, deviceId, publishLiveSession, serverClockOffsetMillis]
   );
 
   // Adopt newer remote live session updates in real time without re-publishing
@@ -264,13 +277,22 @@ export function ActiveTimerScreen({
     const finishedOnTime = timerState.finishedOnTime;
     const childId = timerState.childId;
 
-    void (async () => {
-      await recordRoutineCompletion(routineId, finishedOnTime, childId);
-      const latest = stateRef.current;
-      if (latest.runId === timerState.runId && !latest.completionCommitted) {
-        commitState({ ...latest, completionCommitted: true }, false);
+    let completionTask: Promise<void> | null = null;
+    completionTask = (async () => {
+      try {
+        await recordRoutineCompletion(routineId, finishedOnTime, childId);
+        const latest = stateRef.current;
+        if (latest.runId === timerState.runId && !latest.completionCommitted) {
+          commitState({ ...latest, completionCommitted: true }, false);
+        }
+      } finally {
+        if (completionPromiseRef.current === completionTask) {
+          completionPromiseRef.current = null;
+        }
       }
     })();
+    completionPromiseRef.current = completionTask;
+    void completionTask;
   }, [
     commitState,
     recordRoutineCompletion,
@@ -285,6 +307,9 @@ export function ActiveTimerScreen({
 
   const handleToggleExcusedStar = useCallback(
     async (awarded: boolean) => {
+      if (completionPromiseRef.current) {
+        await completionPromiseRef.current;
+      }
       const current = stateRef.current;
       const latestChild = childrenRef.current.find((c) => c.id === current.childId);
       if (!latestChild) return;
@@ -355,8 +380,20 @@ export function ActiveTimerScreen({
       !current.routineSnapshot.oneTime;
 
     void (async () => {
+      if (completionPromiseRef.current) {
+        await completionPromiseRef.current;
+      }
       if (shouldSaveLive) {
-        await updateRoutine(current.routineSnapshot);
+        const latestRoutine = routinesRef.current.find(
+          (r) => r.id === current.routineSnapshot.id
+        );
+        const routineToSave = latestRoutine
+          ? {
+              ...latestRoutine,
+              segments: current.routineSnapshot.segments
+            }
+          : current.routineSnapshot;
+        await updateRoutine(routineToSave);
       }
       await clearLiveSession(current.childId);
     })();

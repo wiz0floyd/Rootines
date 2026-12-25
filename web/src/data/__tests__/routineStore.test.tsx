@@ -497,4 +497,214 @@ describe("routineStore", () => {
     expect(result.current.parentSettings.selectedChildId).toBe(zoe.id);
     expect(result.current.selectedChild?.id).toBe(zoe.id);
   });
+
+  it("monotonically preserves higher completion and star counts on stale updateRoutine and updateChild", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    const child = result.current.children[0]!;
+    const routine = result.current.routines[0]!;
+    const staleRoutine = { ...routine };
+    const staleChild = { ...child };
+
+    await act(async () => {
+      await result.current.recordRoutineCompletion(routine.id, true, child.id);
+    });
+    expect(result.current.routines.find((r) => r.id === routine.id)?.onTimeCompletions).toBe(1);
+    expect(result.current.children.find((c) => c.id === child.id)?.onTimeCompletions).toBe(1);
+
+    await act(async () => {
+      await result.current.updateRoutine({ ...staleRoutine, title: "Updated Title" });
+      await result.current.updateChild({ ...staleChild, name: "Updated Name" });
+    });
+
+    const afterRoutine = result.current.routines.find((r) => r.id === routine.id)!;
+    const afterChild = result.current.children.find((c) => c.id === child.id)!;
+    expect(afterRoutine.title).toBe("Updated Title");
+    expect(afterRoutine.onTimeCompletions).toBe(1);
+    expect(afterRoutine.totalCompletions).toBe(1);
+    expect(afterRoutine.childOnTimeCounts[child.id]).toBe(1);
+    expect(afterChild.name).toBe("Updated Name");
+    expect(afterChild.onTimeCompletions).toBe(1);
+    expect(afterChild.totalCompletions).toBe(1);
+  });
+
+  it("tombstones replaced untouched child_primary on backup import and isolates joinHouseholdByCode vault state", async () => {
+    const hhA = {
+      id: "11111111-1111-4111-8111-111111111111",
+      ownerId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      name: "Family A",
+      joinCode: "ABC234",
+      proLiveSync: true
+    };
+    const hhB = {
+      id: "22222222-2222-4222-8222-222222222222",
+      ownerId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      name: "Family B",
+      joinCode: "XYZ789",
+      proLiveSync: true
+    };
+    const user = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      email: "mom@example.com",
+      displayName: "Mom"
+    };
+    const pushedRoutinesToB: string[] = [];
+    const mockAdapter = {
+      ...createSupabaseAdapter("", ""),
+      isConfigured: true,
+      getSession: vi.fn(async () => ({ user, session: {} as never })),
+      ensureHousehold: vi.fn(async () => hhA),
+      joinHouseholdByCode: vi.fn(async () => hhB),
+      pullHouseholdSnapshot: vi.fn(async (hhId: string) => {
+        if (hhId === hhB.id) {
+          return {
+            children: [
+              {
+                id: "33333333-3333-4333-8333-333333333333",
+                householdId: hhB.id,
+                name: "Bee",
+                avatarIconKey: "star",
+                colorKey: "gold",
+                sortOrder: 0,
+                onTimeCompletions: 2,
+                totalCompletions: 2,
+                progressRevision: 0,
+                starAdjustmentHistory: []
+              }
+            ],
+            routines: [],
+            customIcons: [],
+            deleteRegister: [],
+            liveSessions: []
+          };
+        }
+        return {
+          children: [],
+          routines: [],
+          customIcons: [],
+          deleteRegister: [],
+          liveSessions: []
+        };
+      }),
+      upsertChild: vi.fn(async (c) => c),
+      upsertRoutine: vi.fn(async (r) => {
+        if (r.householdId === hhB.id) pushedRoutinesToB.push(r.title);
+        return r;
+      }),
+      upsertCustomIcon: vi.fn(async (i) => i),
+      deleteEntityWithTombstone: vi.fn(async () => {}),
+      calibrateServerClockOffset: vi.fn(async () => 0),
+      subscribeHouseholdRealtime: vi.fn(() => () => {})
+    };
+
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <RoutineStoreProvider adapter={mockAdapter} vaultInstance={vault}>
+        {children}
+      </RoutineStoreProvider>
+    );
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    // Import v3 backup replacing untouched child_primary -> must record tombstone
+    const backup = JSON.stringify({
+      app: "Rootines",
+      version: 3,
+      children: [
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          name: "Zoe",
+          avatarIconKey: "star",
+          colorKey: "lavender",
+          sortOrder: 0,
+          onTimeCompletions: 3,
+          totalCompletions: 3
+        }
+      ],
+      routines: [
+        {
+          ...DefaultRoutines.morningPreschool(hhA.id, user.id),
+          id: "55555555-5555-4555-8555-555555555555",
+          title: "Household A Private Routine"
+        }
+      ],
+      customIcons: []
+    });
+
+    await act(async () => {
+      await result.current.importBackupJson(backup);
+    });
+    const afterImport = await vault.loadScopedVaultSnapshot(`cloud:${user.id}:${hhA.id}`);
+    expect(afterImport?.tombstones["child_child_primary"]).toBeDefined();
+
+    // Join Household B -> Household A's private routine must NOT be uploaded into Household B
+    pushedRoutinesToB.length = 0;
+    await act(async () => {
+      await result.current.joinHouseholdByCode("XYZ789", "Mom");
+    });
+    expect(pushedRoutinesToB).not.toContain("Household A Private Routine");
+    expect(result.current.children.map((c) => c.name)).toEqual(["Bee"]);
+  });
+
+  it("isolates failing upsert errors in syncNow without blocking healthy rows or remote pull", async () => {
+    const hhId = "11111111-1111-4111-8111-111111111111";
+    const userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const user = { id: userId, email: "dad@example.com", displayName: "Dad" };
+    const hh = { id: hhId, ownerId: userId, name: "Home", joinCode: "H7K9P2", proLiveSync: true };
+
+    const mockAdapter = {
+      ...createSupabaseAdapter("", ""),
+      isConfigured: true,
+      getSession: vi.fn(async () => ({ user, session: {} as never })),
+      ensureHousehold: vi.fn(async () => hh),
+      pullHouseholdSnapshot: vi.fn(async () => ({
+        children: [
+          {
+            id: "99999999-9999-4999-8999-999999999999",
+            householdId: hhId,
+            name: "RemoteKid",
+            avatarIconKey: "star",
+            colorKey: "mint",
+            sortOrder: 0,
+            onTimeCompletions: 5,
+            totalCompletions: 5,
+            progressRevision: 0,
+            starAdjustmentHistory: []
+          }
+        ],
+        routines: [],
+        customIcons: [],
+        deleteRegister: [],
+        liveSessions: []
+      })),
+      upsertChild: vi.fn(async (c) => c),
+      upsertRoutine: vi.fn(async (r) => {
+        if (r.id === "default_morning_preschool") {
+          throw new Error("Simulated single-row rejection");
+        }
+        return r;
+      }),
+      upsertCustomIcon: vi.fn(async (i) => i),
+      deleteEntityWithTombstone: vi.fn(async () => {}),
+      calibrateServerClockOffset: vi.fn(async () => 0),
+      subscribeHouseholdRealtime: vi.fn(() => () => {})
+    };
+
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <RoutineStoreProvider adapter={mockAdapter} vaultInstance={vault}>
+        {children}
+      </RoutineStoreProvider>
+    );
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    await waitFor(() =>
+      expect(result.current.children.some((c) => c.name === "RemoteKid")).toBe(true)
+    );
+    expect(mockAdapter.upsertRoutine).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "default_bedtime_routine" })
+    );
+  });
 });
+

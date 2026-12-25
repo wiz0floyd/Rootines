@@ -155,7 +155,109 @@ describe("SortableList", () => {
     dispatchPointer(handleA, "lostpointercapture", 132, 9);
     expect(onReorder).not.toHaveBeenCalled();
   });
+
+  it("captures pointer on stable list container and compensates translateY after swap so card never jumps", () => {
+    const onReorder = vi.fn();
+    const { container } = render(
+      <SortableList
+        items={ITEMS}
+        getKey={(item) => item.id}
+        getLabel={(item) => item.title}
+        onReorder={onReorder}
+        renderItem={(item, _idx, controls) => (
+          <div>
+            <span>{item.title}</span>
+            {controls.renderControls()}
+          </div>
+        )}
+      />
+    );
+
+    const ol = container.querySelector("ol.sortable-list")!;
+    const olCapture = vi.fn();
+    const olRelease = vi.fn();
+    const olHasCapture = vi.fn(() => true);
+    Object.defineProperty(ol, "setPointerCapture", { value: olCapture, configurable: true });
+    Object.defineProperty(ol, "releasePointerCapture", { value: olRelease, configurable: true });
+    Object.defineProperty(ol, "hasPointerCapture", { value: olHasCapture, configurable: true });
+
+    const listItems = Array.from(container.querySelectorAll("li.sortable-item"));
+    // Track mutable top positions simulating DOM reorder: before swap A@0..60, B@60..180, C@180..260
+    const rowTops: Record<string, { top: number; height: number }> = {
+      a: { top: 0, height: 60 },
+      b: { top: 60, height: 120 },
+      c: { top: 180, height: 80 }
+    };
+    listItems.forEach((el) => {
+      const key = el.getAttribute("data-sortable-key") ?? "";
+      Object.defineProperty(el, "getBoundingClientRect", {
+        value: () => {
+          const entry = rowTops[key]!;
+          return {
+            top: entry.top,
+            bottom: entry.top + entry.height,
+            height: entry.height,
+            left: 0,
+            right: 320,
+            width: 320,
+            x: 0,
+            y: entry.top,
+            toJSON: () => ({})
+          };
+        },
+        configurable: true
+      });
+    });
+
+    const handleA = screen.getByRole("button", { name: "Drag Potty to reorder" });
+    const handleCapture = vi.fn();
+    Object.defineProperty(handleA, "setPointerCapture", { value: handleCapture, configurable: true });
+
+    const send = (type: string, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      Object.defineProperty(evt, "pointerId", { value: 42 });
+      Object.defineProperty(evt, "pointerType", { value: "touch" });
+      fireEvent(type === "pointerdown" ? handleA : ol, evt);
+    };
+
+    send("pointerdown", 30);
+    expect(olCapture).toHaveBeenCalledWith(42);
+    expect(handleCapture).not.toHaveBeenCalled();
+
+    // Drag down past B's 55% mark (126). After swap, B moves to top=0..120 and A moves to top=120..180.
+    send("pointermove", 132);
+    rowTops.b!.top = 0;
+    rowTops.a!.top = 120;
+    // Pointer moves slightly further to 136 -> visual offset relative to A's new layout top (120) must be near 16px, NOT 106px!
+    send("pointermove", 136);
+    const draggedLi = container.querySelector('li[data-sortable-key="a"]') as HTMLElement;
+    const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(draggedLi.style.transform);
+    const translateY = match ? Number(match[1]) : NaN;
+    expect(Math.abs(translateY)).toBeLessThan(30);
+    send("pointerup", 136);
+    expect(onReorder).toHaveBeenCalledWith(["b", "a", "c"]);
+  });
+
+  it("hides drag and move controls when list has fewer than 2 items", () => {
+    render(
+      <SortableList
+        items={[ITEMS[0]!]}
+        getKey={(item) => item.id}
+        getLabel={(item) => item.title}
+        onReorder={vi.fn()}
+        renderItem={(item, _idx, controls) => (
+          <div>
+            <span>{item.title}</span>
+            {controls.renderControls()}
+          </div>
+        )}
+      />
+    );
+    expect(screen.queryByRole("button", { name: /drag potty/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /move potty/i })).not.toBeInTheDocument();
+  });
 });
+
 
 describe("ModalSheet", () => {
   it("renders accessible dialog, closes on Close button, Escape key, and backdrop click", () => {

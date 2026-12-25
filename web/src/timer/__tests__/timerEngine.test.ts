@@ -94,14 +94,14 @@ describe("timerEngine", () => {
     expect(offDayState.effectiveTargetEpochMillis).toBeNull();
 
     const oneTimeState = startRoutineRun({
-      routine: makeRoutine({ oneTime: true, targetTimeEnabled: true }),
+      routine: makeRoutine({ oneTime: true, targetTimeEnabled: true, targetHour: 8, targetMinute: 0 }),
       childId: "child_1",
       childName: "Mia",
       deviceId: "dev_a",
       updatedByName: "Mom",
       nowEpochMillis: MONDAY_750
     });
-    expect(oneTimeState.effectiveTargetEpochMillis).toBeNull();
+    expect(oneTimeState.effectiveTargetEpochMillis).toBe(MONDAY_800);
   });
 
   it("computes local target epoch on scheduled days and starts running with serializable flexPlan", () => {
@@ -544,4 +544,90 @@ describe("timerEngine", () => {
     );
     expect(adoptedSameRunRemoteFinish.completionCommitted).toBe(true);
   });
+
+  it("rolls scheduled target >6h in the past forward by 1 day for midnight crossovers and honors overrideTargetEpochMillis", async () => {
+    const { RoutineReminderCalculator } = await import("@rootines/domain");
+    const lateNight = new Date(2026, 11, 21, 23, 30, 0, 0).getTime();
+    const nextDay1215 = new Date(2026, 11, 22, 0, 15, 0, 0).getTime();
+
+    const midnightRoutine = makeRoutine({ targetHour: 0, targetMinute: 15, targetDays: [] });
+    const started = startRoutineRun({
+      routine: midnightRoutine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: lateNight
+    });
+    expect(started.effectiveTargetEpochMillis).toBe(nextDay1215);
+
+    const noGoal = startRoutineRun({
+      routine: midnightRoutine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: lateNight,
+      overrideTargetEpochMillis: null
+    });
+    expect(noGoal.effectiveTargetEpochMillis).toBeNull();
+
+    const oneTimeSummary = RoutineReminderCalculator.formatScheduleSummary(
+      makeRoutine({ oneTime: true, targetTimeEnabled: true, targetHour: 15, targetMinute: 0, targetDays: [] })
+    );
+    expect(oneTimeSummary).toBe("By 3:00 PM");
+  });
+
+  it("stamps acting device identity on mutations after adopting another device's live run", () => {
+    const startedOnA = startRoutineRun({
+      routine: makeRoutine(),
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: MONDAY_750
+    });
+    const adoptedOnB = adoptRemoteLiveSession(
+      null,
+      toLiveRoutineSession(startedOnA, MONDAY_750),
+      0,
+      MONDAY_750 + 1_000,
+      "dev_b"
+    );
+    expect(adoptedOnB.updatedByDeviceId).toBe("dev_a");
+
+    const pausedOnB = togglePause(adoptedOnB, MONDAY_750 + 2_000, {
+      deviceId: "dev_b",
+      updatedByName: "Dad"
+    });
+    expect(pausedOnB.updatedByDeviceId).toBe("dev_b");
+    expect(pausedOnB.updatedByName).toBe("Dad");
+
+    const finishedOnB = completeCurrentStep(
+      completeCurrentStep(
+        completeCurrentStep(
+          togglePause(pausedOnB, MONDAY_750 + 3_000, { deviceId: "dev_b", updatedByName: "Dad" }),
+          MONDAY_750 + 4_000,
+          { deviceId: "dev_b", updatedByName: "Dad" }
+        ),
+        MONDAY_750 + 5_000,
+        { deviceId: "dev_b", updatedByName: "Dad" }
+      ),
+      MONDAY_750 + 6_000,
+      { deviceId: "dev_b", updatedByName: "Dad" }
+    );
+    expect(finishedOnB.status).toBe("finished");
+    expect(finishedOnB.updatedByDeviceId).toBe("dev_b");
+
+    // Device A receives finished session from Device B -> MUST mark completionCommitted=true so A does not double-award
+    const adoptedBackOnA = adoptRemoteLiveSession(
+      startedOnA,
+      toLiveRoutineSession(finishedOnB, MONDAY_750 + 6_000),
+      0,
+      MONDAY_750 + 6_500,
+      "dev_a"
+    );
+    expect(adoptedBackOnA.completionCommitted).toBe(true);
+  });
 });
+

@@ -541,8 +541,9 @@ export function RoutineEditorSheet({
 
       let savedRoutine: Routine;
       if (routine) {
+        const latestRoutine = routines.find((r) => r.id === routine.id) ?? routine;
         savedRoutine = {
-          ...routine,
+          ...latestRoutine,
           title: trimmedTitle.slice(0, 60),
           iconKey,
           themeKey,

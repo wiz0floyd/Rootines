@@ -126,6 +126,10 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: /start morning preschool/i }));
+    const deadlinePrompt = screen.queryByTestId("start-deadline-prompt-sheet");
+    if (deadlinePrompt) {
+      await user.click(within(deadlinePrompt).getByRole("button", { name: /run without clock goal/i }));
+    }
 
     const timerH1 = await screen.findByRole("heading", { level: 1, name: /morning preschool/i });
     expect(timerH1).toBeInTheDocument();
@@ -263,6 +267,10 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
 
     render(<App />);
     await user.click(await screen.findByRole("button", { name: /start morning preschool/i }));
+    const deadlinePrompt = screen.queryByTestId("start-deadline-prompt-sheet");
+    if (deadlinePrompt) {
+      await user.click(within(deadlinePrompt).getByRole("button", { name: /run without clock goal/i }));
+    }
     await screen.findByTestId("timer-clock");
 
     expect(playCueSpy).toHaveBeenCalledWith(
@@ -270,4 +278,85 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
       expect.objectContaining({ enabled: true })
     );
   });
+
+  it("re-enforces Parent Gate on browser Forward popstate to parents view when requireParentGate is true", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await openParentsCornerFromHome(user);
+    await user.click(screen.getByRole("button", { name: /back to home/i }));
+    await screen.findByRole("heading", { level: 1, name: /rootines/i });
+
+    // Simulated browser Forward navigation back into Parents Corner history entry
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { rootinesView: "parents" } }));
+
+    expect(await screen.findByTestId("parent-gate-modal")).toBeVisible();
+    expect(screen.queryByRole("heading", { level: 1, name: /parents corner/i })).not.toBeInTheDocument();
+  });
+
+  it("credits the assigned child when starting a child-specific routine while another child is selected", async () => {
+    const user = userEvent.setup();
+    const { vault } = await import("../data/indexedDbVault");
+    const { DefaultRoutines } = await import("@rootines/domain");
+    await vault.markInitialized();
+    await vault.saveVaultSnapshot({
+      householdId: "local_household",
+      children: [
+        {
+          id: "child_maya",
+          householdId: "local_household",
+          name: "Maya",
+          avatarIconKey: "star",
+          colorKey: "mint",
+          sortOrder: 0,
+          onTimeCompletions: 0,
+          totalCompletions: 0,
+          progressRevision: 0,
+          starAdjustmentHistory: []
+        },
+        {
+          id: "child_leo",
+          householdId: "local_household",
+          name: "Leo",
+          avatarIconKey: "sun",
+          colorKey: "sky",
+          sortOrder: 1,
+          onTimeCompletions: 0,
+          totalCompletions: 0,
+          progressRevision: 0,
+          starAdjustmentHistory: []
+        }
+      ],
+      routines: [
+        {
+          ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+          id: "r_leo_only",
+          title: "Leo Morning",
+          targetTimeEnabled: false,
+          assignedChildIds: ["child_leo"]
+        }
+      ],
+      customIcons: [],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(),
+      updatedAtMillis: Date.now()
+    });
+    await vault.saveParentSettings({
+      requireParentGate: true,
+      chimesEnabled: true,
+      defaultReminderLeadMinutes: 10,
+      selectedChildId: "child_maya"
+    });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Start Leo Morning" }));
+    await screen.findByTestId("timer-clock");
+
+    const saved = await vault.loadActiveTimerState<{ childId: string; childName: string }>();
+    expect(saved?.childId).toBe("child_leo");
+    expect(saved?.childName).toBe("Leo");
+  });
 });
+

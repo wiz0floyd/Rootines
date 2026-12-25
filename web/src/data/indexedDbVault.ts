@@ -360,6 +360,30 @@ export class IndexedDbVault {
     await this.set(VAULT_KEYS.VAULT_SNAPSHOT, serializeVaultSnapshot(snapshot));
   }
 
+  private scopedSnapshotKey(scopeKey: string): string {
+    const clean = scopeKey.trim();
+    if (!clean || clean === "local") {
+      return VAULT_KEYS.VAULT_SNAPSHOT;
+    }
+    return `${VAULT_KEYS.VAULT_SNAPSHOT}:${clean}`;
+  }
+
+  async loadScopedVaultSnapshot(scopeKey: string): Promise<CloudVaultSnapshot | null> {
+    const key = this.scopedSnapshotKey(scopeKey);
+    const raw = await this.get<unknown>(key);
+    return deserializeVaultSnapshot(raw);
+  }
+
+  async saveScopedVaultSnapshot(scopeKey: string, snapshot: CloudVaultSnapshot): Promise<void> {
+    const key = this.scopedSnapshotKey(scopeKey);
+    await this.set(key, serializeVaultSnapshot(snapshot));
+  }
+
+  async clearScopedVaultSnapshot(scopeKey: string): Promise<void> {
+    const key = this.scopedSnapshotKey(scopeKey);
+    await this.remove(key);
+  }
+
   async loadParentSettings(): Promise<ParentSettings> {
     const raw = await this.get<unknown>(VAULT_KEYS.PARENT_SETTINGS);
     return normalizeParentSettings(raw);

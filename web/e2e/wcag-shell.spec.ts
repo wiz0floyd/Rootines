@@ -149,6 +149,10 @@ const SURFACES: readonly { id: SurfaceId; label: string; open: (page: Page) => P
     label: "Active Timer",
     async open(page) {
       await page.getByRole("button", { name: /start morning preschool/i }).click();
+      const deadlineSheet = page.getByTestId("start-deadline-prompt-sheet");
+      if (await deadlineSheet.isVisible().catch(() => false)) {
+        await deadlineSheet.getByRole("button", { name: /run without clock goal/i }).click();
+      }
       await expect(page.getByTestId("timer-clock")).toBeVisible();
     }
   },

@@ -222,4 +222,24 @@ describe("IndexedDbVault", () => {
       configurable: true
     });
   });
+
+  it("isolates vault snapshots across local and cloud:(userId, householdId) scopes", async () => {
+    const localSnap = makeSnapshot();
+    localSnap.householdId = "local_household";
+    const hhASnap = makeSnapshot();
+    hhASnap.householdId = "hh_a";
+    hhASnap.children = [{ ...hhASnap.children[0]!, name: "Alice" }];
+    const hhBSnap = makeSnapshot();
+    hhBSnap.householdId = "hh_b";
+    hhBSnap.children = [{ ...hhBSnap.children[0]!, name: "Bob" }];
+
+    await vault.saveScopedVaultSnapshot("local", localSnap);
+    await vault.saveScopedVaultSnapshot("cloud:user_1:hh_a", hhASnap);
+    await vault.saveScopedVaultSnapshot("cloud:user_1:hh_b", hhBSnap);
+
+    expect((await vault.loadScopedVaultSnapshot("local"))?.householdId).toBe("local_household");
+    expect((await vault.loadScopedVaultSnapshot("cloud:user_1:hh_a"))?.children[0]?.name).toBe("Alice");
+    expect((await vault.loadScopedVaultSnapshot("cloud:user_1:hh_b"))?.children[0]?.name).toBe("Bob");
+  });
 });
+

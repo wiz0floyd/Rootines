@@ -80,6 +80,7 @@ function RootinesAppContent() {
     isReady,
     householdId,
     authUser,
+    children,
     customIcons,
     selectedChild,
     deviceId,
@@ -126,15 +127,29 @@ function RootinesAppContent() {
 
   const hasActiveTimerRef = useRef(false);
   hasActiveTimerRef.current = activeTimerState !== null;
+  const requireParentGateRef = useRef(parentSettings.requireParentGate);
+  requireParentGateRef.current = parentSettings.requireParentGate;
+  const parentGateUnlockedRef = useRef(false);
 
-  // Return cleanly to Home on browser Back from Drawing Space or Parents Corner.
+  // Return cleanly to Home on browser Back; re-enforce Parent Gate on browser Forward to Parents Corner.
   useEffect(() => {
     if (typeof window === "undefined") return;
     replaceAppViewHistory("home");
     const handlePopState = (event: PopStateEvent) => {
       const targetView = (event.state as { rootinesView?: AppView } | null)?.rootinesView;
-      if (targetView === "drawing" || targetView === "parents") {
-        setView(targetView);
+      if (targetView === "parents") {
+        if (requireParentGateRef.current && !parentGateUnlockedRef.current) {
+          replaceAppViewHistory("home");
+          setView("home");
+          setShowParentGate(true);
+          return;
+        }
+        setView("parents");
+        return;
+      }
+      parentGateUnlockedRef.current = false;
+      if (targetView === "drawing") {
+        setView("drawing");
         return;
       }
       if (targetView === "timer" && hasActiveTimerRef.current) {
@@ -199,12 +214,20 @@ function RootinesAppContent() {
   }, []);
 
   const handleStartRoutine = useCallback(
-    (routine: Routine) => {
+    (routine: Routine, overrideTargetEpochMillis?: number | null) => {
       // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
       void unlockAudioContext();
       const now = Date.now();
-      const childId = selectedChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
-      const childName = selectedChild?.name ?? "Kiddo";
+      const targetChild =
+        routine.assignedChildIds.length > 0 &&
+        (!selectedChild || !routine.assignedChildIds.includes(selectedChild.id))
+          ? (children.find((c) => c.id === routine.assignedChildIds[0]) ??
+              selectedChild ??
+              children[0] ??
+              null)
+          : (selectedChild ?? children[0] ?? null);
+      const childId = targetChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
+      const childName = targetChild?.name ?? "Kiddo";
       const next = startRoutineRun({
         routine,
         childId,
@@ -212,7 +235,8 @@ function RootinesAppContent() {
         deviceId,
         updatedByName: authUser?.displayName ?? "Parent",
         nowEpochMillis: now,
-        serverClockOffsetMillis
+        serverClockOffsetMillis,
+        overrideTargetEpochMillis
       });
       setActiveTimerState(next);
       void vault.saveActiveTimerState(next);
@@ -228,6 +252,7 @@ function RootinesAppContent() {
     },
     [
       authUser?.displayName,
+      children,
       deviceId,
       parentSettings.chimesEnabled,
       publishLiveSession,
@@ -255,6 +280,7 @@ function RootinesAppContent() {
   );
 
   const handleExitTimerToHome = useCallback(() => {
+    parentGateUnlockedRef.current = false;
     setActiveTimerState(null);
     void vault.saveActiveTimerState(null);
     setView("home");
@@ -265,12 +291,14 @@ function RootinesAppContent() {
     if (parentSettings.requireParentGate) {
       setShowParentGate(true);
     } else {
+      parentGateUnlockedRef.current = true;
       pushAppViewHistory("parents");
       setView("parents");
     }
   }, [parentSettings.requireParentGate]);
 
   const handleParentGatePassed = useCallback(() => {
+    parentGateUnlockedRef.current = true;
     setShowParentGate(false);
     pushAppViewHistory("parents");
     setView("parents");
@@ -353,6 +381,7 @@ function RootinesAppContent() {
             onToggleDark={toggleDark}
             onToggleChristmas={toggleChristmas}
             onBack={() => {
+              parentGateUnlockedRef.current = false;
               setView("home");
               replaceAppViewHistory("home");
             }}

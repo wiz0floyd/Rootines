@@ -55,6 +55,11 @@ export interface ActiveTimerState {
   excusedStarAwarded: boolean;
 }
 
+export interface TimerActor {
+  deviceId: string;
+  updatedByName: string;
+}
+
 export interface StartRoutineRunParams {
   routine: Routine;
   childId: string;
@@ -63,10 +68,30 @@ export interface StartRoutineRunParams {
   updatedByName: string;
   nowEpochMillis?: number;
   serverClockOffsetMillis?: number;
+  overrideTargetEpochMillis?: number | null;
 }
 
 const MAX_ROUTINE_SEGMENTS = 25;
 const ONE_MINUTE_MILLIS = 60_000;
+const SIX_HOURS_MILLIS = 6 * 3_600_000;
+const ONE_DAY_MILLIS = 24 * 3_600_000;
+
+export function stampLocalActor(
+  state: ActiveTimerState,
+  actor?: TimerActor
+): ActiveTimerState {
+  if (!actor) return state;
+  const nextDeviceId = actor.deviceId.trim() || state.updatedByDeviceId;
+  const nextName = actor.updatedByName.trim() || state.updatedByName;
+  if (nextDeviceId === state.updatedByDeviceId && nextName === state.updatedByName) {
+    return state;
+  }
+  return {
+    ...state,
+    updatedByDeviceId: nextDeviceId,
+    updatedByName: nextName
+  };
+}
 
 function clampInt(value: number, minVal: number, maxVal: number): number {
   const truncated = Number.isFinite(value) ? Math.trunc(value) : minVal;
@@ -78,17 +103,24 @@ function isoDayOfLocalDate(epochMillis: number): number {
   return jsDay === 0 ? 7 : jsDay;
 }
 
-function computeEffectiveTargetEpochMillis(
+/**
+ * Resolves the scheduled target finish epoch for a routine, rolling targets more than
+ * 6 hours in the past forward by 1 day (matching Android TreeGrowthEngine midnight rollover).
+ * Honors targetTimeEnabled on both daily (on scheduled days) and one-time routines.
+ */
+export function resolveScheduledTargetEpochMillis(
   routine: Routine,
   nowEpochMillis: number
 ): number | null {
-  if (!routine.targetTimeEnabled || routine.oneTime) return null;
-  const isoDay = isoDayOfLocalDate(nowEpochMillis);
-  if (!ScheduleDays.isScheduledForDay(routine.targetDays, isoDay)) {
-    return null;
+  if (!routine.targetTimeEnabled) return null;
+  if (!routine.oneTime) {
+    const isoDay = isoDayOfLocalDate(nowEpochMillis);
+    if (!ScheduleDays.isScheduledForDay(routine.targetDays, isoDay)) {
+      return null;
+    }
   }
   const nowDate = new Date(nowEpochMillis);
-  return new Date(
+  let target = new Date(
     nowDate.getFullYear(),
     nowDate.getMonth(),
     nowDate.getDate(),
@@ -97,6 +129,17 @@ function computeEffectiveTargetEpochMillis(
     0,
     0
   ).getTime();
+  if (target < nowEpochMillis - SIX_HOURS_MILLIS) {
+    target += ONE_DAY_MILLIS;
+  }
+  return target;
+}
+
+function computeEffectiveTargetEpochMillis(
+  routine: Routine,
+  nowEpochMillis: number
+): number | null {
+  return resolveScheduledTargetEpochMillis(routine, nowEpochMillis);
 }
 
 function computeSecondsUntilDeadline(
@@ -245,7 +288,10 @@ export function startRoutineRun(params: StartRoutineRunParams): ActiveTimerState
   const clockOffset = params.serverClockOffsetMillis ?? 0;
   const routineSnapshot = cloneRoutineSnapshot(params.routine);
   const segments = routineSnapshot.segments;
-  const effectiveTargetEpochMillis = computeEffectiveTargetEpochMillis(routineSnapshot, now);
+  const effectiveTargetEpochMillis =
+    params.overrideTargetEpochMillis !== undefined
+      ? params.overrideTargetEpochMillis
+      : computeEffectiveTargetEpochMillis(routineSnapshot, now);
   const runId = LiveTimerSyncPolicy.createRunId();
   const watermarkEpochMillis = LiveTimerSyncPolicy.computeNextWatermark(now + clockOffset, 0);
 
@@ -405,24 +451,31 @@ export function tickActiveTimer(
   };
 }
 
-export function togglePause(state: ActiveTimerState, nowEpochMillis: number): ActiveTimerState {
+export function togglePause(
+  state: ActiveTimerState,
+  nowEpochMillis: number,
+  actor?: TimerActor
+): ActiveTimerState {
   if (state.status === "finished") return state;
 
   if (state.status === "running") {
     const { remainingMillis, overtimeMillis } = splitSignedMillis(
       state.segmentEndEpochMillis - nowEpochMillis
     );
-    return {
-      ...state,
-      status: "paused",
-      remainingMillisInSegment: remainingMillis,
-      overtimeMillisInSegment: overtimeMillis,
-      pausedRemainingMillis: remainingMillis,
-      pausedOvertimeMillis: overtimeMillis,
-      pausedAtEpochMillis: nowEpochMillis,
-      revision: state.revision + 1,
-      watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
-    };
+    return stampLocalActor(
+      {
+        ...state,
+        status: "paused",
+        remainingMillisInSegment: remainingMillis,
+        overtimeMillisInSegment: overtimeMillis,
+        pausedRemainingMillis: remainingMillis,
+        pausedOvertimeMillis: overtimeMillis,
+        pausedAtEpochMillis: nowEpochMillis,
+        revision: state.revision + 1,
+        watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+      },
+      actor
+    );
   }
 
   const { totalPausedMillis, effectiveTargetEpochMillis } = closePauseWindow(state, nowEpochMillis);
@@ -439,24 +492,31 @@ export function togglePause(state: ActiveTimerState, nowEpochMillis: number): Ac
     nowEpochMillis
   });
 
-  return {
-    ...state,
-    status: "running",
-    segmentEndEpochMillis: nowEpochMillis + signedRemaining,
-    remainingMillisInSegment: remainingMillis,
-    overtimeMillisInSegment: overtimeMillis,
-    pausedRemainingMillis: 0,
-    pausedOvertimeMillis: 0,
-    pausedAtEpochMillis: null,
-    totalPausedMillis,
-    effectiveTargetEpochMillis,
-    flexPlan,
-    revision: state.revision + 1,
-    watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
-  };
+  return stampLocalActor(
+    {
+      ...state,
+      status: "running",
+      segmentEndEpochMillis: nowEpochMillis + signedRemaining,
+      remainingMillisInSegment: remainingMillis,
+      overtimeMillisInSegment: overtimeMillis,
+      pausedRemainingMillis: 0,
+      pausedOvertimeMillis: 0,
+      pausedAtEpochMillis: null,
+      totalPausedMillis,
+      effectiveTargetEpochMillis,
+      flexPlan,
+      revision: state.revision + 1,
+      watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+    },
+    actor
+  );
 }
 
-export function addOneMinute(state: ActiveTimerState, nowEpochMillis: number): ActiveTimerState {
+export function addOneMinute(
+  state: ActiveTimerState,
+  nowEpochMillis: number,
+  actor?: TimerActor
+): ActiveTimerState {
   if (state.status === "finished") return state;
 
   if (state.status === "running") {
@@ -472,17 +532,21 @@ export function addOneMinute(state: ActiveTimerState, nowEpochMillis: number): A
       effectiveTargetEpochMillis: state.effectiveTargetEpochMillis,
       nowEpochMillis
     });
-    return {
-      ...state,
-      totalMillisInSegment: state.totalMillisInSegment + ONE_MINUTE_MILLIS,
-      segmentEndEpochMillis: nextSegmentEnd,
-      remainingMillisInSegment: remainingMillis,
-      overtimeMillisInSegment: overtimeMillis,
-      overtimeCuePlayedForSegmentId: overtimeMillis === 0 ? null : state.overtimeCuePlayedForSegmentId,
-      flexPlan,
-      revision: state.revision + 1,
-      watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
-    };
+    return stampLocalActor(
+      {
+        ...state,
+        totalMillisInSegment: state.totalMillisInSegment + ONE_MINUTE_MILLIS,
+        segmentEndEpochMillis: nextSegmentEnd,
+        remainingMillisInSegment: remainingMillis,
+        overtimeMillisInSegment: overtimeMillis,
+        overtimeCuePlayedForSegmentId:
+          overtimeMillis === 0 ? null : state.overtimeCuePlayedForSegmentId,
+        flexPlan,
+        revision: state.revision + 1,
+        watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+      },
+      actor
+    );
   }
 
   const nextSigned =
@@ -500,18 +564,22 @@ export function addOneMinute(state: ActiveTimerState, nowEpochMillis: number): A
     nowEpochMillis
   });
 
-  return {
-    ...state,
-    totalMillisInSegment: nextTotal,
-    pausedRemainingMillis: remainingMillis,
-    pausedOvertimeMillis: overtimeMillis,
-    remainingMillisInSegment: remainingMillis,
-    overtimeMillisInSegment: overtimeMillis,
-    overtimeCuePlayedForSegmentId: overtimeMillis === 0 ? null : state.overtimeCuePlayedForSegmentId,
-    flexPlan,
-    revision: state.revision + 1,
-    watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
-  };
+  return stampLocalActor(
+    {
+      ...state,
+      totalMillisInSegment: nextTotal,
+      pausedRemainingMillis: remainingMillis,
+      pausedOvertimeMillis: overtimeMillis,
+      remainingMillisInSegment: remainingMillis,
+      overtimeMillisInSegment: overtimeMillis,
+      overtimeCuePlayedForSegmentId:
+        overtimeMillis === 0 ? null : state.overtimeCuePlayedForSegmentId,
+      flexPlan,
+      revision: state.revision + 1,
+      watermarkEpochMillis: nextWatermark(state, nowEpochMillis)
+    },
+    actor
+  );
 }
 
 function advanceCurrentStep(
@@ -674,16 +742,20 @@ function advanceCurrentStep(
 
 export function completeCurrentStep(
   state: ActiveTimerState,
-  nowEpochMillis: number
+  nowEpochMillis: number,
+  actor?: TimerActor
 ): ActiveTimerState {
-  return advanceCurrentStep(state, nowEpochMillis, "complete");
+  const next = advanceCurrentStep(state, nowEpochMillis, "complete");
+  return next === state ? state : stampLocalActor(next, actor);
 }
 
 export function skipCurrentStep(
   state: ActiveTimerState,
-  nowEpochMillis: number
+  nowEpochMillis: number,
+  actor?: TimerActor
 ): ActiveTimerState {
-  return advanceCurrentStep(state, nowEpochMillis, "skip");
+  const next = advanceCurrentStep(state, nowEpochMillis, "skip");
+  return next === state ? state : stampLocalActor(next, actor);
 }
 
 export function jumpToStep(

@@ -380,6 +380,8 @@ export const RoutineReminderCalculator = {
 
   formatScheduleSummary(routine: Routine): string | null {
     if (!routine.targetTimeEnabled) return null;
-    return `By ${RoutineReminderCalculator.formatClockTime(routine.targetHour, routine.targetMinute)} · ${ScheduleDays.formatSummary(routine.targetDays)}`;
+    const time = RoutineReminderCalculator.formatClockTime(routine.targetHour, routine.targetMinute);
+    if (routine.oneTime) return `By ${time}`;
+    return `By ${time} · ${ScheduleDays.formatSummary(routine.targetDays)}`;
   }
 } as const;

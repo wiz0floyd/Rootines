@@ -36,6 +36,7 @@ import {
 import {
   supabaseAdapter as defaultAdapter,
   type AuthUser,
+  type HouseholdMemberSummary,
   type LiveSessionPublishResult,
   type SupabaseAdapter,
   type SyncCheckReport
@@ -70,6 +71,7 @@ export interface RoutineStoreContextValue {
   isReady: boolean;
   householdId: string;
   household: Household | null;
+  householdMembers: HouseholdMemberSummary[];
   authUser: AuthUser | null;
   children: ChildProfile[];
   routines: Routine[];
@@ -192,6 +194,49 @@ function createSeededSnapshot(): CloudVaultSnapshot {
   };
 }
 
+function scopeKeyFor(userId: string | null | undefined, householdId: string | null | undefined): string {
+  const uid = (userId ?? "").trim();
+  const hid = (householdId ?? "").trim();
+  if (uid && hid) return `cloud:${uid}:${hid}`;
+  return "local";
+}
+
+function isUntouchedSeededRoutine(routine: Routine): boolean {
+  return (
+    (routine.id === "default_morning_preschool" || routine.id === "default_bedtime_routine") &&
+    routine.onTimeCompletions === 0 &&
+    routine.totalCompletions === 0 &&
+    !routine.lastCompletedOnTime &&
+    Object.keys(routine.childOnTimeCounts).length === 0 &&
+    Object.keys(routine.childTotalCounts).length === 0
+  );
+}
+
+function mergeChildProgressForEdit(prev: ChildProfile | undefined, incoming: ChildProfile): ChildProfile {
+  if (!prev) return incoming;
+  const merged = NonDestructiveSyncMerger.mergeChildProgressMonotonically(incoming, prev, true).merged;
+  return {
+    ...incoming,
+    onTimeCompletions: merged.onTimeCompletions,
+    totalCompletions: merged.totalCompletions,
+    progressRevision: merged.progressRevision,
+    starAdjustmentHistory: merged.starAdjustmentHistory
+  };
+}
+
+function mergeRoutineProgressForEdit(prev: Routine | undefined, incoming: Routine): Routine {
+  if (!prev) return incoming;
+  const merged = NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(incoming, prev, true).merged;
+  return {
+    ...incoming,
+    onTimeCompletions: merged.onTimeCompletions,
+    totalCompletions: merged.totalCompletions,
+    lastCompletedOnTime: merged.lastCompletedOnTime,
+    childOnTimeCounts: merged.childOnTimeCounts,
+    childTotalCounts: merged.childTotalCounts
+  };
+}
+
 function countPendingWrites(snapshot: CloudVaultSnapshot): number {
   const pendingTombstones = Object.values(snapshot.tombstones).filter(
     (t) => t.pendingCloudSync === true
@@ -243,6 +288,7 @@ export function RoutineStoreProvider({
   });
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [household, setHousehold] = useState<Household | null>(null);
+  const [householdMembers, setHouseholdMembers] = useState<HouseholdMemberSummary[]>([]);
   const [liveSessions, setLiveSessions] = useState<Record<string, LiveRoutineSession>>({});
   const [serverClockOffsetMillis, setServerClockOffsetMillis] = useState(0);
   const [deviceId, setDeviceId] = useState("");
@@ -260,6 +306,8 @@ export function RoutineStoreProvider({
   const settingsRef = useRef<ParentSettings>(parentSettings);
   const authUserRef = useRef<AuthUser | null>(authUser);
   const householdRef = useRef<Household | null>(household);
+  const activeScopeRef = useRef<string>("local");
+  const seedFromLocalPendingRef = useRef<boolean>(false);
   const liveSessionsRef = useRef<Record<string, LiveRoutineSession>>(liveSessions);
   const clockOffsetRef = useRef(serverClockOffsetMillis);
   const lastClockCalibrationRef = useRef(0);
@@ -284,10 +332,11 @@ export function RoutineStoreProvider({
   }, [serverClockOffsetMillis]);
 
   const enqueueVaultWrite = useCallback(
-    (snapshot: CloudVaultSnapshot): Promise<void> => {
+    (snapshot: CloudVaultSnapshot, scopeOverride?: string): Promise<void> => {
+      const targetScope = scopeOverride ?? activeScopeRef.current;
       const next = writeQueueRef.current
         .catch(() => {})
-        .then(() => vaultInstance.saveVaultSnapshot(snapshot));
+        .then(() => vaultInstance.saveScopedVaultSnapshot(targetScope, snapshot));
       writeQueueRef.current = next;
       return next;
     },
@@ -352,7 +401,8 @@ export function RoutineStoreProvider({
       const hhId = activeHousehold.id;
       const localSnapshotAtStart = vaultRef.current;
 
-      // 1. Push pending explicit delete tombstones first
+      // 1. Push pending explicit delete tombstones first (per-entity isolation)
+      const entityErrors: string[] = [];
       const workingTombstones = { ...localSnapshotAtStart.tombstones };
       for (const [key, tombstone] of Object.entries(workingTombstones)) {
         if (!tombstone.pendingCloudSync) continue;
@@ -361,22 +411,42 @@ export function RoutineStoreProvider({
           tombstone.entityType === CloudDeleteEntry.TYPE_ROUTINE ||
           tombstone.entityType === CloudDeleteEntry.TYPE_ICON
         ) {
-          await adapter.deleteEntityWithTombstone(hhId, tombstone.entityType, tombstone.entityId);
-          workingTombstones[key] = { ...tombstone, pendingCloudSync: false };
+          try {
+            await adapter.deleteEntityWithTombstone(hhId, tombstone.entityType, tombstone.entityId);
+            workingTombstones[key] = { ...tombstone, pendingCloudSync: false };
+          } catch (err) {
+            entityErrors.push(err instanceof Error ? err.message : `Failed to delete ${key}.`);
+          }
         }
       }
 
       // 2. Pull authoritative household snapshot & non-destructively merge
       const remote = await adapter.pullHouseholdSnapshot(hhId);
+      const isInitialLocalSeed = seedFromLocalPendingRef.current;
+      seedFromLocalPendingRef.current = false;
+
+      const filteredLocalChildren =
+        isInitialLocalSeed && remote.children.length > 0
+          ? localSnapshotAtStart.children.filter(
+              (c) => !BackupMergePlanner.isUntouchedDefaultChild(c)
+            )
+          : localSnapshotAtStart.children;
+      const filteredLocalRoutines =
+        isInitialLocalSeed && remote.routines.length > 0
+          ? localSnapshotAtStart.routines.filter((r) => !isUntouchedSeededRoutine(r))
+          : localSnapshotAtStart.routines;
+
       const localWithSyncedTombstones: CloudVaultSnapshot = {
         ...localSnapshotAtStart,
         householdId: hhId,
+        children: filteredLocalChildren,
+        routines: filteredLocalRoutines,
         tombstones: workingTombstones
       };
       const mergeResult = NonDestructiveSyncMerger.merge(localWithSyncedTombstones, remote, hhId);
       const merged = mergeResult.mergedVault;
 
-      // 3. Push protected/pending/ahead entities monotonically
+      // 3. Push protected/pending/ahead entities monotonically (per-entity isolation)
       const childrenToPush = new Map<string, ChildProfile>();
       for (const c of mergeResult.childrenNeedingProgressPush) {
         childrenToPush.set(c.id, { ...c, householdId: hhId });
@@ -417,14 +487,40 @@ export function RoutineStoreProvider({
         }
       }
 
+      const pushedChildIds = new Set<string>();
+      const failedChildIds = new Set<string>();
       for (const child of childrenToPush.values()) {
-        await adapter.upsertChild(child);
+        try {
+          await adapter.upsertChild(child);
+          pushedChildIds.add(child.id);
+        } catch (err) {
+          failedChildIds.add(child.id);
+          entityErrors.push(err instanceof Error ? err.message : `Failed to sync child ${child.name}.`);
+        }
       }
+
+      const pushedRoutineIds = new Set<string>();
+      const failedRoutineIds = new Set<string>();
       for (const routine of routinesToPush.values()) {
-        await adapter.upsertRoutine(routine);
+        try {
+          await adapter.upsertRoutine(routine);
+          pushedRoutineIds.add(routine.id);
+        } catch (err) {
+          failedRoutineIds.add(routine.id);
+          entityErrors.push(err instanceof Error ? err.message : `Failed to sync routine ${routine.title}.`);
+        }
       }
+
+      const pushedIconIds = new Set<string>();
+      const failedIconIds = new Set<string>();
       for (const icon of iconsToPush.values()) {
-        await adapter.upsertCustomIcon(icon);
+        try {
+          await adapter.upsertCustomIcon(icon);
+          pushedIconIds.add(icon.id);
+        } catch (err) {
+          failedIconIds.add(icon.id);
+          entityErrors.push(err instanceof Error ? err.message : `Failed to sync icon ${icon.label}.`);
+        }
       }
 
       // Re-read vaultRef in case a local edit occurred while network requests were in flight
@@ -458,10 +554,13 @@ export function RoutineStoreProvider({
       const finalPendingRoutines = new Set(finalMerged.pendingRoutineUpserts);
       const finalPendingIcons = new Set(finalMerged.pendingIconUpserts);
       if (unchangedDuringSync) {
-        for (const id of childrenToPush.keys()) finalPendingChildren.delete(id);
-        for (const id of routinesToPush.keys()) finalPendingRoutines.delete(id);
-        for (const id of iconsToPush.keys()) finalPendingIcons.delete(id);
+        for (const id of pushedChildIds) finalPendingChildren.delete(id);
+        for (const id of pushedRoutineIds) finalPendingRoutines.delete(id);
+        for (const id of pushedIconIds) finalPendingIcons.delete(id);
       }
+      for (const id of failedChildIds) finalPendingChildren.add(id);
+      for (const id of failedRoutineIds) finalPendingRoutines.add(id);
+      for (const id of failedIconIds) finalPendingIcons.add(id);
 
       const finalized: CloudVaultSnapshot = {
         ...finalMerged,
@@ -494,14 +593,23 @@ export function RoutineStoreProvider({
         }
       }
 
+      if (adapter.listHouseholdMembers) {
+        try {
+          const members = await adapter.listHouseholdMembers(hhId);
+          setHouseholdMembers(members);
+        } catch {
+          // Non-fatal: keep last known member list
+        }
+      }
+
       setSyncStatus((prev) => ({
         ...prev,
-        state: "synced",
+        state: entityErrors.length > 0 ? "error" : "synced",
         isCloudConfigured: true,
         pendingWriteCount: countPendingWrites(finalized),
         protectedLocalItemCount: mergeResult.totalProtectedItems,
         lastSyncedAtMillis: Date.now(),
-        lastError: null
+        lastError: entityErrors.length > 0 ? entityErrors[0]! : null
       }));
     } catch (err) {
       const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -526,6 +634,69 @@ export function RoutineStoreProvider({
     }
   }, [adapter.isConfigured, syncNow]);
 
+  const activateCloudScope = useCallback(
+    async (
+      user: AuthUser,
+      hh: Household,
+      options: { allowSeedFromLocal: boolean }
+    ): Promise<void> => {
+      const nextScope = scopeKeyFor(user.id, hh.id);
+      const prevScope = activeScopeRef.current;
+      activeScopeRef.current = nextScope;
+      householdRef.current = hh;
+      setHousehold(hh);
+
+      if (prevScope !== nextScope) {
+        liveSessionsRef.current = {};
+        setLiveSessions({});
+        setHouseholdMembers([]);
+
+        const existingScoped = await vaultInstance.loadScopedVaultSnapshot(nextScope);
+        if (existingScoped) {
+          seedFromLocalPendingRef.current = false;
+          vaultRef.current = existingScoped;
+          setVaultState(existingScoped);
+        } else if (options.allowSeedFromLocal && prevScope === "local") {
+          // First transition from local-only into a cloud household: keep local vault
+          // for merging, flagging untouched seeded defaults so non-empty remote households
+          // do not receive duplicate placeholder items.
+          seedFromLocalPendingRef.current = true;
+          const seededCopy: CloudVaultSnapshot = {
+            ...vaultRef.current,
+            householdId: hh.id
+          };
+          vaultRef.current = seededCopy;
+          setVaultState(seededCopy);
+          await enqueueVaultWrite(seededCopy, nextScope);
+        } else {
+          // Switching between cloud households (e.g. joinHouseholdByCode):
+          // start from a clean empty snapshot so Household A NEVER bleeds into Household B.
+          seedFromLocalPendingRef.current = false;
+          const empty = createEmptySnapshot(hh.id);
+          vaultRef.current = empty;
+          setVaultState(empty);
+          await enqueueVaultWrite(empty, nextScope);
+        }
+      }
+    },
+    [enqueueVaultWrite, vaultInstance]
+  );
+
+  const resetToLocalScope = useCallback(async (): Promise<void> => {
+    activeScopeRef.current = "local";
+    seedFromLocalPendingRef.current = false;
+    householdRef.current = null;
+    setHousehold(null);
+    setHouseholdMembers([]);
+    liveSessionsRef.current = {};
+    setLiveSessions({});
+    await vaultInstance.saveActiveTimerState(null);
+    const localSnapshot =
+      (await vaultInstance.loadScopedVaultSnapshot("local")) ?? createSeededSnapshot();
+    vaultRef.current = localSnapshot;
+    setVaultState(localSnapshot);
+  }, [vaultInstance]);
+
   // Initial local-first hydration + optional cloud session restoration
   useEffect(() => {
     let cancelled = false;
@@ -534,7 +705,7 @@ export function RoutineStoreProvider({
       const [initialized, storedSnapshot, storedSettings, resolvedDeviceId, persisted] =
         await Promise.all([
           vaultInstance.isInitialized(),
-          vaultInstance.loadVaultSnapshot(),
+          vaultInstance.loadScopedVaultSnapshot("local"),
           vaultInstance.loadParentSettings(),
           vaultInstance.getOrCreateDeviceId(),
           requestPersistentStorage()
@@ -543,7 +714,7 @@ export function RoutineStoreProvider({
       let activeSnapshot: CloudVaultSnapshot;
       if (!initialized && (!storedSnapshot || storedSnapshot.routines.length === 0)) {
         activeSnapshot = createSeededSnapshot();
-        await vaultInstance.saveVaultSnapshot(activeSnapshot);
+        await vaultInstance.saveScopedVaultSnapshot("local", activeSnapshot);
         await vaultInstance.markInitialized();
       } else {
         activeSnapshot = storedSnapshot ?? createEmptySnapshot(LOCAL_HOUSEHOLD_ID);
@@ -554,6 +725,7 @@ export function RoutineStoreProvider({
 
       if (cancelled) return;
 
+      activeScopeRef.current = "local";
       vaultRef.current = activeSnapshot;
       settingsRef.current = storedSettings;
       setVaultState(activeSnapshot);
@@ -575,8 +747,8 @@ export function RoutineStoreProvider({
           setAuthUser(existingSession.user);
           const hh = await adapter.ensureHousehold(existingSession.user);
           if (cancelled) return;
-          householdRef.current = hh;
-          setHousehold(hh);
+          await activateCloudScope(existingSession.user, hh, { allowSeedFromLocal: true });
+          if (cancelled) return;
           void syncNow();
         } catch (err) {
           if (!cancelled) {
@@ -595,7 +767,7 @@ export function RoutineStoreProvider({
     return () => {
       cancelled = true;
     };
-  }, [adapter, syncNow, vaultInstance]);
+  }, [activateCloudScope, adapter, syncNow, vaultInstance]);
 
   // Auth state subscription
   useEffect(() => {
@@ -604,17 +776,14 @@ export function RoutineStoreProvider({
       authUserRef.current = user;
       setAuthUser(user);
       if (!user) {
-        householdRef.current = null;
-        setHousehold(null);
-        setLiveSessions({});
+        void resetToLocalScope();
         setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
         return;
       }
       void adapter
         .ensureHousehold(user)
-        .then((hh) => {
-          householdRef.current = hh;
-          setHousehold(hh);
+        .then(async (hh) => {
+          await activateCloudScope(user, hh, { allowSeedFromLocal: true });
           void syncNow();
         })
         .catch((err) => {
@@ -625,7 +794,7 @@ export function RoutineStoreProvider({
           }));
         });
     });
-  }, [adapter, syncNow]);
+  }, [activateCloudScope, adapter, resetToLocalScope, syncNow]);
 
   // Realtime household subscription
   useEffect(() => {
@@ -724,13 +893,14 @@ export function RoutineStoreProvider({
   const updateChild = useCallback(
     async (child: ChildProfile): Promise<void> => {
       const current = vaultRef.current;
-      const sanitized: ChildProfile = {
+      const existing = current.children.find((c) => c.id === child.id);
+      const sanitized: ChildProfile = mergeChildProgressForEdit(existing, {
         ...child,
         name: child.name.trim().slice(0, 30) || "Kiddo",
         avatarIconKey: (child.avatarIconKey.trim() || "star").slice(0, 80),
         colorKey: (child.colorKey.trim() || "mint").slice(0, 30)
-      };
-      const exists = current.children.some((c) => c.id === sanitized.id);
+      });
+      const exists = existing !== undefined;
       const nextChildren = exists
         ? current.children.map((c) => (c.id === sanitized.id ? sanitized : c))
         : [...current.children, sanitized];
@@ -919,12 +1089,14 @@ export function RoutineStoreProvider({
   const updateRoutine = useCallback(
     async (routine: Routine): Promise<void> => {
       const current = vaultRef.current;
-      const exists = current.routines.some((r) => r.id === routine.id);
+      const existing = current.routines.find((r) => r.id === routine.id);
+      const mergedRoutine = mergeRoutineProgressForEdit(existing, routine);
+      const exists = existing !== undefined;
       const nextRoutines = exists
-        ? current.routines.map((r) => (r.id === routine.id ? routine : r))
-        : [...current.routines, routine];
+        ? current.routines.map((r) => (r.id === mergedRoutine.id ? mergedRoutine : r))
+        : [...current.routines, mergedRoutine];
       const nextPending = new Set(current.pendingRoutineUpserts);
-      nextPending.add(routine.id);
+      nextPending.add(mergedRoutine.id);
 
       await commitVaultSnapshot({
         ...current,
@@ -1188,32 +1360,58 @@ export function RoutineStoreProvider({
         householdRef.current?.id ?? current.householdId ?? LOCAL_HOUSEHOLD_ID;
       const targetUserId = authUserRef.current?.id ?? LOCAL_USER_ID;
 
+      const preserveExistingIds = {
+        children: new Set(
+          current.children
+            .filter((c) => !BackupMergePlanner.isUntouchedDefaultChild(c))
+            .map((c) => c.id)
+        ),
+        routines: new Set(current.routines.map((r) => r.id)),
+        icons: new Set(current.customIcons.map((i) => i.id))
+      };
+
       // Throws on invalid JSON / empty / missing routines / >5MB without mutating vault
       const decoded = RoutineBackupCodec.decodeBundle(json, {
         householdId: targetHouseholdId,
         userId: targetUserId,
-        remapLegacyIds: true
+        remapLegacyIds: true,
+        preserveExistingIds
       });
 
       const childPlan = BackupMergePlanner.planChildMerge(current.children, decoded.bundle);
       const nextPendingChildren = new Set(current.pendingChildUpserts);
+      const nextTombstones = { ...current.tombstones };
       for (const removedId of childPlan.childIdsToDelete) {
         nextPendingChildren.delete(removedId);
+        const tombstoneKey = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_CHILD, removedId);
+        nextTombstones[tombstoneKey] = {
+          entityType: CloudDeleteEntry.TYPE_CHILD,
+          entityId: removedId,
+          deletedAtEpochMillis: Date.now(),
+          deletedByUid: authUserRef.current?.id ?? "",
+          pendingCloudSync: true
+        };
       }
       for (const c of [...childPlan.childrenToCreate, ...childPlan.childrenToUpdate]) {
         nextPendingChildren.add(c.id);
+        delete nextTombstones[CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_CHILD, c.id)];
       }
 
       const vaultWithPlannedChildren: CloudVaultSnapshot = {
         ...current,
         children: childPlan.mergedChildren,
+        tombstones: nextTombstones,
         pendingChildUpserts: nextPendingChildren
       };
 
-      const merged = NonDestructiveSyncMerger.mergeLocalModeBundle(vaultWithPlannedChildren, {
-        ...decoded.bundle,
-        children: childPlan.mergedChildren
-      });
+      const merged = NonDestructiveSyncMerger.mergeLocalModeBundle(
+        vaultWithPlannedChildren,
+        {
+          ...decoded.bundle,
+          children: childPlan.mergedChildren
+        },
+        { reviveTombstones: true, preferImportedMetadata: true }
+      );
 
       // Persist to IndexedDB vault FIRST before exposing updated React state
       await commitVaultSnapshot(merged);
@@ -1251,18 +1449,33 @@ export function RoutineStoreProvider({
       const decodedIcons = RoutineBackupCodec.decodeCustomIconsOnly(json, {
         householdId: householdRef.current?.id ?? current.householdId ?? LOCAL_HOUSEHOLD_ID,
         userId: authUserRef.current?.id ?? LOCAL_USER_ID,
-        remapLegacyIds: true
+        remapLegacyIds: true,
+        preserveExistingIds: {
+          icons: new Set(current.customIcons.map((i) => i.id))
+        }
       });
 
-      const existingCount = current.customIcons.length;
-      const merged = NonDestructiveSyncMerger.mergeLocalModeBundle(current, {
-        children: [],
-        routines: [],
-        customIcons: decodedIcons
-      });
+      const existingById = new Map(current.customIcons.map((i) => [i.id, i]));
+      const merged = NonDestructiveSyncMerger.mergeLocalModeBundle(
+        current,
+        {
+          children: [],
+          routines: [],
+          customIcons: decodedIcons
+        },
+        { reviveTombstones: true, preferImportedMetadata: true }
+      );
       await commitVaultSnapshot(merged);
       scheduleCloudSync();
-      return Math.max(0, merged.customIcons.length - existingCount);
+
+      let changedCount = 0;
+      for (const icon of decodedIcons) {
+        const prev = existingById.get(icon.id);
+        if (!prev || prev.label !== icon.label || prev.strokesData !== icon.strokesData) {
+          changedCount++;
+        }
+      }
+      return changedCount;
     },
     [commitVaultSnapshot, scheduleCloudSync]
   );
@@ -1348,11 +1561,10 @@ export function RoutineStoreProvider({
       authUserRef.current = user;
       setAuthUser(user);
       const hh = await adapter.ensureHousehold(user);
-      householdRef.current = hh;
-      setHousehold(hh);
+      await activateCloudScope(user, hh, { allowSeedFromLocal: true });
       await syncNow();
     },
-    [adapter, syncNow]
+    [activateCloudScope, adapter, syncNow]
   );
 
   const signUpWithPassword = useCallback(
@@ -1362,12 +1574,11 @@ export function RoutineStoreProvider({
         authUserRef.current = user;
         setAuthUser(user);
         const hh = await adapter.ensureHousehold(user);
-        householdRef.current = hh;
-        setHousehold(hh);
+        await activateCloudScope(user, hh, { allowSeedFromLocal: true });
         await syncNow();
       }
     },
-    [adapter, syncNow]
+    [activateCloudScope, adapter, syncNow]
   );
 
   const signInWithMagicLink = useCallback(
@@ -1380,28 +1591,25 @@ export function RoutineStoreProvider({
   const signOut = useCallback(async () => {
     await adapter.signOut();
     authUserRef.current = null;
-    householdRef.current = null;
     setAuthUser(null);
-    setHousehold(null);
-    setLiveSessions({});
+    await resetToLocalScope();
     setSyncStatus((prev) => ({
       ...prev,
       state: "local",
       lastError: null
     }));
-  }, [adapter]);
+  }, [adapter, resetToLocalScope]);
 
   const createHousehold = useCallback(
     async (name: string): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to create a family household.");
       const hh = await adapter.createHousehold(user, name);
-      householdRef.current = hh;
-      setHousehold(hh);
+      await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [adapter, syncNow]
+    [activateCloudScope, adapter, syncNow]
   );
 
   const joinHouseholdByCode = useCallback(
@@ -1409,12 +1617,11 @@ export function RoutineStoreProvider({
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to join a family household.");
       const hh = await adapter.joinHouseholdByCode(user, joinCode, displayName);
-      householdRef.current = hh;
-      setHousehold(hh);
+      await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [adapter, syncNow]
+    [activateCloudScope, adapter, syncNow]
   );
 
   const regenerateJoinCode = useCallback(async (): Promise<string> => {
@@ -1431,11 +1638,9 @@ export function RoutineStoreProvider({
     const hh = householdRef.current;
     if (!hh) return;
     await adapter.leaveHousehold(hh.id);
-    householdRef.current = null;
-    setHousehold(null);
-    setLiveSessions({});
+    await resetToLocalScope();
     setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
-  }, [adapter]);
+  }, [adapter, resetToLocalScope]);
 
   const deleteAccountAndCloudData = useCallback(async (): Promise<void> => {
     if (adapter.isConfigured && authUserRef.current) {
@@ -1444,9 +1649,14 @@ export function RoutineStoreProvider({
     }
     authUserRef.current = null;
     householdRef.current = null;
+    activeScopeRef.current = "local";
+    seedFromLocalPendingRef.current = false;
     setAuthUser(null);
     setHousehold(null);
+    setHouseholdMembers([]);
+    liveSessionsRef.current = {};
     setLiveSessions({});
+    await vaultInstance.saveActiveTimerState(null);
 
     const freshLocal = createSeededSnapshot();
     await commitVaultSnapshot(freshLocal);
@@ -1466,6 +1676,7 @@ export function RoutineStoreProvider({
       isReady,
       householdId: activeHouseholdId,
       household,
+      householdMembers,
       authUser,
       children: vaultState.children,
       routines: vaultState.routines,
@@ -1513,6 +1724,7 @@ export function RoutineStoreProvider({
       isReady,
       activeHouseholdId,
       household,
+      householdMembers,
       authUser,
       vaultState.children,
       vaultState.routines,

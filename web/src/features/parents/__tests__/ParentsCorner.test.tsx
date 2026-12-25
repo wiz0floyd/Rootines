@@ -874,4 +874,57 @@ describe("ParentsCornerScreen", () => {
       expect(nova?.avatarIconKey).toBe("sketch_drw_rocket_avatar");
     });
   });
+
+  it("requires explicit confirmation warning before leaving a household (especially sole-member deletion)", async () => {
+    const user = userEvent.setup();
+    const userObj: AuthUser = { id: "u_owner", email: "owner@example.com", displayName: "Owner" };
+    const leaveHousehold = vi.fn(async () => {});
+    const adapter = createCloudMockAdapter(userObj, null, { leaveHousehold });
+    const vaultInstance = new IndexedDbVault("parents_leave_confirm_test");
+    await vaultInstance.markInitialized();
+    await vaultInstance.saveVaultSnapshot({
+      householdId: "hh_test_1",
+      children: [
+        {
+          id: "child_1",
+          householdId: "hh_test_1",
+          name: "Maya",
+          avatarIconKey: "star",
+          colorKey: "mint",
+          sortOrder: 0,
+          onTimeCompletions: 1,
+          totalCompletions: 1,
+          progressRevision: 0,
+          starAdjustmentHistory: []
+        }
+      ],
+      routines: [],
+      customIcons: [],
+      tombstones: {},
+      pendingChildUpserts: new Set(),
+      pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(),
+      updatedAtMillis: Date.now()
+    });
+
+    renderParentsCorner({ adapter, vaultInstance });
+    const leaveBtn = await screen.findByRole("button", { name: /^leave household$/i });
+    await user.click(leaveBtn);
+
+    // Must NOT immediately call leaveHousehold without confirmation
+    expect(leaveHousehold).not.toHaveBeenCalled();
+    const alertDialog = await screen.findByRole("alertdialog");
+    expect(alertDialog).toHaveTextContent(/delete|permanently/i);
+
+    // Cancel keeps household intact
+    await user.click(within(alertDialog).getByRole("button", { name: /cancel/i }));
+    expect(leaveHousehold).not.toHaveBeenCalled();
+
+    // Confirm executes leave
+    await user.click(screen.getByRole("button", { name: /^leave household$/i }));
+    const alertDialog2 = await screen.findByRole("alertdialog");
+    await user.click(within(alertDialog2).getByRole("button", { name: /confirm leave|leave household/i }));
+    await waitFor(() => expect(leaveHousehold).toHaveBeenCalledWith("hh_test_1"));
+  });
 });
+

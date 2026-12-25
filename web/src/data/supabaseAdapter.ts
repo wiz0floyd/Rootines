@@ -81,6 +81,12 @@ export interface HouseholdRow {
   pro_live_sync: boolean;
 }
 
+export interface HouseholdMemberSummary {
+  userId: string;
+  displayName: string;
+  role: "owner" | "member";
+}
+
 export interface ChildRow {
   id: string;
   household_id: string;
@@ -541,6 +547,7 @@ export interface SupabaseAdapter {
   joinHouseholdByCode(user: AuthUser, joinCode: string, displayName?: string): Promise<Household>;
   regenerateJoinCode(householdId: string): Promise<string>;
   leaveHousehold(householdId: string): Promise<void>;
+  listHouseholdMembers?(householdId: string): Promise<HouseholdMemberSummary[]>;
   deleteMyAccountData(): Promise<void>;
   calibrateServerClockOffset(): Promise<number | null>;
 
@@ -771,6 +778,23 @@ export function createSupabaseAdapter(
       const c = requireClient();
       const { error } = await c.rpc("leave_household", { p_household_id: householdId });
       if (error) throw new Error(error.message);
+    },
+
+    async listHouseholdMembers(householdId) {
+      const c = requireClient();
+      const { data, error } = await c
+        .from("household_members")
+        .select("user_id, display_name, role")
+        .eq("household_id", householdId)
+        .order("created_at", { ascending: true });
+      if (error) throw new Error(error.message);
+      return ((data ?? []) as Array<{ user_id: string; display_name: string; role: string }>).map(
+        (row) => ({
+          userId: row.user_id,
+          displayName: row.display_name || "Caregiver",
+          role: row.role === "owner" ? "owner" : "member"
+        })
+      );
     },
 
     async deleteMyAccountData() {
