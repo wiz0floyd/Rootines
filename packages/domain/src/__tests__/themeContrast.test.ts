@@ -50,6 +50,11 @@ describe("AC-P1S2: 4-Theme WCAG 2.1 AA Contrast Parity", () => {
       expect(contrastRatio(t.unselectedChipBorder, t.card)).toBeGreaterThanOrEqual(3.0);
       expect(contrastRatio(t.accentIcon, t.card)).toBeGreaterThanOrEqual(3.0);
       expect(contrastRatio(t.cardBorder, t.paper)).toBeGreaterThanOrEqual(3.0);
+
+      // Dedicated Growing Tree bark and golden star artwork tokens (>= 3.0:1 on medallion & card)
+      expect(contrastRatio(t.treeBark, t.paperWarm)).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(t.treeStar, t.paperWarm)).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(t.treeStar, t.card)).toBeGreaterThanOrEqual(3.0);
     });
   }
 });

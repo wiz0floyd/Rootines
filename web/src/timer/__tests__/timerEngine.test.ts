@@ -94,14 +94,14 @@ describe("timerEngine", () => {
     expect(offDayState.effectiveTargetEpochMillis).toBeNull();
 
     const oneTimeState = startRoutineRun({
-      routine: makeRoutine({ oneTime: true, targetTimeEnabled: true }),
+      routine: makeRoutine({ oneTime: true, targetTimeEnabled: true, targetHour: 8, targetMinute: 0 }),
       childId: "child_1",
       childName: "Mia",
       deviceId: "dev_a",
       updatedByName: "Mom",
       nowEpochMillis: MONDAY_750
     });
-    expect(oneTimeState.effectiveTargetEpochMillis).toBeNull();
+    expect(oneTimeState.effectiveTargetEpochMillis).toBe(MONDAY_800);
   });
 
   it("computes local target epoch on scheduled days and starts running with serializable flexPlan", () => {
@@ -169,7 +169,7 @@ describe("timerEngine", () => {
     expect(formatTimerClock(0, 1)).toBe("+00:01");
   });
 
-  it("preserves exact remaining on pause/resume and shifts effectiveTargetEpochMillis by pause duration", () => {
+  it("preserves exact remaining on pause/resume while keeping fixed effectiveTargetEpochMillis anchored", () => {
     let state = startRoutineRun({
       routine: makeRoutine({ targetHour: 8, targetMinute: 0 }),
       childId: "child_1",
@@ -200,7 +200,7 @@ describe("timerEngine", () => {
     expect(state.pausedAtEpochMillis).toBeNull();
     expect(state.totalPausedMillis).toBe(120_000);
     expect(state.segmentEndEpochMillis).toBe(resumedAt + 90_000);
-    expect(state.effectiveTargetEpochMillis).toBe(MONDAY_800 + 120_000);
+    expect(state.effectiveTargetEpochMillis).toBe(MONDAY_800);
     expect(state.revision).toBe(revBefore + 2);
   });
 
@@ -544,4 +544,153 @@ describe("timerEngine", () => {
     );
     expect(adoptedSameRunRemoteFinish.completionCommitted).toBe(true);
   });
+
+  it("rolls scheduled target >6h in the past forward by 1 day for midnight crossovers and honors overrideTargetEpochMillis", async () => {
+    const { RoutineReminderCalculator } = await import("@rootines/domain");
+    const lateNight = new Date(2026, 11, 21, 23, 30, 0, 0).getTime();
+    const nextDay1215 = new Date(2026, 11, 22, 0, 15, 0, 0).getTime();
+
+    const midnightRoutine = makeRoutine({ targetHour: 0, targetMinute: 15, targetDays: [] });
+    const started = startRoutineRun({
+      routine: midnightRoutine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: lateNight
+    });
+    expect(started.effectiveTargetEpochMillis).toBe(nextDay1215);
+
+    const noGoal = startRoutineRun({
+      routine: midnightRoutine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: lateNight,
+      overrideTargetEpochMillis: null
+    });
+    expect(noGoal.effectiveTargetEpochMillis).toBeNull();
+
+    const oneTimeSummary = RoutineReminderCalculator.formatScheduleSummary(
+      makeRoutine({ oneTime: true, targetTimeEnabled: true, targetHour: 15, targetMinute: 0, targetDays: [] })
+    );
+    expect(oneTimeSummary).toBe("By 3:00 PM");
+  });
+
+  it("stamps acting device identity on mutations after adopting another device's live run", () => {
+    const startedOnA = startRoutineRun({
+      routine: makeRoutine(),
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: MONDAY_750
+    });
+    const adoptedOnB = adoptRemoteLiveSession(
+      null,
+      toLiveRoutineSession(startedOnA, MONDAY_750),
+      0,
+      MONDAY_750 + 1_000,
+      "dev_b"
+    );
+    expect(adoptedOnB.updatedByDeviceId).toBe("dev_a");
+
+    const pausedOnB = togglePause(adoptedOnB, MONDAY_750 + 2_000, {
+      deviceId: "dev_b",
+      updatedByName: "Dad"
+    });
+    expect(pausedOnB.updatedByDeviceId).toBe("dev_b");
+    expect(pausedOnB.updatedByName).toBe("Dad");
+
+    const finishedOnB = completeCurrentStep(
+      completeCurrentStep(
+        completeCurrentStep(
+          togglePause(pausedOnB, MONDAY_750 + 3_000, { deviceId: "dev_b", updatedByName: "Dad" }),
+          MONDAY_750 + 4_000,
+          { deviceId: "dev_b", updatedByName: "Dad" }
+        ),
+        MONDAY_750 + 5_000,
+        { deviceId: "dev_b", updatedByName: "Dad" }
+      ),
+      MONDAY_750 + 6_000,
+      { deviceId: "dev_b", updatedByName: "Dad" }
+    );
+    expect(finishedOnB.status).toBe("finished");
+    expect(finishedOnB.updatedByDeviceId).toBe("dev_b");
+
+    // Device A receives finished session from Device B -> MUST mark completionCommitted=true so A does not double-award
+    const adoptedBackOnA = adoptRemoteLiveSession(
+      startedOnA,
+      toLiveRoutineSession(finishedOnB, MONDAY_750 + 6_000),
+      0,
+      MONDAY_750 + 6_500,
+      "dev_a"
+    );
+    expect(adoptedBackOnA.completionCommitted).toBe(true);
+  });
+
+  it("computes live duration deltas against planned duration (preserving +1 Min) and decrements counted flex units cleanly", () => {
+    const routine = makeRoutine({
+      targetTimeEnabled: false,
+      segments: [
+        makeSegment({ segmentId: "s1", title: "Potty", durationSeconds: 120 }),
+        makeSegment({
+          segmentId: "s2",
+          title: "Books",
+          durationSeconds: 90,
+          flexible: true,
+          flexUnitCount: 3,
+          flexUnitSeconds: 30
+        })
+      ]
+    });
+    let state = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: MONDAY_750
+    });
+
+    // +1 Min boosts current segmentEnd by 60s (180s total in segment, 120s planned)
+    state = addOneMinute(state, MONDAY_750 + 10_000);
+    const endAfterBoost = state.segmentEndEpochMillis;
+    // Updating planned duration by +30s (120 -> 150) should add +30s to segmentEnd, not subtract 30s!
+    state = updateLiveSegmentDuration(state, "s1", 150, MONDAY_750 + 10_000);
+    expect(state.segmentEndEpochMillis).toBe(endAfterBoost + 30_000);
+    expect(state.totalMillisInSegment).toBe(210_000);
+
+    // Shrinking counted flex step from 3x30s (90s) to 60s should decrement flexUnitCount to 2x30s
+    state = updateLiveSegmentDuration(state, "s2", 60, MONDAY_750 + 11_000);
+    const updatedBooks = state.routineSnapshot.segments.find((s) => s.segmentId === "s2")!;
+    expect(updatedBooks.flexUnitCount).toBe(2);
+    expect(updatedBooks.flexUnitSeconds).toBe(30);
+    expect(updatedBooks.durationSeconds).toBe(60);
+  });
+
+  it("awards zero stars (finishedOnTime=false) when every step in the routine is skipped", () => {
+    const routine = makeRoutine({
+      targetTimeEnabled: false,
+      segments: [
+        makeSegment({ segmentId: "s1", durationSeconds: 120 }),
+        makeSegment({ segmentId: "s2", durationSeconds: 120 })
+      ]
+    });
+    let state = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Mia",
+      deviceId: "dev_a",
+      updatedByName: "Mom",
+      nowEpochMillis: MONDAY_750
+    });
+    state = skipCurrentStep(state, MONDAY_750 + 1_000);
+    state = skipCurrentStep(state, MONDAY_750 + 2_000);
+    expect(state.status).toBe("finished");
+    expect(state.completedSegmentIds).toEqual([]);
+    expect(state.finishedOnTime).toBe(false);
+  });
 });
+

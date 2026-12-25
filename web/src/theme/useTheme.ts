@@ -14,6 +14,12 @@ function readInitialTheme(): ThemeKey {
     if (raw && (ALL_THEME_KEYS as readonly string[]).includes(raw)) {
       return raw as ThemeKey;
     }
+    if (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    ) {
+      return "bedtime-dark";
+    }
   } catch {
     // Fallback to daylight when storage is unavailable
   }

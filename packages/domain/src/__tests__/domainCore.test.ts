@@ -148,4 +148,60 @@ describe("AC-P1S1 & AC-P1S3: Identity and Core Domain Parity", () => {
       ).toBe(false);
     });
   });
+
+  describe("Android 101-Icon Catalog & EmojiIconCodec Parity", () => {
+    it("includes all 101 Android MaterialIconCatalog keys, pyjamas/pajamas alias, and all 12 child avatar keys", async () => {
+      const domain = await import("../index.js");
+      expect(domain.BUILTIN_ICONS.length).toBeGreaterThanOrEqual(101);
+      expect(domain.resolveBuiltinIcon("pyjamas")?.key).toBe("pyjamas");
+      expect(domain.resolveBuiltinIcon("pajamas")?.key).toBe("pyjamas");
+      const avatarKeys = [
+        "star",
+        "sparkle",
+        "sun",
+        "heart",
+        "flower",
+        "rainbow",
+        "rocket",
+        "paint",
+        "book",
+        "music",
+        "cookie",
+        "toys"
+      ];
+      for (const key of avatarKeys) {
+        expect(domain.resolveBuiltinIcon(key), `Missing avatar icon ${key}`).toBeDefined();
+      }
+      // Spot-check Android MaterialIconCatalog keys across categories
+      for (const key of [
+        "shower",
+        "crib",
+        "cuddle_bunny",
+        "warm_milk",
+        "mixing_bowl",
+        "tidy_up",
+        "story",
+        "stroller"
+      ]) {
+        expect(domain.resolveBuiltinIcon(key), `Missing catalog icon ${key}`).toBeDefined();
+      }
+    });
+
+    it("encodes and parses native emoji_ and colored emojic_ icon keys within 40 chars", async () => {
+      const domain = await import("../index.js");
+      const codec = domain.EmojiIconCodec;
+      expect(codec.isEmojiIconKey("emoji_🦕")).toBe(true);
+      expect(codec.isEmojiIconKey("emojic_coral:★")).toBe(true);
+      expect(codec.isEmojiIconKey("star")).toBe(false);
+
+      expect(codec.encode("🦕")).toBe("emoji_🦕");
+      expect(codec.encode("★", "coral")).toBe("emojic_coral:★");
+      expect(codec.encode("🦕", "original")).toBe("emoji_🦕");
+      expect(codec.parse("emoji_🦕")).toEqual({ emoji: "🦕", fontColorKey: null });
+      expect(codec.parse("emojic_coral:★")).toEqual({ emoji: "★", fontColorKey: "coral" });
+      expect(codec.parse("emojic_unknown:★")).toEqual({ emoji: "★", fontColorKey: "card" });
+      expect(codec.labelFor("emoji_🦕")).toBe("Dino");
+      expect(codec.starterEmojis.length).toBeGreaterThanOrEqual(30);
+    });
+  });
 });

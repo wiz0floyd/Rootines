@@ -6,13 +6,13 @@ import {
   RoutineReminderCalculator,
   USE_DEFAULT_REMINDER_MINUTES,
   createDefaultChild,
+  resolveBuiltinIcon,
   type Routine
 } from "../index.js";
 
 describe("defaults and RoutineReminderCalculator", () => {
   it("provides at least 18 built-in storybook icons including all DefaultRoutines step icons", () => {
     expect(BUILTIN_ICONS.length).toBeGreaterThanOrEqual(18);
-    const keys = new Set(BUILTIN_ICONS.map((icon) => icon.key));
     for (const required of [
       "star",
       "sun",
@@ -28,12 +28,13 @@ describe("defaults and RoutineReminderCalculator", () => {
       "bath",
       "book",
       "pajamas",
+      "pyjamas",
       "toys",
       "shoes",
       "backpack",
       "music"
     ]) {
-      expect(keys.has(required)).toBe(true);
+      expect(resolveBuiltinIcon(required)).toBeDefined();
     }
 
     const child = createDefaultChild("hh_test");
@@ -47,10 +48,10 @@ describe("defaults and RoutineReminderCalculator", () => {
 
     expect(morning.segments.length).toBe(7);
     expect(bedtime.segments.length).toBe(9);
-    expect(keys.has(morning.iconKey)).toBe(true);
-    expect(keys.has(bedtime.iconKey)).toBe(true);
+    expect(resolveBuiltinIcon(morning.iconKey)).toBeDefined();
+    expect(resolveBuiltinIcon(bedtime.iconKey)).toBeDefined();
     for (const seg of [...morning.segments, ...bedtime.segments]) {
-      expect(keys.has(seg.iconKey)).toBe(true);
+      expect(resolveBuiltinIcon(seg.iconKey)).toBeDefined();
     }
   });
 

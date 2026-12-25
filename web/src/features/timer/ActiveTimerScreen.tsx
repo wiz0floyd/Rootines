@@ -21,6 +21,7 @@ import {
   removeLiveSegment,
   reorderLiveSegments,
   skipCurrentStep,
+  stampLocalActor,
   tickActiveTimer,
   toLiveRoutineSession,
   toggleLiveSegmentFlexible,
@@ -38,8 +39,9 @@ import "./timer.css";
 export interface ActiveTimerScreenProps {
   timerState: ActiveTimerState;
   isChristmas: boolean;
-  onStateChange: (next: ActiveTimerState) => void;
+  onStateChange: (next: ActiveTimerState, persistToVault?: boolean) => void;
   onExitToHome: () => void;
+  onMinimizeToHome?: () => void;
 }
 
 function formatTargetClock(epochMillis: number): string {
@@ -62,20 +64,26 @@ export function ActiveTimerScreen({
   timerState,
   isChristmas,
   onStateChange,
-  onExitToHome
+  onExitToHome,
+  onMinimizeToHome
 }: ActiveTimerScreenProps) {
   const {
+    authUser,
     customIcons,
     children,
+    routines,
     parentSettings,
     liveSessions,
     deviceId,
     recordRoutineCompletion,
     adjustChildStars,
     updateRoutine,
+    deleteRoutine,
+    updateParentSettings,
     publishLiveSession,
     clearLiveSession,
-    serverClockOffsetMillis
+    serverClockOffsetMillis,
+    serverClockCalibrated
   } = useRoutineStore();
 
   const [isLiveEditOpen, setIsLiveEditOpen] = useState(false);
@@ -90,10 +98,13 @@ export function ActiveTimerScreen({
   const committedRunIdRef = useRef<string | null>(
     timerState.completionCommitted ? timerState.runId : null
   );
+  const completionPromiseRef = useRef<Promise<void> | null>(null);
   const preExcuseCountsRef = useRef<{ onTime: number; total: number } | null>(null);
   const preRunOnTimeRef = useRef<{ runId: string; onTime: number } | null>(null);
   const childrenRef = useRef(children);
   childrenRef.current = children;
+  const routinesRef = useRef(routines ?? []);
+  routinesRef.current = routines ?? [];
 
   // Capture baseline on-time star count per runId before completion commits
   if (
@@ -113,6 +124,7 @@ export function ActiveTimerScreen({
     if (lastRunIdRef.current !== timerState.runId) {
       lastRunIdRef.current = timerState.runId;
       committedRunIdRef.current = timerState.completionCommitted ? timerState.runId : null;
+      completionPromiseRef.current = null;
       preExcuseCountsRef.current = null;
       setSaveChangesChecked(false);
       setOneTimeKeptAsDaily(false);
@@ -133,16 +145,29 @@ export function ActiveTimerScreen({
         : "Standard Screen";
 
   const commitState = useCallback(
-    (next: ActiveTimerState, publishSession = false, nowEpochMillis = Date.now()) => {
-      stateRef.current = next;
-      onStateChangeRef.current(next);
+    (
+      next: ActiveTimerState,
+      publishSession = false,
+      nowEpochMillis = Date.now(),
+      persistToVault = true
+    ) => {
+      const stamped = publishSession
+        ? stampLocalActor(next, {
+            deviceId,
+            updatedByName: authUser?.displayName ?? "Parent"
+          })
+        : next;
+      stateRef.current = stamped;
+      onStateChangeRef.current(stamped, persistToVault);
       if (publishSession) {
         const synced =
-          serverClockOffsetMillis !== next.serverClockOffsetMillis
-            ? { ...next, serverClockOffsetMillis }
-            : next;
+          serverClockOffsetMillis !== stamped.serverClockOffsetMillis
+            ? { ...stamped, serverClockOffsetMillis }
+            : stamped;
         void Promise.resolve(
-          publishLiveSession(toLiveRoutineSession(synced, nowEpochMillis))
+          publishLiveSession(
+            toLiveRoutineSession(synced, nowEpochMillis, serverClockCalibrated)
+          )
         ).then((result) => {
           if (result && !result.applied && result.serverSession) {
             const reconciled = adoptRemoteLiveSession(
@@ -154,21 +179,31 @@ export function ActiveTimerScreen({
             );
             if (reconciled !== stateRef.current) {
               stateRef.current = reconciled;
-              onStateChangeRef.current(reconciled);
+              onStateChangeRef.current(reconciled, true);
             }
           }
         });
       }
     },
-    [deviceId, publishLiveSession, serverClockOffsetMillis]
+    [
+      authUser?.displayName,
+      deviceId,
+      publishLiveSession,
+      serverClockCalibrated,
+      serverClockOffsetMillis
+    ]
   );
 
   // Adopt newer remote live session updates in real time without re-publishing
   const remoteSession = liveSessions[timerState.childId];
   useEffect(() => {
     if (!remoteSession) return;
+    // Ignore echoes authored by this same device so in-flight ticks aren't jittered
+    if (remoteSession.updatedByDeviceId && remoteSession.updatedByDeviceId === deviceId) {
+      return;
+    }
     const current = stateRef.current;
-    const localWire = toLiveRoutineSession(current, Date.now());
+    const localWire = toLiveRoutineSession(current, Date.now(), serverClockCalibrated);
     if (!LiveTimerSyncPolicy.shouldAdoptRemoteSession(localWire, remoteSession)) {
       return;
     }
@@ -181,9 +216,9 @@ export function ActiveTimerScreen({
     );
     if (adopted !== current) {
       stateRef.current = adopted;
-      onStateChangeRef.current(adopted);
+      onStateChangeRef.current(adopted, true);
     }
-  }, [deviceId, remoteSession, serverClockOffsetMillis]);
+  }, [deviceId, remoteSession, serverClockCalibrated, serverClockOffsetMillis]);
 
   // 250ms tick interval + instant visibilitychange recalculation while running
   useEffect(() => {
@@ -194,12 +229,14 @@ export function ActiveTimerScreen({
       if (current.status !== "running") return;
       const now = Date.now();
       let next = tickActiveTimer(current, now);
+      let enteredOvertime = false;
       const currentSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
       if (
         currentSeg &&
         next.overtimeMillisInSegment > 0 &&
         next.overtimeCuePlayedForSegmentId !== currentSeg.segmentId
       ) {
+        enteredOvertime = true;
         next = {
           ...next,
           overtimeCuePlayedForSegmentId: currentSeg.segmentId
@@ -213,7 +250,8 @@ export function ActiveTimerScreen({
         );
       }
       if (next !== current) {
-        commitState(next, false, now);
+        // Only persist to IndexedDB on structural changes (e.g. entering overtime), not 4x/sec ticks
+        commitState(next, false, now, enteredOvertime);
       }
     };
 
@@ -264,13 +302,22 @@ export function ActiveTimerScreen({
     const finishedOnTime = timerState.finishedOnTime;
     const childId = timerState.childId;
 
-    void (async () => {
-      await recordRoutineCompletion(routineId, finishedOnTime, childId);
-      const latest = stateRef.current;
-      if (latest.runId === timerState.runId && !latest.completionCommitted) {
-        commitState({ ...latest, completionCommitted: true }, false);
+    let completionTask: Promise<void> | null = null;
+    completionTask = (async () => {
+      try {
+        await recordRoutineCompletion(routineId, finishedOnTime, childId);
+        const latest = stateRef.current;
+        if (latest.runId === timerState.runId && !latest.completionCommitted) {
+          commitState({ ...latest, completionCommitted: true }, false);
+        }
+      } finally {
+        if (completionPromiseRef.current === completionTask) {
+          completionPromiseRef.current = null;
+        }
       }
     })();
+    completionPromiseRef.current = completionTask;
+    void completionTask;
   }, [
     commitState,
     recordRoutineCompletion,
@@ -285,6 +332,9 @@ export function ActiveTimerScreen({
 
   const handleToggleExcusedStar = useCallback(
     async (awarded: boolean) => {
+      if (completionPromiseRef.current) {
+        await completionPromiseRef.current;
+      }
       const current = stateRef.current;
       const latestChild = childrenRef.current.find((c) => c.id === current.childId);
       if (!latestChild) return;
@@ -340,6 +390,7 @@ export function ActiveTimerScreen({
       {
         ...stateRef.current,
         routineSnapshot: promoted,
+        hasLiveRoutineChanges: false,
         completionCommitted: true
       },
       false
@@ -353,20 +404,38 @@ export function ActiveTimerScreen({
       saveChangesChecked &&
       current.hasLiveRoutineChanges &&
       !current.routineSnapshot.oneTime;
+    const shouldDeleteUnpromotedOneTime =
+      current.status === "finished" &&
+      current.routineSnapshot.oneTime &&
+      !oneTimeKeptAsDaily;
 
     void (async () => {
+      if (completionPromiseRef.current) {
+        await completionPromiseRef.current;
+      }
       if (shouldSaveLive) {
-        await updateRoutine(current.routineSnapshot);
+        const latestRoutine = routinesRef.current.find(
+          (r) => r.id === current.routineSnapshot.id
+        );
+        const routineToSave = latestRoutine
+          ? {
+              ...latestRoutine,
+              segments: current.routineSnapshot.segments
+            }
+          : current.routineSnapshot;
+        await updateRoutine(routineToSave);
+      } else if (shouldDeleteUnpromotedOneTime) {
+        await deleteRoutine(current.routineSnapshot.id);
       }
       await clearLiveSession(current.childId);
     })();
     onExitToHome();
-  }, [clearLiveSession, onExitToHome, saveChangesChecked, updateRoutine]);
+  }, [clearLiveSession, deleteRoutine, oneTimeKeptAsDaily, onExitToHome, saveChangesChecked, updateRoutine]);
 
   const playTransitionCue = useCallback(
-    (next: ActiveTimerState) => {
+    (next: ActiveTimerState, completedStep = false) => {
       if (next.status === "finished") {
-        void playCue("celebration", {
+        void playCue(next.finishedOnTime ? "celebration" : "celebrationLate", {
           isChristmas,
           enabled: parentSettings.chimesEnabled
         });
@@ -374,7 +443,7 @@ export function ActiveTimerScreen({
         return;
       }
       const nextSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
-      void playCue(nextSeg?.soundCue || "chime", {
+      void playCue(completedStep ? "starPop" : nextSeg?.soundCue || "chime", {
         isChristmas,
         enabled: parentSettings.chimesEnabled
       });
@@ -403,7 +472,16 @@ export function ActiveTimerScreen({
     const now = Date.now();
     const next = completeCurrentStep(stateRef.current, now);
     commitState(next, true, now);
-    playTransitionCue(next);
+    playTransitionCue(next, true);
+  };
+
+  const handlePreviousStep = () => {
+    const current = stateRef.current;
+    if (current.currentSegmentIndex <= 0) return;
+    const now = Date.now();
+    const next = jumpToStep(current, current.currentSegmentIndex - 1, now);
+    commitState(next, true, now);
+    playTransitionCue(next, false);
   };
 
   const handleSkipStep = () => {
@@ -517,6 +595,13 @@ export function ActiveTimerScreen({
                 By {formatTargetClock(timerState.effectiveTargetEpochMillis)}
               </span>
             ) : null}
+            {timerState.updatedByDeviceId &&
+            timerState.updatedByDeviceId !== deviceId &&
+            timerState.updatedByName ? (
+              <span className="badge-pill">
+                Live · Updated by {timerState.updatedByName}
+              </span>
+            ) : null}
           </div>
           <span
             className={`badge-pill ${wakeLock.held ? "" : "badge-pill--muted"}`.trim()}
@@ -527,6 +612,38 @@ export function ActiveTimerScreen({
         </div>
 
         <h1 className="timer-routine-title">{timerState.routineSnapshot.title}</h1>
+
+        <div className="action-row">
+          {onMinimizeToHome ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onMinimizeToHome}
+            >
+              Minimize
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="choice-pill"
+            aria-pressed={!parentSettings.chimesEnabled}
+            onClick={() =>
+              void updateParentSettings?.({ chimesEnabled: !parentSettings.chimesEnabled })
+            }
+          >
+            <span aria-hidden="true">{parentSettings.chimesEnabled ? "🔔" : "🔇"}</span>
+            <span>{parentSettings.chimesEnabled ? "Sound On" : "Muted"}</span>
+          </button>
+          {timerState.currentSegmentIndex > 0 ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={handlePreviousStep}
+            >
+              Previous Step
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {hasFlexAdjustments ? (

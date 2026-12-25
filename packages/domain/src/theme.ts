@@ -29,6 +29,8 @@ export interface ThemeTokens {
   readonly unselectedChipBorder: string;
   readonly accentText: string;
   readonly accentIcon: string;
+  readonly treeBark: string;
+  readonly treeStar: string;
   readonly destructiveText: string;
   readonly cardBorder: string;
   readonly themeColor: string;
@@ -61,6 +63,8 @@ export const THEME_TOKENS: Record<ThemeKey, ThemeTokens> = {
     unselectedChipBorder: "#6B625B",
     accentText: "#2B6E36",
     accentIcon: "#8B5E3C",
+    treeBark: "#7C4E2D",
+    treeStar: "#9E6400",
     destructiveText: "#A62920",
     cardBorder: "#8B5E3C",
     themeColor: "#2B6E36"
@@ -83,6 +87,8 @@ export const THEME_TOKENS: Record<ThemeKey, ThemeTokens> = {
     unselectedChipBorder: "#8E95B0",
     accentText: "#72C97D",
     accentIcon: "#F6CB58",
+    treeBark: "#C99668",
+    treeStar: "#F6CB58",
     destructiveText: "#FF9B94",
     cardBorder: "#8E95B0",
     themeColor: "#191B26"
@@ -105,6 +111,8 @@ export const THEME_TOKENS: Record<ThemeKey, ThemeTokens> = {
     unselectedChipBorder: "#6B625B",
     accentText: "#1E6B43",
     accentIcon: "#1E6B43",
+    treeBark: "#7A4C2A",
+    treeStar: "#9A6100",
     destructiveText: "#A82424",
     cardBorder: "#6B625B",
     themeColor: "#1E6B43"
@@ -127,6 +135,8 @@ export const THEME_TOKENS: Record<ThemeKey, ThemeTokens> = {
     unselectedChipBorder: "#8AA39A",
     accentText: "#5FD08B",
     accentIcon: "#F7CF5B",
+    treeBark: "#CFA072",
+    treeStar: "#F7CF5B",
     destructiveText: "#FF9B96",
     cardBorder: "#8AA39A",
     themeColor: "#111C19"

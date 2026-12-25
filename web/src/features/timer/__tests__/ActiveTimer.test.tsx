@@ -162,35 +162,39 @@ function TimerHarness({
     serverClockOffsetMillis: 0
   });
 
-  spies.recordRoutineCompletion.mockImplementation(async (_routineId, finishedOnTime, childId) => {
-    setStoreState((prev) => ({
-      ...prev,
-      children: prev.children.map((c) => {
-        if (c.id !== childId) return c;
-        const nextOn = c.onTimeCompletions + (finishedOnTime ? 1 : 0);
-        const nextTot = c.totalCompletions + 1;
-        return { ...c, onTimeCompletions: nextOn, totalCompletions: nextTot };
-      })
-    }));
-  });
+  if (!spies.recordRoutineCompletion.getMockImplementation()) {
+    spies.recordRoutineCompletion.mockImplementation(async (_routineId, finishedOnTime, childId) => {
+      setStoreState((prev) => ({
+        ...prev,
+        children: prev.children.map((c) => {
+          if (c.id !== childId) return c;
+          const nextOn = c.onTimeCompletions + (finishedOnTime ? 1 : 0);
+          const nextTot = c.totalCompletions + 1;
+          return { ...c, onTimeCompletions: nextOn, totalCompletions: nextTot };
+        })
+      }));
+    });
+  }
 
-  spies.adjustChildStars.mockImplementation(async (childId, newOnTime, newTotal) => {
-    let updated: ChildProfile = initialChild;
-    setStoreState((prev) => ({
-      ...prev,
-      children: prev.children.map((c) => {
-        if (c.id !== childId) return c;
-        updated = {
-          ...c,
-          onTimeCompletions: newOnTime,
-          totalCompletions: newTotal,
-          progressRevision: c.progressRevision + 1
-        };
-        return updated;
-      })
-    }));
-    return updated;
-  });
+  if (!spies.adjustChildStars.getMockImplementation()) {
+    spies.adjustChildStars.mockImplementation(async (childId, newOnTime, newTotal) => {
+      let updated: ChildProfile = initialChild;
+      setStoreState((prev) => ({
+        ...prev,
+        children: prev.children.map((c) => {
+          if (c.id !== childId) return c;
+          updated = {
+            ...c,
+            onTimeCompletions: newOnTime,
+            totalCompletions: newTotal,
+            progressRevision: c.progressRevision + 1
+          };
+          return updated;
+        })
+      }));
+      return updated;
+    });
+  }
 
   spies.publishLiveSession.mockImplementation(async (session) => {
     setStoreState((prev) => ({
@@ -208,8 +212,12 @@ function TimerHarness({
     });
   });
 
-  spies.updateRoutine.mockResolvedValue(undefined);
-  spies.deleteRoutine.mockResolvedValue(undefined);
+  if (!spies.updateRoutine.getMockImplementation()) {
+    spies.updateRoutine.mockResolvedValue(undefined);
+  }
+  if (!spies.deleteRoutine.getMockImplementation()) {
+    spies.deleteRoutine.mockResolvedValue(undefined);
+  }
 
   mockStoreRef.current = {
     ...storeState,
@@ -398,10 +406,10 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       />
     );
 
-    // Finish step 1 -> plays step 2 cue ("twinkle") with Christmas mode
+    // Finish step 1 -> plays tactile starPop chime with Christmas mode
     fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
     expect(screen.getByRole("heading", { level: 2, name: "Put On Shoes" })).toBeInTheDocument();
-    expect(playCueMock).toHaveBeenCalledWith("twinkle", { isChristmas: true, enabled: true });
+    expect(playCueMock).toHaveBeenCalledWith("starPop", { isChristmas: true, enabled: true });
 
     // Finish step 2 -> enters celebration and commits completion once
     fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
@@ -945,4 +953,78 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       expect(screen.getByRole("button", { name: /saved as daily routine/i })).toBeDisabled();
     });
   });
+
+  it("awaits recordRoutineCompletion before toggling excused star or saving live edits on exit", async () => {
+    const order: string[] = [];
+    let resolveCompletion!: () => void;
+    const completionGate = new Promise<void>((resolve) => {
+      resolveCompletion = resolve;
+    });
+    const spies = createSpies();
+    spies.recordRoutineCompletion.mockImplementation(async () => {
+      order.push("completion:start");
+      await completionGate;
+      order.push("completion:end");
+    });
+    spies.adjustChildStars.mockImplementation(async () => {
+      order.push("excusedStar");
+      return createChild();
+    });
+    spies.updateRoutine.mockImplementation(async () => {
+      order.push("saveLiveChanges");
+    });
+
+    const routine = createRoutine({
+      targetTimeEnabled: true,
+      targetHour: 0,
+      targetMinute: 1,
+      segments: [
+        {
+          segmentId: "s_late",
+          title: "Shoes",
+          iconKey: "shoes",
+          durationSeconds: 60,
+          colorKey: "mint",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        }
+      ]
+    });
+    const initialState = {
+      ...startRoutineRun({
+        routine,
+        childId: "child_1",
+        childName: "Maya",
+        deviceId: "dev_1",
+        updatedByName: "Mom",
+        nowEpochMillis: Date.now()
+      }),
+      hasLiveRoutineChanges: true,
+      effectiveTargetEpochMillis: Date.now() - 120_000
+    };
+
+    render(<TimerHarness initialState={initialState} spies={spies} />);
+    fireEvent.click(screen.getByRole("button", { name: "Done Step" }));
+
+    const awardCheckbox = await screen.findByRole("checkbox", { name: /award golden star anyway/i });
+    const saveCheckbox = screen.getByRole("checkbox", { name: /save changes to routine/i });
+    fireEvent.click(saveCheckbox);
+    fireEvent.click(awardCheckbox);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Home" }));
+
+    await act(async () => {
+      resolveCompletion();
+      await completionGate;
+    });
+
+    await waitFor(() => {
+      expect(order[0]).toBe("completion:start");
+      expect(order[1]).toBe("completion:end");
+      expect(order).toContain("excusedStar");
+      expect(order).toContain("saveLiveChanges");
+    });
+  });
 });
+

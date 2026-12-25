@@ -11,7 +11,9 @@ import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustratio
 import { IconPreview } from "../../components/IconPreview";
 import { SortableList } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
+import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
 import { RoutineEditorSheet } from "./RoutineEditorSheet";
+import { StartDeadlinePromptSheet } from "./StartDeadlinePromptSheet";
 import { TreeGardenProgressSheet } from "./TreeGardenProgressSheet";
 import "../../components/shared.css";
 import "./home.css";
@@ -23,7 +25,7 @@ export interface HomeScreenProps {
   isIosSafari?: boolean;
   onPromptInstall?: () => void;
   onDismissInstall?: () => void;
-  onStartRoutine: (routine: Routine) => void;
+  onStartRoutine: (routine: Routine, overrideTargetEpochMillis?: number | null) => void;
   onResumeLiveSession?: (session: LiveRoutineSession) => void;
   onOpenDrawingSpace: () => void;
   onOpenParentsCorner: () => void;
@@ -55,17 +57,23 @@ function computeRoutineTotalMinutes(routine: Routine): number {
 }
 
 function findActiveSession(
-  routineId: string,
+  routine: Routine,
   liveSessions: Record<string, LiveRoutineSession>,
   preferredChildId?: string
 ): LiveRoutineSession | undefined {
+  const targetChildId =
+    routine.assignedChildIds.length > 0 &&
+    preferredChildId &&
+    !routine.assignedChildIds.includes(preferredChildId)
+      ? routine.assignedChildIds[0]
+      : preferredChildId;
+
   const matching = Object.values(liveSessions).filter(
-    (session) => session.routineSnapshot.id === routineId && session.status !== "finished"
+    (session) => session.routineSnapshot.id === routine.id && session.status !== "finished"
   );
   if (matching.length === 0) return undefined;
-  if (preferredChildId) {
-    const preferred = matching.find((session) => session.childId === preferredChildId);
-    if (preferred) return preferred;
+  if (targetChildId) {
+    return matching.find((session) => session.childId === targetChildId);
   }
   return matching[0];
 }
@@ -119,8 +127,35 @@ export function HomeScreen({
   const [progressSheetOpen, setProgressSheetOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
+  const [routinePendingStart, setRoutinePendingStart] = useState<Routine | null>(null);
 
   const activeChild = selectedChild ?? children[0] ?? null;
+
+  const otherChildActiveSessions = useMemo(
+    () =>
+      Object.values(liveSessions).filter(
+        (session) =>
+          session.status !== "finished" &&
+          activeChild !== null &&
+          session.childId !== activeChild.id
+      ),
+    [activeChild, liveSessions]
+  );
+
+  const handleRequestStartRoutine = (routine: Routine) => {
+    const now = Date.now();
+    const scheduled = resolveScheduledTargetEpochMillis(routine, now);
+    if (scheduled === null) {
+      onStartRoutine(routine, null);
+      return;
+    }
+    const diffMs = scheduled - now;
+    if (diffMs >= 60_000 && diffMs <= 3 * 3_600_000) {
+      onStartRoutine(routine, scheduled);
+      return;
+    }
+    setRoutinePendingStart(routine);
+  };
 
   const dailyRoutines = useMemo(
     () => routines.filter((routine) => !routine.oneTime),
@@ -244,6 +279,33 @@ export function HomeScreen({
         </div>
       )}
 
+      {otherChildActiveSessions.length > 0 && onResumeLiveSession && (
+        <section
+          className="story-card home-install-card"
+          aria-label="Active routines for other children"
+        >
+          {otherChildActiveSessions.map((session) => (
+            <div key={session.childId} className="home-routine-top">
+              <div className="home-routine-text">
+                <span className="badge-pill">
+                  <span aria-hidden="true">●</span>
+                  <span>{session.childName} active now</span>
+                </span>
+                <p className="home-routine-meta">{session.routineSnapshot.title}</p>
+              </div>
+              <button
+                type="button"
+                className="primary-button"
+                aria-label={`Resume ${session.childName}'s ${session.routineSnapshot.title}`}
+                onClick={() => onResumeLiveSession(session)}
+              >
+                Resume {session.childName}
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+
       {activeChild && (
         <button
           type="button"
@@ -333,7 +395,7 @@ export function HomeScreen({
             ariaLabel="Daily Routines"
             renderItem={(routine, _index, controls) => {
               const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
-              const activeSession = findActiveSession(routine.id, liveSessions, activeChild?.id);
+              const activeSession = findActiveSession(routine, liveSessions, activeChild?.id);
               const active = Boolean(activeSession);
               const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
@@ -391,7 +453,7 @@ export function HomeScreen({
                         if (activeSession && onResumeLiveSession) {
                           onResumeLiveSession(activeSession);
                         } else {
-                          onStartRoutine(routine);
+                          handleRequestStartRoutine(routine);
                         }
                       }}
                     >
@@ -421,7 +483,7 @@ export function HomeScreen({
           <ul className="home-routine-list">
             {oneTimeRoutines.map((routine) => {
               const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
-              const activeSession = findActiveSession(routine.id, liveSessions, activeChild?.id);
+              const activeSession = findActiveSession(routine, liveSessions, activeChild?.id);
               const active = Boolean(activeSession);
               const assignedNames = resolveAssignedChildNames(routine, children);
               const totalMinutes = computeRoutineTotalMinutes(routine);
@@ -479,7 +541,7 @@ export function HomeScreen({
                           if (activeSession && onResumeLiveSession) {
                             onResumeLiveSession(activeSession);
                           } else {
-                            onStartRoutine(routine);
+                            handleRequestStartRoutine(routine);
                           }
                         }}
                       >
@@ -506,6 +568,7 @@ export function HomeScreen({
         <TreeGardenProgressSheet
           isOpen={progressSheetOpen}
           child={activeChild}
+          routines={routines}
           isChristmas={isChristmas}
           onClose={() => setProgressSheetOpen(false)}
           onOpenParentsCorner={() => {
@@ -514,6 +577,15 @@ export function HomeScreen({
           }}
         />
       )}
+
+      <StartDeadlinePromptSheet
+        routine={routinePendingStart}
+        onClose={() => setRoutinePendingStart(null)}
+        onStartWithDeadline={(routine, targetEpochMillis) => {
+          setRoutinePendingStart(null);
+          onStartRoutine(routine, targetEpochMillis);
+        }}
+      />
 
       <RoutineEditorSheet
         isOpen={editorOpen}

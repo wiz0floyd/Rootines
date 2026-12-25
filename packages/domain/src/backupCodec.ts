@@ -55,6 +55,11 @@ export interface DecodeBackupOptions {
   householdId: string;
   userId: string;
   remapLegacyIds?: boolean;
+  preserveExistingIds?: {
+    children?: ReadonlySet<string>;
+    routines?: ReadonlySet<string>;
+    icons?: ReadonlySet<string>;
+  };
 }
 
 export interface BackupChildMergePlan {
@@ -70,6 +75,94 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isValidUuid(value: string): boolean {
   return UUID_REGEX.test(value);
+}
+
+const ROOTINES_UUID_NAMESPACE = [
+  0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8
+] as const;
+
+function sha1Bytes(input: Uint8Array): Uint8Array {
+  const bitLen = input.length * 8;
+  const paddedLen = Math.ceil((input.length + 9) / 64) * 64;
+  const msg = new Uint8Array(paddedLen);
+  msg.set(input);
+  msg[input.length] = 0x80;
+  const view = new DataView(msg.buffer);
+  const highBits = Math.floor(bitLen / 0x100000000);
+  const lowBits = bitLen >>> 0;
+  view.setUint32(paddedLen - 8, highBits, false);
+  view.setUint32(paddedLen - 4, lowBits, false);
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Uint32Array(80);
+  const rotl = (n: number, b: number) => ((n << b) | (n >>> (32 - b))) >>> 0;
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 80; i++) {
+      w[i] = rotl(w[i - 3]! ^ w[i - 8]! ^ w[i - 14]! ^ w[i - 16]!, 1);
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f = 0;
+      let k = 0;
+      if (i < 20) {
+        f = (b & c) | (~b & d);
+        k = 0x5a827999;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ed9eba1;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8f1bbcdc;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xca62c1d6;
+      }
+      const temp = (rotl(a, 5) + f + e + k + w[i]!) >>> 0;
+      e = d;
+      d = c;
+      c = rotl(b, 30);
+      b = a;
+      a = temp;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+  }
+
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  return out;
+}
+
+function generateDeterministicUuidV5(name: string): string {
+  const nameBytes = new TextEncoder().encode(name);
+  const combined = new Uint8Array(ROOTINES_UUID_NAMESPACE.length + nameBytes.length);
+  combined.set(ROOTINES_UUID_NAMESPACE, 0);
+  combined.set(nameBytes, ROOTINES_UUID_NAMESPACE.length);
+  const hash = sha1Bytes(combined).slice(0, 16);
+  hash[6] = ((hash[6] ?? 0) & 0x0f) | 0x50; // RFC 4122 version 5
+  hash[8] = ((hash[8] ?? 0) & 0x3f) | 0x80; // RFC 4122 variant 10xx
+  const hex = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function generateUuidV4(): string {
@@ -151,11 +244,17 @@ function resolveEntityId(
   remapLegacyIds: boolean,
   idMap: Map<string, string>,
   remapRecord: Record<string, string>,
-  fallbackPrefix: string
+  fallbackPrefix: string,
+  preserveIds?: ReadonlySet<string>
 ): string {
   const clean = rawId.trim();
   if (clean.length > 0 && idMap.has(clean)) {
     return idMap.get(clean)!;
+  }
+
+  if (clean.length > 0 && preserveIds?.has(clean)) {
+    idMap.set(clean, clean);
+    return clean;
   }
 
   if (remapLegacyIds) {
@@ -163,7 +262,10 @@ function resolveEntityId(
       idMap.set(clean, clean);
       return clean;
     }
-    const nextId = generateUuidV4();
+    const nextId =
+      clean.length > 0
+        ? generateDeterministicUuidV5(`${fallbackPrefix}:${clean}`)
+        : generateUuidV4();
     if (clean.length > 0) {
       idMap.set(clean, nextId);
       remapRecord[clean] = nextId;
@@ -188,7 +290,8 @@ function resolveIconKeyReference(
   fallback: string,
   remapLegacyIds: boolean,
   iconIdMap: Map<string, string>,
-  iconRemapRecord: Record<string, string>
+  iconRemapRecord: Record<string, string>,
+  preserveIconIds?: ReadonlySet<string>
 ): string {
   const trimmed = rawIconKey.trim();
   if (trimmed.length === 0) return fallback;
@@ -201,7 +304,8 @@ function resolveIconKeyReference(
     remapLegacyIds,
     iconIdMap,
     iconRemapRecord,
-    "drw"
+    "drw",
+    preserveIconIds
   );
   return formatCustomIconKey(mappedId).slice(0, MAX_ICON_KEY_LENGTH);
 }
@@ -298,11 +402,15 @@ function encodeRoutine(routine: Routine): Record<string, unknown> {
 }
 
 function encodeCustomIcon(icon: CustomSketchIcon): Record<string, unknown> {
-  return {
+  const out: Record<string, unknown> = {
     id: icon.id.trim() || `drw_${generateUuidV4().replace(/-/g, "").slice(0, 10)}`,
     label: icon.label.trim().slice(0, 30) || "My Drawing",
     strokesData: (icon.strokesData ?? "").slice(0, SketchStrokeCodec.MAX_ENCODED_LENGTH)
   };
+  if (typeof icon.storagePath === "string" && icon.storagePath.trim().length > 0) {
+    out.storagePath = icon.storagePath.trim().slice(0, 512);
+  }
+  return out;
 }
 
 function decodeCustomIconObject(
@@ -315,19 +423,29 @@ function decodeCustomIconObject(
   const strokesData = optString(obj, "strokesData", "")
     .trim()
     .slice(0, SketchStrokeCodec.MAX_ENCODED_LENGTH);
-  if (strokesData.length === 0) return null;
+  const storagePath = optString(obj, "storagePath", "").trim().slice(0, 512);
+  if (strokesData.length === 0 && storagePath.length === 0) return null;
 
   const rawId = optString(obj, "id", "").trim();
-  const id = resolveEntityId(rawId, remapLegacyIds, iconIdMap, iconRemapRecord, "drw");
+  const id = resolveEntityId(
+    rawId,
+    remapLegacyIds,
+    iconIdMap,
+    iconRemapRecord,
+    "drw",
+    options.preserveExistingIds?.icons
+  );
   const label = optString(obj, "label", "My Drawing").trim().slice(0, 30) || "My Drawing";
-  return {
+  const decoded: CustomSketchIcon = {
     id,
     householdId: options.householdId,
     createdByUserId: options.userId,
     label,
-    iconType: isPhotoIconData(strokesData) ? "photo" : "vector",
-    strokesData
+    iconType: isPhotoIconData(strokesData) || storagePath.length > 0 ? "photo" : "vector",
+    ...(strokesData.length > 0 ? { strokesData } : {}),
+    ...(storagePath.length > 0 ? { storagePath } : {})
   };
+  return decoded;
 }
 
 export const RoutineBackupCodec = {
@@ -454,7 +572,8 @@ export const RoutineBackupCodec = {
           remapLegacyIds,
           childIdMap,
           idRemap.children,
-          "child"
+          "child",
+          options.preserveExistingIds?.children
         );
         const onTime = clampInt(
           optInt(obj, "onTimeCompletions", 0),
@@ -482,7 +601,8 @@ export const RoutineBackupCodec = {
           "star",
           remapLegacyIds,
           iconIdMap,
-          idRemap.icons
+          idRemap.icons,
+          options.preserveExistingIds?.icons
         );
 
         decodedChildren.push({
@@ -498,6 +618,10 @@ export const RoutineBackupCodec = {
           starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory)
         });
       }
+    }
+
+    if (decodedChildren.length === 0) {
+      childIdMap.set(DEFAULT_CHILD_ID, DEFAULT_CHILD_ID);
     }
 
     // 3. Decode routines and rewrite all child and icon cross-references
@@ -530,7 +654,8 @@ export const RoutineBackupCodec = {
           "star",
           remapLegacyIds,
           iconIdMap,
-          idRemap.icons
+          idRemap.icons,
+          options.preserveExistingIds?.icons
         );
 
         segments.push({
@@ -554,7 +679,8 @@ export const RoutineBackupCodec = {
         remapLegacyIds,
         routineIdMap,
         idRemap.routines,
-        "routine"
+        "routine",
+        options.preserveExistingIds?.routines
       );
 
       const rawTargetDays = Array.isArray(obj.targetDays)
@@ -576,7 +702,8 @@ export const RoutineBackupCodec = {
             remapLegacyIds,
             childIdMap,
             idRemap.children,
-            "child"
+            "child",
+            options.preserveExistingIds?.children
           );
           if (!seenAssigned.has(mappedCid)) {
             seenAssigned.add(mappedCid);
@@ -595,7 +722,8 @@ export const RoutineBackupCodec = {
             remapLegacyIds,
             childIdMap,
             idRemap.children,
-            "child"
+            "child",
+            options.preserveExistingIds?.children
           );
           const count = clampInt(
             typeof rawVal === "number" ? rawVal : Number(rawVal),
@@ -616,7 +744,8 @@ export const RoutineBackupCodec = {
             remapLegacyIds,
             childIdMap,
             idRemap.children,
-            "child"
+            "child",
+            options.preserveExistingIds?.children
           );
           const minForChild = childOnTimeCounts[mappedKey] ?? 0;
           const count = clampInt(
@@ -644,7 +773,8 @@ export const RoutineBackupCodec = {
         "",
         remapLegacyIds,
         iconIdMap,
-        idRemap.icons
+        idRemap.icons,
+        options.preserveExistingIds?.icons
       );
 
       decodedRoutines.push({

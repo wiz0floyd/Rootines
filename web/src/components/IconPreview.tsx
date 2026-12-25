@@ -1,17 +1,23 @@
 import {
   BUILTIN_ICONS,
+  EmojiIconCodec,
   SketchStrokeCodec,
   extractCustomIconId,
   isPhotoIconData,
+  resolveBuiltinIcon,
   type CustomSketchIcon,
   type SketchStrokeWidthCode
 } from "@rootines/domain";
 import "./shared.css";
 
+export const SKETCH_PAPER_HEX = "#FFFDF7";
+export const SKETCH_INK_HEX = "#2D2926";
+export const ERASER_WIDTH_MULTIPLIER = 1.45;
+
 /**
  * Shared 10-entry storybook drawing palette (9 ink colors + eraser)
  * exported for SketchCanvasModal so vector rendering and canvas drawing
- * always share identical colors.
+ * always share identical colors on warm #FFFDF7 sketchbook paper.
  */
 export const SKETCH_COLOR_HEX: Record<string, string> = {
   coral: "#D94B43",
@@ -22,8 +28,8 @@ export const SKETCH_COLOR_HEX: Record<string, string> = {
   periwinkle: "#4A5BC4",
   berry: "#B02E6B",
   lavender: "#7A49A5",
-  ink: "#2D2926",
-  eraser: "#FFFDF7"
+  ink: SKETCH_INK_HEX,
+  eraser: SKETCH_PAPER_HEX
 };
 
 const STROKE_WIDTH_MAP: Record<SketchStrokeWidthCode, number> = {
@@ -56,14 +62,15 @@ export function getPhotoIconDataUri(raw?: string | null): string | null {
 }
 
 function resolveSvgStrokeColor(colorKey: string): string {
-  if (colorKey === "eraser") return "var(--color-card)";
-  if (colorKey === "ink") return "var(--color-ink)";
-  return SKETCH_COLOR_HEX[colorKey] ?? "var(--color-ink)";
+  if (colorKey === "eraser") return SKETCH_PAPER_HEX;
+  if (colorKey === "ink") return SKETCH_INK_HEX;
+  return SKETCH_COLOR_HEX[colorKey] ?? SKETCH_INK_HEX;
 }
 
 /**
- * Renders built-in storybook icons, vector custom sketches (`sketch_<id>` / `custom:<id>`),
- * and encoded photo icons (`img_webp:`, `img_png:`, `img_jpeg:`).
+ * Renders built-in storybook icons, Unicode emoji icons (`emoji_` / `emojic_`),
+ * vector custom sketches (`sketch_<id>` / `custom:<id>`), and encoded photo icons
+ * (`img_webp:`, `img_png:`, `img_jpeg:`).
  */
 export function IconPreview({
   iconKey,
@@ -105,10 +112,14 @@ export function IconPreview({
         aria-label={decorative ? undefined : resolvedLabel}
         aria-hidden={decorative ? "true" : undefined}
       >
-        <rect x="0" y="0" width="100" height="100" rx="18" fill="var(--color-card)" />
+        <rect x="0" y="0" width="100" height="100" rx="18" fill={SKETCH_PAPER_HEX} />
         {strokes.map((stroke, idx) => {
           const color = resolveSvgStrokeColor(stroke.colorKey);
-          const strokeWidth = STROKE_WIDTH_MAP[stroke.widthCode] ?? STROKE_WIDTH_MAP.m;
+          const baseWidth = STROKE_WIDTH_MAP[stroke.widthCode] ?? STROKE_WIDTH_MAP.m;
+          const strokeWidth =
+            stroke.colorKey === "eraser"
+              ? Number((baseWidth * ERASER_WIDTH_MULTIPLIER).toFixed(2))
+              : baseWidth;
           const first = stroke.points[0];
           if (!first) return null;
           if (stroke.points.length === 1) {
@@ -145,8 +156,38 @@ export function IconPreview({
   }
 
   const trimmedKey = iconKey.trim();
-  const fallbackIcon = BUILTIN_ICONS[0]!;
-  const builtin = BUILTIN_ICONS.find((item) => item.key === trimmedKey) ?? fallbackIcon;
+  const parsedEmoji = EmojiIconCodec.parse(trimmedKey);
+  if (parsedEmoji) {
+    const resolvedLabel = label ?? EmojiIconCodec.labelFor(trimmedKey);
+    const tintedColor =
+      parsedEmoji.fontColorKey === null
+        ? undefined
+        : parsedEmoji.fontColorKey === "card"
+          ? "var(--color-accent-text)"
+          : parsedEmoji.fontColorKey === "ink"
+            ? "var(--color-ink)"
+            : (SKETCH_COLOR_HEX[parsedEmoji.fontColorKey] ?? "var(--color-ink)");
+
+    return (
+      <span
+        className="icon-preview icon-preview-glyph"
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          fontSize: `${Math.round(size * 0.68)}px`,
+          color: tintedColor
+        }}
+        role={decorative ? undefined : "img"}
+        aria-label={decorative ? undefined : resolvedLabel}
+        aria-hidden={decorative ? "true" : undefined}
+      >
+        {parsedEmoji.emoji}
+      </span>
+    );
+  }
+
+  const fallbackIcon = resolveBuiltinIcon("star") ?? BUILTIN_ICONS[0]!;
+  const builtin = resolveBuiltinIcon(trimmedKey) ?? fallbackIcon;
   const resolvedLabel = label ?? builtin.label;
 
   return (

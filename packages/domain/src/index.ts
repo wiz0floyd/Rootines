@@ -1,5 +1,6 @@
 export * from "./backupCodec.js";
 export * from "./defaults.js";
+export * from "./emojiIconCodec.js";
 export * from "./identity.js";
 export * from "./models.js";
 export * from "./starAdjustment.js";

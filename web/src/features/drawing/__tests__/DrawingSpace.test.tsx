@@ -464,4 +464,52 @@ describe("DrawingSpaceScreen & SketchCanvasModal", () => {
     });
     expect(screen.getByRole("status")).toHaveTextContent(/imported/i);
   });
+
+  it("allows Undo on pre-existing saved strokes, discards pointercancel strokes, and isolates multi-touch pointers", async () => {
+    const user = userEvent.setup();
+    await seedVault({
+      customIcons: [makeVectorIcon({ id: VECTOR_ICON_ID, label: "Saved Sun" })]
+    });
+    renderDrawingSpace();
+
+    await user.click(await screen.findByRole("button", { name: /^saved sun/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/strokes: 1 \/ 60/i)).toBeInTheDocument();
+
+    // Undo is immediately enabled for pre-existing saved strokes!
+    const undoBtn = within(dialog).getByRole("button", { name: /^undo$/i });
+    expect(undoBtn).toBeEnabled();
+    await user.click(undoBtn);
+    expect(within(dialog).getByText(/strokes: 0 \/ 60/i)).toBeInTheDocument();
+
+    // Redo restores it
+    await user.click(within(dialog).getByRole("button", { name: /^redo$/i }));
+    expect(within(dialog).getByText(/strokes: 1 \/ 60/i)).toBeInTheDocument();
+
+    const canvas = within(dialog).getByLabelText("Drawing canvas");
+    const firePointer = (
+      type: "pointerdown" | "pointerup" | "pointercancel",
+      pointerId: number,
+      clientX: number,
+      clientY: number
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, {
+        pointerId: { value: pointerId },
+        pointerType: { value: "touch" },
+        clientX: { value: clientX },
+        clientY: { value: clientY }
+      });
+      fireEvent(canvas, ev);
+    };
+
+    // Start pointer 1, attempt stray pointer 2 down/up (ignored), then cancel pointer 1 -> stroke discarded!
+    firePointer("pointerdown", 1, 20, 20);
+    firePointer("pointerdown", 2, 80, 80);
+    firePointer("pointerup", 2, 80, 80);
+    expect(within(dialog).getByText(/strokes: 1 \/ 60/i)).toBeInTheDocument();
+
+    firePointer("pointercancel", 1, 40, 40);
+    expect(within(dialog).getByText(/strokes: 1 \/ 60/i)).toBeInTheDocument();
+  });
 });

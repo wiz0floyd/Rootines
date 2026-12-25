@@ -38,15 +38,22 @@ export interface SortableListProps<T> {
 interface ActiveDragState {
   pointerId: number;
   key: string;
-  handleEl: HTMLButtonElement;
+  label: string;
+  listEl: HTMLOListElement;
   initialKeys: string[];
   workingKeys: string[];
   currentIndex: number;
-  startY: number;
+  originClientY: number;
   lastSwapY: number;
+  hasMovedBeyondSlop: boolean;
+  anchorLayoutTop: number;
+  visualDeltaOffset: number;
 }
 
 const SWAP_TRAVEL_HYSTERESIS_PX = 8;
+const DRAG_SLOP_PX = 6;
+const AUTO_SCROLL_EDGE_PX = 56;
+const AUTO_SCROLL_STEP_PX = 14;
 
 function moveItem(keys: readonly string[], fromIndex: number, toIndex: number): string[] {
   const next = [...keys];
@@ -67,12 +74,27 @@ function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 /**
  * Accessible reorderable list combining:
- * - Container-owned pointer drag-to-reorder on a >= 48px x 48px handle with
- *   swap hysteresis (prevents oscillation across unequal-height cards) and
- *   guaranteed cleanup on pointerup, pointercancel, lostpointercapture, and unmount
+ * - Stable container-owned pointer capture on <ol> (never lost when <li> reorders)
+ * - 6px drag slop, swap hysteresis, and layout-compensated translateY so the card
+ *   never jumps past the finger on swap
+ * - Edge auto-scroll inside the nearest scrollable container or window
  * - Explicit >= 48px x 48px Move Up / Move Down buttons with polite live announcements
+ *   (hidden when fewer than 2 items exist)
  */
 export function SortableList<T>({
   items,
@@ -84,6 +106,7 @@ export function SortableList<T>({
   ariaLabel,
   className
 }: SortableListProps<T>) {
+  const listRef = useRef<HTMLOListElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const handleRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const dragRef = useRef<ActiveDragState | null>(null);
@@ -112,8 +135,8 @@ export function SortableList<T>({
     if (pointerId !== undefined && active.pointerId !== pointerId) return;
 
     try {
-      if (active.handleEl.hasPointerCapture?.(active.pointerId)) {
-        active.handleEl.releasePointerCapture(active.pointerId);
+      if (active.listEl.hasPointerCapture?.(active.pointerId)) {
+        active.listEl.releasePointerCapture(active.pointerId);
       }
     } catch {
       // Synthetic events or detached nodes may throw; ignore safely.
@@ -121,6 +144,7 @@ export function SortableList<T>({
 
     const finalKeys = active.workingKeys;
     const initialKeys = active.initialKeys;
+    const movedLabel = active.label;
     dragRef.current = null;
     setDraggingKey(null);
     setPreviewKeys(null);
@@ -130,7 +154,7 @@ export function SortableList<T>({
       onReorderRef.current(finalKeys);
       const movedItem = finalKeys.indexOf(active.key);
       if (movedItem >= 0) {
-        setAnnouncement(`Moved item to position ${movedItem + 1} of ${finalKeys.length}.`);
+        setAnnouncement(`Moved ${movedLabel} to position ${movedItem + 1} of ${finalKeys.length}.`);
       }
     }
   }, []);
@@ -145,80 +169,130 @@ export function SortableList<T>({
 
   const handlePointerDown = (
     key: string,
+    label: string,
     index: number,
     event: ReactPointerEvent<HTMLButtonElement>
   ) => {
     if (disabled || items.length < 2) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
 
+    const listEl = listRef.current;
+    if (!listEl) return;
+
     event.preventDefault();
-    const handleEl = event.currentTarget;
     try {
-      handleEl.setPointerCapture?.(event.pointerId);
+      listEl.setPointerCapture?.(event.pointerId);
     } catch {
       // jsdom or older browsers may not implement pointer capture on synthetic events.
     }
 
+    const rowEl = rowRefs.current.get(key);
+    const anchorLayoutTop = rowEl ? rowEl.getBoundingClientRect().top : 0;
     const initialKeys = items.map(getKey);
     dragRef.current = {
       pointerId: event.pointerId,
       key,
-      handleEl,
+      label,
+      listEl,
       initialKeys,
       workingKeys: [...initialKeys],
       currentIndex: index,
-      startY: event.clientY,
-      lastSwapY: event.clientY
+      originClientY: event.clientY,
+      lastSwapY: event.clientY,
+      hasMovedBeyondSlop: false,
+      anchorLayoutTop,
+      visualDeltaOffset: 0
     };
-    setDraggingKey(key);
-    setPreviewKeys([...initialKeys]);
     setDragOffsetY(0);
+  };
+
+  const applyEdgeAutoScroll = (listEl: HTMLOListElement, clientY: number) => {
+    const scrollContainer = findScrollableAncestor(listEl);
+    if (scrollContainer) {
+      const box = scrollContainer.getBoundingClientRect();
+      if (clientY < box.top + AUTO_SCROLL_EDGE_PX) {
+        scrollContainer.scrollTop -= AUTO_SCROLL_STEP_PX;
+      } else if (clientY > box.bottom - AUTO_SCROLL_EDGE_PX) {
+        scrollContainer.scrollTop += AUTO_SCROLL_STEP_PX;
+      }
+      return;
+    }
+    if (typeof window !== "undefined") {
+      if (clientY < AUTO_SCROLL_EDGE_PX) {
+        window.scrollBy?.(0, -AUTO_SCROLL_STEP_PX);
+      } else if (clientY > window.innerHeight - AUTO_SCROLL_EDGE_PX) {
+        window.scrollBy?.(0, AUTO_SCROLL_STEP_PX);
+      }
+    }
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const active = dragRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
 
-    setDragOffsetY(event.clientY - active.startY);
-
-    if (Math.abs(event.clientY - active.lastSwapY) < SWAP_TRAVEL_HYSTERESIS_PX) {
-      return;
+    const rawDelta = event.clientY - active.originClientY;
+    if (!active.hasMovedBeyondSlop) {
+      if (Math.abs(rawDelta) < DRAG_SLOP_PX) {
+        return;
+      }
+      active.hasMovedBeyondSlop = true;
+      setDraggingKey(active.key);
+      setPreviewKeys([...active.workingKeys]);
     }
 
-    const { currentIndex, workingKeys } = active;
+    applyEdgeAutoScroll(active.listEl, event.clientY);
 
-    // Check downward swap with 55% hysteresis threshold
-    if (currentIndex < workingKeys.length - 1) {
-      const nextKey = workingKeys[currentIndex + 1];
-      const nextEl = nextKey !== undefined ? rowRefs.current.get(nextKey) : undefined;
-      if (nextEl) {
-        const rect = nextEl.getBoundingClientRect();
-        if (event.clientY > rect.top + rect.height * 0.55) {
-          const updated = moveItem(workingKeys, currentIndex, currentIndex + 1);
-          active.workingKeys = updated;
-          active.currentIndex = currentIndex + 1;
-          active.lastSwapY = event.clientY;
-          setPreviewKeys([...updated]);
-          return;
+    let currentOffset = event.clientY - active.originClientY;
+    active.visualDeltaOffset = currentOffset;
+
+    if (Math.abs(event.clientY - active.lastSwapY) >= SWAP_TRAVEL_HYSTERESIS_PX) {
+      const { currentIndex, workingKeys } = active;
+      const gap = Number.parseFloat(window.getComputedStyle(active.listEl).rowGap || "0") || 0;
+
+      // Check downward swap with 55% hysteresis threshold
+      if (currentIndex < workingKeys.length - 1) {
+        const nextKey = workingKeys[currentIndex + 1];
+        const nextEl = nextKey !== undefined ? rowRefs.current.get(nextKey) : undefined;
+        if (nextEl) {
+          const rect = nextEl.getBoundingClientRect();
+          if (event.clientY > rect.top + rect.height * 0.55) {
+            const updated = moveItem(workingKeys, currentIndex, currentIndex + 1);
+            active.workingKeys = updated;
+            active.currentIndex = currentIndex + 1;
+            active.lastSwapY = event.clientY;
+            active.originClientY += rect.height + gap;
+            currentOffset = event.clientY - active.originClientY;
+            active.visualDeltaOffset = currentOffset;
+            setPreviewKeys([...updated]);
+            setDragOffsetY(currentOffset);
+            return;
+          }
+        }
+      }
+
+      // Check upward swap with 45% hysteresis threshold
+      if (currentIndex > 0) {
+        const prevKey = workingKeys[currentIndex - 1];
+        const prevEl = prevKey !== undefined ? rowRefs.current.get(prevKey) : undefined;
+        if (prevEl) {
+          const rect = prevEl.getBoundingClientRect();
+          if (event.clientY < rect.top + rect.height * 0.45) {
+            const updated = moveItem(workingKeys, currentIndex, currentIndex - 1);
+            active.workingKeys = updated;
+            active.currentIndex = currentIndex - 1;
+            active.lastSwapY = event.clientY;
+            active.originClientY -= rect.height + gap;
+            currentOffset = event.clientY - active.originClientY;
+            active.visualDeltaOffset = currentOffset;
+            setPreviewKeys([...updated]);
+            setDragOffsetY(currentOffset);
+            return;
+          }
         }
       }
     }
 
-    // Check upward swap with 45% hysteresis threshold
-    if (currentIndex > 0) {
-      const prevKey = workingKeys[currentIndex - 1];
-      const prevEl = prevKey !== undefined ? rowRefs.current.get(prevKey) : undefined;
-      if (prevEl) {
-        const rect = prevEl.getBoundingClientRect();
-        if (event.clientY < rect.top + rect.height * 0.45) {
-          const updated = moveItem(workingKeys, currentIndex, currentIndex - 1);
-          active.workingKeys = updated;
-          active.currentIndex = currentIndex - 1;
-          active.lastSwapY = event.clientY;
-          setPreviewKeys([...updated]);
-        }
-      }
-    }
+    setDragOffsetY(currentOffset);
   };
 
   const handleMove = (index: number, delta: -1 | 1, label: string) => {
@@ -231,9 +305,12 @@ export function SortableList<T>({
     setAnnouncement(`Moved ${label} to position ${targetIndex + 1} of ${keys.length}.`);
   };
 
+  const showReorderControls = orderedItems.length >= 2;
+
   return (
     <>
       <ol
+        ref={listRef}
         className={`sortable-list ${className ?? ""}`.trim()}
         aria-label={ariaLabel}
         onPointerMove={handlePointerMove}
@@ -251,10 +328,10 @@ export function SortableList<T>({
           const dragHandleProps: SortableItemControls["dragHandleProps"] = {
             type: "button",
             className: "icon-button sortable-handle",
-            disabled: disabled || orderedItems.length < 2,
+            disabled: disabled || !showReorderControls,
             "aria-label": `Drag ${label} to reorder`,
             style: { touchAction: "none" },
-            onPointerDown: (event) => handlePointerDown(key, index, event),
+            onPointerDown: (event) => handlePointerDown(key, label, index, event),
             ref: (el) => {
               if (el) {
                 handleRefs.current.set(key, el);
@@ -287,19 +364,20 @@ export function SortableList<T>({
             isFirst,
             isLast,
             isDragging,
-            renderControls: () => (
-              <div className="sortable-controls">
-                <button {...dragHandleProps}>
-                  <span aria-hidden="true">⠿</span>
-                </button>
-                <button {...moveUpProps}>
-                  <span aria-hidden="true">↑</span>
-                </button>
-                <button {...moveDownProps}>
-                  <span aria-hidden="true">↓</span>
-                </button>
-              </div>
-            )
+            renderControls: () =>
+              showReorderControls ? (
+                <div className="sortable-controls">
+                  <button {...dragHandleProps}>
+                    <span aria-hidden="true">⠿</span>
+                  </button>
+                  <button {...moveUpProps}>
+                    <span aria-hidden="true">↑</span>
+                  </button>
+                  <button {...moveDownProps}>
+                    <span aria-hidden="true">↓</span>
+                  </button>
+                </div>
+              ) : null
           };
 
           return (

@@ -698,4 +698,103 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       expect.objectContaining({ enabled: true })
     );
   });
+
+  it("does not hijack another child's shared routine card with a sibling's active session and opens StartDeadlinePromptSheet outside 1m..3h", async () => {
+    const user = userEvent.setup();
+    const leo: ChildProfile = {
+      id: "child_leo",
+      householdId: "local_household",
+      name: "Leo",
+      avatarIconKey: "sun",
+      colorKey: "sky",
+      sortOrder: 0,
+      onTimeCompletions: 0,
+      totalCompletions: 0,
+      progressRevision: 0,
+      starAdjustmentHistory: []
+    };
+    const maya: ChildProfile = {
+      id: "child_maya",
+      householdId: "local_household",
+      name: "Maya",
+      avatarIconKey: "star",
+      colorKey: "mint",
+      sortOrder: 1,
+      onTimeCompletions: 0,
+      totalCompletions: 0,
+      progressRevision: 0,
+      starAdjustmentHistory: []
+    };
+    const sharedRoutine: Routine = {
+      ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+      id: "r_shared",
+      title: "Shared Morning",
+      targetTimeEnabled: true,
+      targetHour: (new Date().getHours() + 12) % 24,
+      targetMinute: 0,
+      targetDays: [],
+      assignedChildIds: []
+    };
+    const leoActiveSession: LiveRoutineSession = {
+      householdId: "local_household",
+      childId: "child_leo",
+      childName: "Leo",
+      routineSnapshot: sharedRoutine,
+      status: "running",
+      currentSegmentIndex: 0,
+      currentSegmentActiveItems: 1,
+      totalMillisInSegment: 180_000,
+      segmentEndEpochMillis: Date.now() + 120_000,
+      pausedRemainingMillis: 0,
+      pausedOvertimeMillis: 0,
+      routineStartEpochMillis: Date.now() - 60_000,
+      totalPausedMillis: 0,
+      effectiveTargetEpochMillis: 0,
+      completedSegmentIds: [],
+      skippedSegmentIds: [],
+      savedProgressBySegment: {},
+      segmentOvertimeMillisById: {},
+      finishedOnTime: false,
+      hasLiveRoutineChanges: false,
+      updatedByDeviceId: "dev_a",
+      updatedByName: "Mom",
+      revision: 1,
+      runId: "run_leo_1",
+      watermarkEpochMillis: Date.now()
+    };
+
+    await seedVault({
+      children: [leo, maya],
+      routines: [sharedRoutine],
+      selectedChildId: "child_maya"
+    });
+
+    const onStartRoutine = vi.fn();
+    render(
+      <StoreWrapper>
+        <LiveSessionSeeder session={leoActiveSession} />
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={onStartRoutine}
+          onResumeLiveSession={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await screen.findByRole("heading", { name: "Shared Morning" });
+    await user.click(screen.getByTestId("seed-live-session"));
+
+    // Maya's Shared Morning card must still offer Start (NOT Leo's Resume), while Leo's session appears in top resume banner
+    expect(screen.getByRole("button", { name: "Start Shared Morning" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /resume leo/i })).toBeInTheDocument();
+
+    // Starting outside the 1m..3h target window opens StartDeadlinePromptSheet
+    await user.click(screen.getByRole("button", { name: "Start Shared Morning" }));
+    const deadlineSheet = await screen.findByTestId("start-deadline-prompt-sheet");
+    await user.click(within(deadlineSheet).getByRole("button", { name: /run without clock goal/i }));
+    expect(onStartRoutine).toHaveBeenCalledWith(sharedRoutine, null);
+  });
 });
+

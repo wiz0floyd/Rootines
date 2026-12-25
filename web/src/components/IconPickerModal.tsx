@@ -1,9 +1,13 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   BUILTIN_ICONS,
+  BUILTIN_ICON_CATEGORIES,
+  EmojiIconCodec,
   extractCustomIconId,
   formatCustomIconKey,
   isPhotoIconData,
+  resolveBuiltinIcon,
+  type BuiltinIconCategory,
   type CustomSketchIcon
 } from "@rootines/domain";
 import { IconPreview } from "./IconPreview";
@@ -19,11 +23,12 @@ export interface IconPickerModalProps {
   onEditCustomIcon?: (iconId: string) => void;
 }
 
-type IconPickerTab = "storybook" | "custom";
+type IconPickerTab = "storybook" | "emoji" | "custom";
 
 /**
- * Two-tab accessible Icon Picker modal built on ModalSheet.
- * - Storybook Icons: built-in emoji/storybook icon grid
+ * Three-tab accessible Icon Picker modal built on ModalSheet.
+ * - Storybook Icons: 101+ built-in catalog icons with search & category filter chips
+ * - Emoji: curated family emojis + custom emoji input (`emoji_` / `emojic_`)
  * - My Icons: custom vector sketches and photo icons, with a separate
  *   >= 48px Edit button on vector icons (AC-DS8)
  */
@@ -37,33 +42,79 @@ export function IconPickerModal({
 }: IconPickerModalProps) {
   const baseId = useId();
   const storybookTabId = `${baseId}-tab-storybook`;
+  const emojiTabId = `${baseId}-tab-emoji`;
   const customTabId = `${baseId}-tab-custom`;
   const storybookPanelId = `${baseId}-panel-storybook`;
+  const emojiPanelId = `${baseId}-panel-emoji`;
   const customPanelId = `${baseId}-panel-custom`;
+  const searchInputId = `${baseId}-icon-search`;
+  const customEmojiInputId = `${baseId}-custom-emoji`;
 
   const storybookTabRef = useRef<HTMLButtonElement | null>(null);
+  const emojiTabRef = useRef<HTMLButtonElement | null>(null);
   const customTabRef = useRef<HTMLButtonElement | null>(null);
 
   const selectedCustomId = extractCustomIconId(selectedIconKey);
+  const isSelectedEmoji = EmojiIconCodec.isEmojiIconKey(selectedIconKey);
   const [activeTab, setActiveTab] = useState<IconPickerTab>("storybook");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<BuiltinIconCategory | "all">("all");
+  const [customEmojiInput, setCustomEmojiInput] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
+    setSearchQuery("");
+    setSelectedCategory("all");
+    setCustomEmojiInput("");
     const hasMatchingCustom =
       selectedCustomId !== null && customIcons.some((icon) => icon.id === selectedCustomId);
-    setActiveTab(hasMatchingCustom ? "custom" : "storybook");
-  }, [isOpen, selectedCustomId, customIcons]);
+    if (hasMatchingCustom) {
+      setActiveTab("custom");
+    } else if (isSelectedEmoji) {
+      setActiveTab("emoji");
+    } else {
+      setActiveTab("storybook");
+    }
+    // Intentionally reset only when opening the modal (not when customIcons updates mid-browse)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  const canonicalSelectedBuiltinKey = resolveBuiltinIcon(selectedIconKey)?.key ?? selectedIconKey.trim();
+
+  const filteredBuiltinIcons = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return BUILTIN_ICONS.filter((icon) => {
+      if (selectedCategory !== "all" && icon.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        icon.label.toLowerCase().includes(q) ||
+        icon.key.toLowerCase().includes(q) ||
+        icon.glyph.includes(q)
+      );
+    });
+  }, [searchQuery, selectedCategory]);
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const order: IconPickerTab[] = ["storybook", "emoji", "custom"];
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
-      const next: IconPickerTab = activeTab === "storybook" ? "custom" : "storybook";
+      const idx = order.indexOf(activeTab);
+      const nextIdx =
+        event.key === "ArrowRight"
+          ? (idx + 1) % order.length
+          : (idx - 1 + order.length) % order.length;
+      const next = order[nextIdx]!;
       setActiveTab(next);
-      if (next === "storybook") {
-        storybookTabRef.current?.focus();
-      } else {
-        customTabRef.current?.focus();
-      }
+      if (next === "storybook") storybookTabRef.current?.focus();
+      else if (next === "emoji") emojiTabRef.current?.focus();
+      else customTabRef.current?.focus();
+    }
+  };
+
+  const handleApplyCustomEmoji = () => {
+    const encoded = EmojiIconCodec.encode(customEmojiInput);
+    if (encoded) {
+      onSelect(encoded);
     }
   };
 
@@ -90,6 +141,20 @@ export function IconPickerModal({
           <span>Storybook Icons</span>
         </button>
         <button
+          ref={emojiTabRef}
+          id={emojiTabId}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "emoji"}
+          aria-controls={emojiPanelId}
+          tabIndex={activeTab === "emoji" ? 0 : -1}
+          className="icon-picker-tab"
+          onClick={() => setActiveTab("emoji")}
+        >
+          {activeTab === "emoji" && <span aria-hidden="true">✓</span>}
+          <span>Emoji</span>
+        </button>
+        <button
           ref={customTabRef}
           id={customTabId}
           type="button"
@@ -110,31 +175,133 @@ export function IconPickerModal({
           id={storybookPanelId}
           role="tabpanel"
           aria-labelledby={storybookTabId}
-          className="icon-picker-grid"
+          className="form-stack"
         >
-          {BUILTIN_ICONS.map((icon) => {
-            const isSelected = selectedIconKey.trim() === icon.key;
-            return (
+          <div className="form-field">
+            <label htmlFor={searchInputId} className="visually-hidden">
+              Search storybook icons
+            </label>
+            <input
+              id={searchInputId}
+              type="search"
+              className="text-input"
+              placeholder="Search icons (e.g., bath, book, bus)..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="choice-grid" role="group" aria-label="Icon categories">
+            <button
+              type="button"
+              className="choice-pill"
+              aria-pressed={selectedCategory === "all"}
+              onClick={() => setSelectedCategory("all")}
+            >
+              {selectedCategory === "all" && <span aria-hidden="true">✓ </span>}
+              All
+            </button>
+            {BUILTIN_ICON_CATEGORIES.map((cat) => (
               <button
-                key={icon.key}
+                key={cat.id}
                 type="button"
-                className="choice-pill icon-picker-select"
-                aria-pressed={isSelected}
-                onClick={() => onSelect(icon.key)}
+                className="choice-pill"
+                aria-pressed={selectedCategory === cat.id}
+                onClick={() => setSelectedCategory(cat.id)}
               >
-                <IconPreview iconKey={icon.key} size={36} decorative />
-                <span className="icon-picker-label">{icon.label}</span>
-                {isSelected && (
-                  <>
-                    <span className="icon-picker-check" aria-hidden="true">
-                      ✓
-                    </span>
-                    <span className="visually-hidden"> (selected)</span>
-                  </>
-                )}
+                {selectedCategory === cat.id && <span aria-hidden="true">✓ </span>}
+                {cat.label}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          {filteredBuiltinIcons.length === 0 ? (
+            <p className="card-copy">No icons matched &ldquo;{searchQuery.trim()}&rdquo;.</p>
+          ) : (
+            <div className="icon-picker-grid">
+              {filteredBuiltinIcons.map((icon) => {
+                const isSelected = canonicalSelectedBuiltinKey === icon.key;
+                return (
+                  <button
+                    key={icon.key}
+                    type="button"
+                    className="choice-pill icon-picker-select"
+                    aria-pressed={isSelected}
+                    onClick={() => onSelect(icon.key)}
+                  >
+                    <IconPreview iconKey={icon.key} size={36} decorative />
+                    <span className="icon-picker-label">{icon.label}</span>
+                    {isSelected && (
+                      <>
+                        <span className="icon-picker-check" aria-hidden="true">
+                          ✓
+                        </span>
+                        <span className="visually-hidden"> (selected)</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : activeTab === "emoji" ? (
+        <div
+          id={emojiPanelId}
+          role="tabpanel"
+          aria-labelledby={emojiTabId}
+          className="form-stack"
+        >
+          <div className="form-field">
+            <label htmlFor={customEmojiInputId} className="form-label">
+              Type any emoji
+            </label>
+            <div className="action-row">
+              <input
+                id={customEmojiInputId}
+                type="text"
+                className="text-input"
+                placeholder="e.g. 🦕 or 🌈"
+                value={customEmojiInput}
+                onChange={(e) => setCustomEmojiInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!EmojiIconCodec.encode(customEmojiInput)}
+                onClick={handleApplyCustomEmoji}
+              >
+                Use Emoji
+              </button>
+            </div>
+          </div>
+
+          <div className="icon-picker-grid">
+            {EmojiIconCodec.starterEmojis.map((option) => {
+              const encoded = EmojiIconCodec.encode(option.emoji)!;
+              const isSelected = selectedIconKey.trim() === encoded;
+              return (
+                <button
+                  key={encoded}
+                  type="button"
+                  className="choice-pill icon-picker-select"
+                  aria-pressed={isSelected}
+                  onClick={() => onSelect(encoded)}
+                >
+                  <IconPreview iconKey={encoded} size={36} decorative />
+                  <span className="icon-picker-label">{option.label}</span>
+                  {isSelected && (
+                    <>
+                      <span className="icon-picker-check" aria-hidden="true">
+                        ✓
+                      </span>
+                      <span className="visually-hidden"> (selected)</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <div id={customPanelId} role="tabpanel" aria-labelledby={customTabId}>

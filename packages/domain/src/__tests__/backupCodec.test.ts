@@ -403,6 +403,28 @@ describe("AC-P1BK1..AC-P1BK4 & Issue #6: RoutineBackupCodec v3", () => {
       RoutineBackupCodec.decodeCustomIconsOnly("{}", { householdId: "hh", userId: "u" })
     ).toThrow(/no valid/i);
   });
+
+  it("preserves optional storagePath on CustomSketchIcon across v3 encode/decode round-trips", () => {
+    const iconId = "33333333-3333-4333-8333-333333333333";
+    const icons: CustomSketchIcon[] = [
+      {
+        id: iconId,
+        householdId: "hh_1",
+        createdByUserId: "u1",
+        label: "Cloud Photo",
+        iconType: "photo",
+        strokesData: SAMPLE_PHOTO_DATA,
+        storagePath: "hh_1/33333333-3333-4333-8333-333333333333.webp"
+      }
+    ];
+    const encodedPack = RoutineBackupCodec.encodeCustomIconsOnly(icons);
+    const decodedPack = RoutineBackupCodec.decodeCustomIconsOnly(encodedPack, {
+      householdId: "hh_2",
+      userId: "u2",
+      remapLegacyIds: false
+    });
+    expect(decodedPack[0]?.storagePath).toBe("hh_1/33333333-3333-4333-8333-333333333333.webp");
+  });
 });
 
 describe("BackupMergePlanner", () => {
@@ -565,4 +587,97 @@ describe("BackupMergePlanner", () => {
     expect(resetNotInflated[0]?.onTimeCompletions).toBe(0);
     expect(resetNotInflated[0]?.totalCompletions).toBe(0);
   });
+
+  it("remaps legacy non-UUID IDs deterministically via RFC 4122 UUIDv5 across repeated imports", () => {
+    const legacyJson = JSON.stringify({
+      app: "Rootines",
+      version: 3,
+      children: [{ id: "child_legacy_det", name: "Zoe", sortOrder: 0, onTimeCompletions: 2, totalCompletions: 2 }],
+      routines: [
+        {
+          id: "routine_legacy_det",
+          title: "Evening",
+          iconKey: "custom:drw_det",
+          assignedChildIds: ["child_legacy_det"],
+          childOnTimeCounts: { child_legacy_det: 2 },
+          childTotalCounts: { child_legacy_det: 2 },
+          segments: [{ segmentId: "s1", title: "Brush", iconKey: "custom:drw_det", durationSeconds: 120 }]
+        }
+      ],
+      customIcons: [{ id: "drw_det", label: "Moon", strokesData: SAMPLE_VECTOR_DATA }]
+    });
+
+    const first = RoutineBackupCodec.decodeBundle(legacyJson, {
+      householdId: "hh_1",
+      userId: "u1",
+      remapLegacyIds: true
+    });
+    const second = RoutineBackupCodec.decodeBundle(legacyJson, {
+      householdId: "hh_1",
+      userId: "u1",
+      remapLegacyIds: true
+    });
+
+    expect(first.bundle.children[0]?.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    );
+    expect(first.bundle.children[0]?.id).toBe(second.bundle.children[0]?.id);
+    expect(first.bundle.routines[0]?.id).toBe(second.bundle.routines[0]?.id);
+    expect(first.bundle.customIcons[0]?.id).toBe(second.bundle.customIcons[0]?.id);
+  });
+
+  it("preserves existing local non-UUID IDs when preserveExistingIds is passed and keeps child_primary on legacy v1/v2 bundles without children", () => {
+    const pwaRoundTrip = JSON.stringify({
+      app: "Rootines",
+      version: 3,
+      children: [{ id: "child_primary", name: "Kiddo", sortOrder: 0, onTimeCompletions: 3, totalCompletions: 3 }],
+      routines: [
+        {
+          id: "default_morning_preschool",
+          title: "Morning Preschool",
+          iconKey: "sun",
+          assignedChildIds: ["child_primary"],
+          segments: [{ segmentId: "s1", title: "Potty", iconKey: "potty", durationSeconds: 180 }]
+        }
+      ],
+      customIcons: []
+    });
+
+    const preserved = RoutineBackupCodec.decodeBundle(pwaRoundTrip, {
+      householdId: "hh_1",
+      userId: "u1",
+      remapLegacyIds: true,
+      preserveExistingIds: {
+        children: new Set(["child_primary"]),
+        routines: new Set(["default_morning_preschool"])
+      }
+    });
+    expect(preserved.bundle.children[0]?.id).toBe("child_primary");
+    expect(preserved.bundle.routines[0]?.id).toBe("default_morning_preschool");
+    expect(preserved.bundle.routines[0]?.assignedChildIds).toEqual(["child_primary"]);
+
+    const legacyV2NoChildren = JSON.stringify({
+      app: "Rootines",
+      version: 2,
+      routines: [
+        {
+          id: "routine_v2",
+          title: "Old Morning",
+          assignedChildIds: ["child_primary"],
+          childOnTimeCounts: { child_primary: 4 },
+          childTotalCounts: { child_primary: 5 },
+          segments: [{ segmentId: "s1", title: "Brush", durationSeconds: 120 }]
+        }
+      ]
+    });
+    const decodedV2 = RoutineBackupCodec.decodeBundle(legacyV2NoChildren, {
+      householdId: "hh_1",
+      userId: "u1",
+      remapLegacyIds: true
+    });
+    expect(decodedV2.bundle.routines[0]?.assignedChildIds).toEqual([DEFAULT_CHILD_ID]);
+    expect(decodedV2.bundle.routines[0]?.childOnTimeCounts).toEqual({ [DEFAULT_CHILD_ID]: 4 });
+    expect(decodedV2.bundle.routines[0]?.childTotalCounts).toEqual({ [DEFAULT_CHILD_ID]: 5 });
+  });
 });
+

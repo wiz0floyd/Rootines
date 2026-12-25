@@ -130,10 +130,27 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     const dailyList = page.getByRole("list", { name: "Daily Routines" });
     await dailyList.getByRole("button", { name: "Move Morning Preschool down" }).click();
 
-    const expectedOrder = ["Bedtime Routine", "Morning Preschool", "Weekday School Prep"];
+    const afterButtonOrder = ["Bedtime Routine", "Morning Preschool", "Weekday School Prep"];
+    await expect(dailyList.locator("h3")).toHaveText(afterButtonOrder);
+
+    // Real browser pointer drag-to-reorder: drag Bedtime Routine below Morning Preschool
+    const dragHandle = dailyList.getByRole("button", { name: "Drag Bedtime Routine to reorder" });
+    const handleBox = await dragHandle.boundingBox();
+    const secondCardBox = await dailyList.locator("li.sortable-item").nth(1).boundingBox();
+    expect(handleBox).not.toBeNull();
+    expect(secondCardBox).not.toBeNull();
+    const startX = handleBox!.x + handleBox!.width / 2;
+    const startY = handleBox!.y + handleBox!.height / 2;
+    const dropY = secondCardBox!.y + secondCardBox!.height * 0.7;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX, dropY, { steps: 10 });
+    await page.mouse.up();
+
+    const expectedOrder = ["Morning Preschool", "Bedtime Routine", "Weekday School Prep"];
     await expect(dailyList.locator("h3")).toHaveText(expectedOrder);
 
-    // Reload and confirm IndexedDB persisted routine, schedule pill, and order
+    // Reload and confirm IndexedDB persisted routine, schedule pill, and pointer-dragged order
     await page.reload();
     await waitForHomeHydrated(page);
 
@@ -142,44 +159,46 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(page.getByText("By 8:00 AM · Weekdays")).toBeVisible();
   });
 
-  test("Flow 2 (Active Timer & Flexible Golden Star): ticks, pauses/resumes, +1 Min, late finish excused star, and WCAG audit on Celebration", async ({
+  test("Flow 2 (Active Timer & Flexible Golden Star): deadline prompt, ticks, pauses/resumes, +1 Min, late finish excused star, and WCAG audit on Celebration", async ({
     page
   }) => {
+    await page.clock.install();
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto("/");
     await waitForHomeHydrated(page);
 
-    // Create a short daily routine with a target finish time already in the past today
-    // so finishing deterministically triggers the late-finish "Award Golden Star anyway" checkbox.
-    const pastTarget = await page.evaluate(() => {
-      const now = new Date();
-      if (now.getHours() === 0 && now.getMinutes() <= 1) {
-        return "00:00";
-      }
-      return "00:01";
+    // First verify StartDeadlinePromptSheet opens when starting a routine outside 1m..3h
+    const outOfWindowTarget = await page.evaluate(() => {
+      const d = new Date(Date.now() + 6 * 3_600_000);
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     });
 
     await page.getByRole("button", { name: /\+ new routine/i }).click();
     const editor = page.getByTestId("routine-editor-sheet");
     await editor.getByLabel(/routine title/i).fill("Quick Late Check");
     await editor.getByRole("switch", { name: /target finish time/i }).click();
-    await editor.getByLabel(/finish by/i).fill(pastTarget);
+    await editor.getByLabel(/finish by/i).fill(outOfWindowTarget);
     await editor.getByLabel(/step title/i).first().fill("Put On Shoes");
     await editor.getByLabel("Minutes").first().fill("1");
     await editor.getByLabel("Seconds").first().fill("0");
     await editor.getByRole("button", { name: /save routine/i }).click();
     await expect(editor).toBeHidden();
 
-    // Start the routine
+    // Start outside 1m..3h -> StartDeadlinePromptSheet appears & passes WCAG 2.1 AA
     await page.getByRole("button", { name: "Start Quick Late Check" }).click();
+    const deadlinePrompt = page.getByTestId("start-deadline-prompt-sheet");
+    await expect(deadlinePrompt).toBeVisible();
+    await assertWcagAndTargets(page, "compact-360px / daylight / StartDeadlinePromptSheet");
+    await deadlinePrompt.getByRole("button", { name: /finish by .* \(on-time\)/i }).click();
+    await expect(deadlinePrompt).toBeHidden();
+
     const clock = page.getByTestId("timer-clock");
     await expect(clock).toBeVisible();
     const initialClock = (await clock.textContent())?.trim() ?? "";
 
     // Wait for timer clock to tick down
-    await expect
-      .poll(async () => ((await clock.textContent()) ?? "").trim(), { timeout: 5_000 })
-      .not.toBe(initialClock);
+    await page.clock.fastForward(2_000);
+    await expect(clock).not.toHaveText(initialClock);
 
     // Pause / Resume
     await page.getByRole("button", { name: "Pause", exact: true }).click();
@@ -212,6 +231,9 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(flexToggle).toHaveAttribute("aria-pressed", "true");
     await liveEditSheet.getByRole("button", { name: "Done", exact: true }).click();
     await expect(liveEditSheet).toBeHidden();
+
+    // Advance past the 1-minute finish goal + 59s grace so finishing is deterministically late
+    await page.clock.fastForward(180_000);
 
     // Complete all steps -> Celebration screen appears
     await page.getByRole("button", { name: "Done Step", exact: true }).click();

@@ -30,6 +30,12 @@ function getHeadline(timerState: ActiveTimerState, oneTimeKeptAsDaily: boolean):
   if (timerState.excusedStarAwarded) {
     return "Flexible & Focused! Golden Star!";
   }
+  if (
+    timerState.completedSegmentIds.length === 0 &&
+    timerState.routineSnapshot.segments.length > 0
+  ) {
+    return "All Steps Skipped — Try Again Next Time!";
+  }
   return "Routine Complete! Great Effort!";
 }
 
@@ -174,6 +180,30 @@ export function RoutineCompleteCelebration({
                 } to reach the next milestone.`}
           </p>
         </div>
+
+        {(() => {
+          const overtimeEntries = timerState.routineSnapshot.segments
+            .map((seg) => ({
+              id: seg.segmentId,
+              title: seg.title,
+              ms: timerState.segmentOvertimeMillisById[seg.segmentId] ?? 0
+            }))
+            .filter((item) => item.ms > 0);
+          if (overtimeEntries.length === 0) return null;
+          return (
+            <div className="inline-alert" role="region" aria-label="Overtime summary">
+              <strong>Steps with extra time:</strong>{" "}
+              {overtimeEntries
+                .map(
+                  (entry) =>
+                    `${entry.title} (+${TreeGrowthEngine.formatDurationMinutesSeconds(
+                      Math.ceil(entry.ms / 1000)
+                    )})`
+                )
+                .join(", ")}
+            </div>
+          );
+        })()}
 
         {showExcusedCheckbox ? (
           <button

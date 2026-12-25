@@ -16,7 +16,12 @@ import {
   type SketchPoint,
   type SketchStrokeWidthCode
 } from "@rootines/domain";
-import { SKETCH_COLOR_HEX } from "../../components/IconPreview";
+import {
+  ERASER_WIDTH_MULTIPLIER,
+  SKETCH_COLOR_HEX,
+  SKETCH_INK_HEX,
+  SKETCH_PAPER_HEX
+} from "../../components/IconPreview";
 import { ModalSheet } from "../../components/ModalSheet";
 import "../../components/shared.css";
 import "./drawing.css";
@@ -88,28 +93,20 @@ function decodeInitialStrokes(icon: CustomSketchIcon | null): CustomSketchStroke
   return SketchStrokeCodec.decode(icon.strokesData ?? "");
 }
 
-function readThemeColor(canvas: HTMLCanvasElement, varName: string, fallback: string): string {
-  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
-    return fallback;
-  }
-  const value = window.getComputedStyle(canvas).getPropertyValue(varName).trim();
-  return value.length > 0 ? value : fallback;
+function resolveStrokeColor(colorKey: string): string {
+  if (colorKey === "eraser") return SKETCH_PAPER_HEX;
+  if (colorKey === "ink") return SKETCH_INK_HEX;
+  return SKETCH_COLOR_HEX[colorKey] ?? SKETCH_INK_HEX;
 }
 
-function resolveStrokeColor(
-  canvas: HTMLCanvasElement,
-  colorKey: string,
-  cardColor: string,
-  inkColor: string
-): string {
-  if (colorKey === "eraser") return cardColor;
-  if (colorKey === "ink") return inkColor;
-  return SKETCH_COLOR_HEX[colorKey] ?? readThemeColor(canvas, "--color-ink", inkColor);
-}
-
-function resolveLineWidthPx(widthCode: SketchStrokeWidthCode, sizeCssPx: number): number {
+function resolveLineWidthPx(
+  widthCode: SketchStrokeWidthCode,
+  sizeCssPx: number,
+  colorKey: string
+): number {
   const match = BRUSH_SIZES.find((b) => b.code === widthCode);
-  return Math.max(2, (match?.fractionOfSize ?? 0.07) * sizeCssPx);
+  const base = Math.max(2, (match?.fractionOfSize ?? 0.07) * sizeCssPx);
+  return colorKey === "eraser" ? base * ERASER_WIDTH_MULTIPLIER : base;
 }
 
 export function SketchCanvasModal({
@@ -128,6 +125,8 @@ export function SketchCanvasModal({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const cssSizeRef = useRef<number>(FALLBACK_CANVAS_SIZE);
   const activeStrokeRef = useRef<CustomSketchStroke | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const strokesRef = useRef<CustomSketchStroke[]>([]);
   const rafIdRef = useRef<number | null>(null);
 
   const [label, setLabel] = useState(DEFAULT_DRAWING_LABEL);
@@ -145,6 +144,8 @@ export function SketchCanvasModal({
     encoded: ""
   });
 
+  strokesRef.current = strokes;
+
   // Reset modal session synchronously whenever opened or target icon changes to avoid any flash.
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -152,6 +153,7 @@ export function SketchCanvasModal({
     const loadedLabel = editingIcon ? editingIcon.label : DEFAULT_DRAWING_LABEL;
     setLabel(loadedLabel);
     setStrokes(loadedStrokes);
+    strokesRef.current = loadedStrokes;
     setUndoStack([]);
     setRedoStack([]);
     setSelectedColor("coral");
@@ -160,6 +162,7 @@ export function SketchCanvasModal({
     setShowDiscardConfirm(false);
     setIsSaving(false);
     activeStrokeRef.current = null;
+    activePointerIdRef.current = null;
     setInitialSnapshot({
       label: loadedLabel,
       encoded: SketchStrokeCodec.encode(loadedStrokes)
@@ -177,18 +180,16 @@ export function SketchCanvasModal({
       const dpr = Math.max(1, window.devicePixelRatio || 1);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const cardColor = readThemeColor(canvas, "--color-card", "#FFFDF7");
-      const inkColor = readThemeColor(canvas, "--color-ink", "#2D2926");
-
-      ctx.fillStyle = cardColor;
+      // Fixed warm cream sketchbook paper across all 4 themes so ink & eraser stay legible
+      ctx.fillStyle = SKETCH_PAPER_HEX;
       ctx.fillRect(0, 0, size, size);
 
       const toRender = inProgress ? [...strokeList, inProgress] : strokeList;
       for (const stroke of toRender) {
         const first = stroke.points[0];
         if (!first) continue;
-        const strokeColor = resolveStrokeColor(canvas, stroke.colorKey, cardColor, inkColor);
-        const lineWidth = resolveLineWidthPx(stroke.widthCode, size);
+        const strokeColor = resolveStrokeColor(stroke.colorKey);
+        const lineWidth = resolveLineWidthPx(stroke.widthCode, size, stroke.colorKey);
 
         ctx.strokeStyle = strokeColor;
         ctx.fillStyle = strokeColor;
@@ -235,10 +236,16 @@ export function SketchCanvasModal({
       canvas.height = targetPx;
       cssSizeRef.current = measured;
     }
-    drawCanvas(strokes, activeStrokeRef.current);
-  }, [drawCanvas, strokes]);
+    drawCanvas(strokesRef.current, activeStrokeRef.current);
+  }, [drawCanvas]);
 
-  // Keep canvas sized via ResizeObserver and redraw on stroke updates or theme switch.
+  // Redraw canvas whenever strokes change.
+  useEffect(() => {
+    if (!isOpen) return;
+    drawCanvas(strokes, activeStrokeRef.current);
+  }, [isOpen, strokes, drawCanvas]);
+
+  // Keep canvas sized via ResizeObserver without tearing down on every stroke.
   useEffect(() => {
     if (!isOpen) return;
     ensureCanvasReady();
@@ -259,26 +266,14 @@ export function SketchCanvasModal({
       resizeObserver.observe(target);
     }
 
-    let themeObserver: MutationObserver | null = null;
-    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-      themeObserver = new MutationObserver(() => {
-        drawCanvas(strokes, activeStrokeRef.current);
-      });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["data-theme"]
-      });
-    }
-
     return () => {
       resizeObserver?.disconnect();
-      themeObserver?.disconnect();
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, [isOpen, ensureCanvasReady, drawCanvas, strokes]);
+  }, [isOpen, ensureCanvasReady]);
 
   const encodedCurrent = useMemo(() => SketchStrokeCodec.encode(strokes), [strokes]);
   const isDirty = useMemo(() => {
@@ -305,6 +300,11 @@ export function SketchCanvasModal({
     if (event.pointerType === "mouse" && event.button !== 0 && event.button !== undefined) {
       return;
     }
+    const pointerId = event.pointerId ?? 0;
+    // Single-pointer isolation: ignore palm/second-finger touches while drawing.
+    if (activePointerIdRef.current !== null) {
+      return;
+    }
     if (strokes.length >= SketchStrokeCodec.MAX_STROKES) {
       setErrorMessage(
         `You reached the maximum of ${SketchStrokeCodec.MAX_STROKES} strokes. Undo or clear to draw more.`
@@ -312,8 +312,9 @@ export function SketchCanvasModal({
       return;
     }
     ensureCanvasReady();
+    activePointerIdRef.current = pointerId;
     try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      event.currentTarget.setPointerCapture?.(pointerId);
     } catch {
       // Ignore synthetic events where pointer capture is unavailable (e.g. jsdom).
     }
@@ -329,28 +330,35 @@ export function SketchCanvasModal({
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pointerId = event.pointerId ?? 0;
+    if (activePointerIdRef.current === null || pointerId !== activePointerIdRef.current) {
+      return;
+    }
     const active = activeStrokeRef.current;
     if (!active) return;
     const pt = toNormalizedPoint(event);
     const prev = active.points[active.points.length - 1];
-    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.004) {
+    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.008) {
       return;
     }
-    if (active.points.length >= 256) return;
     active.points.push(pt);
     drawCanvas(strokes, active);
   };
 
   const finishActiveStroke = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pointerId = event.pointerId ?? 0;
+    if (activePointerIdRef.current === null || pointerId !== activePointerIdRef.current) {
+      return;
+    }
     const active = activeStrokeRef.current;
-    if (!active) return;
     activeStrokeRef.current = null;
+    activePointerIdRef.current = null;
     try {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      event.currentTarget.releasePointerCapture?.(pointerId);
     } catch {
       // Ignore when pointer capture was not active.
     }
-    if (active.points.length === 0) return;
+    if (!active || active.points.length === 0) return;
 
     setUndoStack((prev) => [...prev, strokes]);
     setRedoStack([]);
@@ -360,14 +368,39 @@ export function SketchCanvasModal({
     });
   };
 
+  const handlePointerCancel = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pointerId = event.pointerId ?? 0;
+    if (activePointerIdRef.current === null || pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    activeStrokeRef.current = null;
+    activePointerIdRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture?.(pointerId);
+    } catch {
+      // Ignore when pointer capture was not active.
+    }
+    drawCanvas(strokes, null);
+  };
+
+  const canUndo = undoStack.length > 0 || strokes.length > 0;
+
   const handleUndo = () => {
-    if (undoStack.length === 0) return;
-    const previous = undoStack[undoStack.length - 1];
-    if (!previous) return;
-    setUndoStack((prev) => prev.slice(0, -1));
-    setRedoStack((prev) => [...prev, strokes]);
-    setStrokes(previous);
-    setErrorMessage(null);
+    if (undoStack.length > 0) {
+      const previous = undoStack[undoStack.length - 1];
+      if (!previous) return;
+      setUndoStack((prev) => prev.slice(0, -1));
+      setRedoStack((prev) => [...prev, strokes]);
+      setStrokes(previous);
+      setErrorMessage(null);
+      return;
+    }
+    if (strokes.length > 0) {
+      // Allow undoing pre-existing saved strokes when editing an existing drawing
+      setRedoStack((prev) => [...prev, strokes]);
+      setStrokes((prev) => prev.slice(0, -1));
+      setErrorMessage(null);
+    }
   };
 
   const handleRedo = () => {
@@ -403,12 +436,21 @@ export function SketchCanvasModal({
       setErrorMessage("Draw at least one stroke before saving.");
       return;
     }
-    if (encoded.length > SketchStrokeCodec.MAX_ENCODED_LENGTH) {
-      setErrorMessage("This drawing is too detailed to save. Undo a few strokes and try again.");
+    const decodedCount = SketchStrokeCodec.decode(encoded).length;
+    const nonEmptyCount = strokes.filter((s) => s.points.length > 0).length;
+    if (encoded.length > SketchStrokeCodec.MAX_ENCODED_LENGTH || decodedCount < nonEmptyCount) {
+      setErrorMessage(
+        "This drawing is too detailed to save without losing strokes. Undo a few strokes and try again."
+      );
       return;
     }
 
-    const trimmedLabel = label.trim().slice(0, MAX_LABEL_LENGTH) || DEFAULT_DRAWING_LABEL;
+    const rawTrimmed = label.trim() || DEFAULT_DRAWING_LABEL;
+    const labelWithCopy =
+      asCopy && editingIcon && rawTrimmed.toLowerCase() === editingIcon.label.trim().toLowerCase()
+        ? `${rawTrimmed.slice(0, MAX_LABEL_LENGTH - 7).trim()} (Copy)`
+        : rawTrimmed;
+    const trimmedLabel = labelWithCopy.slice(0, MAX_LABEL_LENGTH) || DEFAULT_DRAWING_LABEL;
     const preserveId = !asCopy && editingIcon !== null;
     const iconToSave: CustomSketchIcon = {
       id: preserveId ? editingIcon.id : createSketchUuid(),
@@ -502,7 +544,7 @@ export function SketchCanvasModal({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishActiveStroke}
-          onPointerCancel={finishActiveStroke}
+          onPointerCancel={handlePointerCancel}
         />
       </div>
 
@@ -521,7 +563,7 @@ export function SketchCanvasModal({
           type="button"
           className="secondary-button"
           onClick={handleUndo}
-          disabled={undoStack.length === 0 || isSaving}
+          disabled={!canUndo || isSaving}
         >
           Undo
         </button>
@@ -572,8 +614,8 @@ export function SketchCanvasModal({
                 : {
                     backgroundColor:
                       swatch.key === "ink"
-                        ? "var(--color-ink)"
-                        : (SKETCH_COLOR_HEX[swatch.key] ?? "#2D2926")
+                        ? SKETCH_INK_HEX
+                        : (SKETCH_COLOR_HEX[swatch.key] ?? SKETCH_INK_HEX)
                   };
             return (
               <button

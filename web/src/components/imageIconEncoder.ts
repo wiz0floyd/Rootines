@@ -11,11 +11,17 @@ const JPEG_FALLBACK_BG = "#FFFDF7";
 
 function deriveFriendlyLabel(rawName: string): string {
   const withoutExtension = rawName.trim().replace(/\.[^./\\]+$/, "");
-  const cleaned = withoutExtension
+  const withoutCameraPrefix = withoutExtension.replace(
+    /^(?:IMG|PXL|DSC|MVIMG|Screenshot)[_-]+/i,
+    ""
+  );
+  const cleaned = withoutCameraPrefix
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (cleaned.length === 0) return "Custom Photo";
+  if (cleaned.length === 0 || /^\d{6,}$/.test(cleaned.replace(/\s+/g, ""))) {
+    return "Custom Photo";
+  }
   return cleaned.slice(0, 30).trim();
 }
 

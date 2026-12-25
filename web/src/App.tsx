@@ -80,10 +80,12 @@ function RootinesAppContent() {
     isReady,
     householdId,
     authUser,
+    children,
     customIcons,
     selectedChild,
     deviceId,
     serverClockOffsetMillis,
+    serverClockCalibrated,
     parentSettings,
     publishLiveSession,
     saveCustomIcon
@@ -126,15 +128,29 @@ function RootinesAppContent() {
 
   const hasActiveTimerRef = useRef(false);
   hasActiveTimerRef.current = activeTimerState !== null;
+  const requireParentGateRef = useRef(parentSettings.requireParentGate);
+  requireParentGateRef.current = parentSettings.requireParentGate;
+  const parentGateUnlockedRef = useRef(false);
 
-  // Return cleanly to Home on browser Back from Drawing Space or Parents Corner.
+  // Return cleanly to Home on browser Back; re-enforce Parent Gate on browser Forward to Parents Corner.
   useEffect(() => {
     if (typeof window === "undefined") return;
     replaceAppViewHistory("home");
     const handlePopState = (event: PopStateEvent) => {
       const targetView = (event.state as { rootinesView?: AppView } | null)?.rootinesView;
-      if (targetView === "drawing" || targetView === "parents") {
-        setView(targetView);
+      if (targetView === "parents") {
+        if (requireParentGateRef.current && !parentGateUnlockedRef.current) {
+          replaceAppViewHistory("home");
+          setView("home");
+          setShowParentGate(true);
+          return;
+        }
+        setView("parents");
+        return;
+      }
+      parentGateUnlockedRef.current = false;
+      if (targetView === "drawing") {
+        setView("drawing");
         return;
       }
       if (targetView === "timer" && hasActiveTimerRef.current) {
@@ -150,18 +166,51 @@ function RootinesAppContent() {
     };
   }, []);
 
-  // Restore an interrupted foreground timer from the IndexedDB Local Vault on reopen.
+  // Unlock Web Audio on the user's first pointer gesture anywhere in the app (mobile Safari/Chrome).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleFirstGesture = () => {
+      void unlockAudioContext();
+    };
+    window.addEventListener("pointerdown", handleFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstGesture);
+    };
+  }, []);
+
+  // Restore an interrupted foreground timer (or Celebration screen) from IndexedDB on reopen,
+  // expiring abandoned sessions older than 18 hours and suppressing stale overtime chimes.
   useEffect(() => {
     if (!isReady || timerHydrated) return;
     let cancelled = false;
+    const MAX_TIMER_AGE_MS = 18 * 60 * 60 * 1000;
     void (async () => {
       try {
         const saved = await vault.loadActiveTimerState<ActiveTimerState>();
         if (cancelled) return;
-        if (saved && saved.status !== "finished" && saved.routineSnapshot?.segments?.length > 0) {
-          const reconciled =
-            saved.status === "running" ? tickActiveTimer(saved, Date.now()) : saved;
+        if (saved && saved.routineSnapshot?.segments?.length > 0) {
+          const now = Date.now();
+          const ageMs =
+            saved.routineStartEpochMillis > 0 ? now - saved.routineStartEpochMillis : 0;
+          if (ageMs > MAX_TIMER_AGE_MS) {
+            await vault.saveActiveTimerState(null);
+            return;
+          }
+          let reconciled =
+            saved.status === "running" ? tickActiveTimer(saved, now) : saved;
+          const activeSeg = reconciled.routineSnapshot.segments[reconciled.currentSegmentIndex];
+          if (
+            activeSeg &&
+            reconciled.overtimeMillisInSegment > 0 &&
+            reconciled.overtimeCuePlayedForSegmentId !== activeSeg.segmentId
+          ) {
+            reconciled = {
+              ...reconciled,
+              overtimeCuePlayedForSegmentId: activeSeg.segmentId
+            };
+          }
           setActiveTimerState(reconciled);
+          pushAppViewHistory("timer");
           setView("timer");
         }
       } catch {
@@ -193,18 +242,31 @@ function RootinesAppContent() {
     }
   }, [deferredInstallPrompt]);
 
-  const handleTimerStateChange = useCallback((next: ActiveTimerState) => {
-    setActiveTimerState(next);
-    void vault.saveActiveTimerState(next);
-  }, []);
+  const handleTimerStateChange = useCallback(
+    (next: ActiveTimerState, persistToVault: boolean = true) => {
+      setActiveTimerState(next);
+      if (persistToVault) {
+        void vault.saveActiveTimerState(next);
+      }
+    },
+    []
+  );
 
   const handleStartRoutine = useCallback(
-    (routine: Routine) => {
+    (routine: Routine, overrideTargetEpochMillis?: number | null) => {
       // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
       void unlockAudioContext();
       const now = Date.now();
-      const childId = selectedChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
-      const childName = selectedChild?.name ?? "Kiddo";
+      const targetChild =
+        routine.assignedChildIds.length > 0 &&
+        (!selectedChild || !routine.assignedChildIds.includes(selectedChild.id))
+          ? (children.find((c) => c.id === routine.assignedChildIds[0]) ??
+              selectedChild ??
+              children[0] ??
+              null)
+          : (selectedChild ?? children[0] ?? null);
+      const childId = targetChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
+      const childName = targetChild?.name ?? "Kiddo";
       const next = startRoutineRun({
         routine,
         childId,
@@ -212,11 +274,12 @@ function RootinesAppContent() {
         deviceId,
         updatedByName: authUser?.displayName ?? "Parent",
         nowEpochMillis: now,
-        serverClockOffsetMillis
+        serverClockOffsetMillis,
+        overrideTargetEpochMillis
       });
       setActiveTimerState(next);
       void vault.saveActiveTimerState(next);
-      void publishLiveSession(toLiveRoutineSession(next, now));
+      void publishLiveSession(toLiveRoutineSession(next, now, serverClockCalibrated));
       const firstSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
       if (firstSeg) {
         void playCue(firstSeg.soundCue, {
@@ -224,14 +287,17 @@ function RootinesAppContent() {
           enabled: parentSettings.chimesEnabled
         });
       }
+      pushAppViewHistory("timer");
       setView("timer");
     },
     [
       authUser?.displayName,
+      children,
       deviceId,
       parentSettings.chimesEnabled,
       publishLiveSession,
       selectedChild,
+      serverClockCalibrated,
       serverClockOffsetMillis,
       tokens.isChristmas
     ]
@@ -249,12 +315,19 @@ function RootinesAppContent() {
       );
       setActiveTimerState(adopted);
       void vault.saveActiveTimerState(adopted);
+      pushAppViewHistory("timer");
       setView("timer");
     },
     [deviceId, serverClockOffsetMillis]
   );
 
+  const handleMinimizeTimerToHome = useCallback(() => {
+    setView("home");
+    replaceAppViewHistory("home");
+  }, []);
+
   const handleExitTimerToHome = useCallback(() => {
+    parentGateUnlockedRef.current = false;
     setActiveTimerState(null);
     void vault.saveActiveTimerState(null);
     setView("home");
@@ -265,12 +338,14 @@ function RootinesAppContent() {
     if (parentSettings.requireParentGate) {
       setShowParentGate(true);
     } else {
+      parentGateUnlockedRef.current = true;
       pushAppViewHistory("parents");
       setView("parents");
     }
   }, [parentSettings.requireParentGate]);
 
   const handleParentGatePassed = useCallback(() => {
+    parentGateUnlockedRef.current = true;
     setShowParentGate(false);
     pushAppViewHistory("parents");
     setView("parents");
@@ -308,14 +383,24 @@ function RootinesAppContent() {
           {isHome ? (
             <h1 className="app-title">{APP_IDENTITY.appName}</h1>
           ) : (
-            <span className="app-title" aria-label={APP_IDENTITY.appName}>
-              {APP_IDENTITY.appName}
-            </span>
+            <span className="app-title">{APP_IDENTITY.appName}</span>
           )}
-          <span className="status-pill" aria-label={`Active theme: ${tokens.label}`}>
-            <span aria-hidden="true">✓</span>
-            <span>{tokens.label}</span>
-          </span>
+          <div className="action-row">
+            <span className="status-pill">
+              <span aria-hidden="true">✓</span>
+              <span>{tokens.label}</span>
+            </span>
+            <button
+              type="button"
+              className="choice-pill"
+              aria-pressed={tokens.isDark}
+              aria-label={tokens.isDark ? "Daylight mode" : "Bedtime mode"}
+              onClick={toggleDark}
+            >
+              <span aria-hidden="true">{tokens.isDark ? "☀️" : "🌙"}</span>
+              <span>{tokens.isDark ? "Daylight" : "Bedtime"}</span>
+            </button>
+          </div>
         </div>
         {isHome && <p className="app-tagline">{APP_IDENTITY.tagline}</p>}
       </header>
@@ -333,6 +418,7 @@ function RootinesAppContent() {
             isChristmas={tokens.isChristmas}
             onStateChange={handleTimerStateChange}
             onExitToHome={handleExitTimerToHome}
+            onMinimizeToHome={handleMinimizeTimerToHome}
           />
         ) : view === "drawing" ? (
           <DrawingSpaceScreen
@@ -353,6 +439,7 @@ function RootinesAppContent() {
             onToggleDark={toggleDark}
             onToggleChristmas={toggleChristmas}
             onBack={() => {
+              parentGateUnlockedRef.current = false;
               setView("home");
               replaceAppViewHistory("home");
             }}

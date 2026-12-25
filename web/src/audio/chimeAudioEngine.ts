@@ -2,10 +2,14 @@ export type SoundCueKey =
   | "chime"
   | "bubbles"
   | "twinkle"
+  | "lullaby"
   | "fanfare"
   | "starPop"
+  | "warning30s"
   | "overtime"
-  | "celebration";
+  | "celebration"
+  | "celebrationLate"
+  | "sleighBellPreview";
 
 export interface SoundCueOption {
   readonly key: SoundCueKey;
@@ -16,6 +20,7 @@ export const SOUND_CUE_OPTIONS: readonly SoundCueOption[] = [
   { key: "chime", label: "Marimba Chime" },
   { key: "bubbles", label: "Happy Bubbles" },
   { key: "twinkle", label: "Star Twinkle" },
+  { key: "lullaby", label: "Bedtime Lullaby" },
   { key: "fanfare", label: "Sunny Fanfare" }
 ] as const;
 
@@ -38,6 +43,7 @@ interface AudioBufferSourceNodeLike {
   buffer: AudioBufferLike | null;
   connect(destination: unknown): void;
   start(when?: number): void;
+  stop?(when?: number): void;
 }
 
 interface AudioContextLike {
@@ -51,6 +57,7 @@ interface AudioContextLike {
 type AudioContextCtor = new () => AudioContextLike;
 
 let cachedAudioContext: AudioContextLike | null = null;
+let activeSourceNode: AudioBufferSourceNodeLike | null = null;
 
 function getAudioContextConstructor(): AudioContextCtor | null {
   const scope = globalThis as {
@@ -176,6 +183,26 @@ function buildCueNotes(cue: string, isChristmas: boolean): SynthNote[] {
       ];
     }
 
+    case "warning30s":
+      return [
+        { frequencyHz: 659.25, startMs: 0, durationMs: 160, gain: 0.34 },
+        { frequencyHz: 783.99, startMs: 130, durationMs: 220, gain: 0.34 }
+      ];
+
+    case "celebrationLate":
+      return [
+        { frequencyHz: 440.0, startMs: 0, durationMs: 200, gain: 0.38 },
+        { frequencyHz: 523.25, startMs: 150, durationMs: 220, gain: 0.4 },
+        { frequencyHz: 659.25, startMs: 310, durationMs: 420, gain: 0.42 }
+      ];
+
+    case "sleighBellPreview":
+      return [
+        { frequencyHz: 2349.32, startMs: 0, durationMs: 140, gain: 0.18, isSleighBell: true },
+        { frequencyHz: 2637.02, startMs: 110, durationMs: 150, gain: 0.2, isSleighBell: true },
+        { frequencyHz: 3135.96, startMs: 220, durationMs: 240, gain: 0.2, isSleighBell: true }
+      ];
+
     case "lullaby":
       // Bedtime bells stay intentionally serene without sleigh-bell overtones.
       return [
@@ -280,6 +307,15 @@ export async function playCue(
     const unlocked = await unlockAudioContext();
     if (!unlocked || !cachedAudioContext) return false;
 
+    if (activeSourceNode) {
+      try {
+        activeSourceNode.stop?.(0);
+      } catch {
+        // Ignore already-stopped source node
+      }
+      activeSourceNode = null;
+    }
+
     const pcm = synthesizeCuePcm(cue, options?.isChristmas ?? false);
     const buffer = cachedAudioContext.createBuffer(1, pcm.length, SAMPLE_RATE);
     buffer.getChannelData(0).set(pcm);
@@ -287,6 +323,7 @@ export async function playCue(
     const source = cachedAudioContext.createBufferSource();
     source.buffer = buffer;
     source.connect(cachedAudioContext.destination);
+    activeSourceNode = source;
     source.start(0);
     return true;
   } catch {
@@ -295,5 +332,6 @@ export async function playCue(
 }
 
 export function resetAudioContextForTests(): void {
+  activeSourceNode = null;
   cachedAudioContext = null;
 }

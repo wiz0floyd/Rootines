@@ -620,11 +620,21 @@ export const NonDestructiveSyncMerger = {
 
   mergeLocalModeBundle(
     localVault: CloudVaultSnapshot,
-    localBundle: RoutineBackupBundle
+    localBundle: RoutineBackupBundle,
+    options?: {
+      reviveTombstones?: boolean;
+      preferImportedMetadata?: boolean;
+    }
   ): CloudVaultSnapshot {
+    const reviveTombstones = options?.reviveTombstones ?? false;
+    const preferImportedMetadata = options?.preferImportedMetadata ?? false;
+
     const nextPendingChildren = new Set(localVault.pendingChildUpserts);
     const nextPendingRoutines = new Set(localVault.pendingRoutineUpserts);
     const nextPendingIcons = new Set(localVault.pendingIconUpserts);
+    const nextTombstones = reviveTombstones
+      ? { ...localVault.tombstones }
+      : localVault.tombstones;
 
     const childMap = new Map(localVault.children.map((c) => [c.id, c]));
     const hasRealVaultChildren = localVault.children.some(
@@ -633,7 +643,10 @@ export const NonDestructiveSyncMerger = {
     for (const localChild of localBundle.children) {
       if (localChild.id.trim().length === 0) continue;
       const key = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_CHILD, localChild.id);
-      if (key in localVault.tombstones) continue;
+      if (key in nextTombstones) {
+        if (!reviveTombstones) continue;
+        delete nextTombstones[key];
+      }
       if (BackupMergePlanner.isUntouchedDefaultChild(localChild) && hasRealVaultChildren) continue;
 
       const existing = childMap.get(localChild.id);
@@ -641,12 +654,15 @@ export const NonDestructiveSyncMerger = {
         childMap.set(localChild.id, localChild);
         nextPendingChildren.add(localChild.id);
       } else {
+        const useImportedMeta =
+          preferImportedMetadata ||
+          (BackupMergePlanner.isUntouchedDefaultChild(existing) &&
+            !BackupMergePlanner.isUntouchedDefaultChild(localChild));
         const { merged, cloudNeedsProgressUpdate } =
           NonDestructiveSyncMerger.mergeChildProgressMonotonically(
             localChild,
             existing,
-            BackupMergePlanner.isUntouchedDefaultChild(existing) &&
-              !BackupMergePlanner.isUntouchedDefaultChild(localChild)
+            useImportedMeta
           );
         childMap.set(localChild.id, merged);
         if (cloudNeedsProgressUpdate || childChanged(merged, existing)) {
@@ -665,7 +681,10 @@ export const NonDestructiveSyncMerger = {
         continue;
       }
       const key = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, localRoutine.id);
-      if (key in localVault.tombstones) continue;
+      if (key in nextTombstones) {
+        if (!reviveTombstones) continue;
+        delete nextTombstones[key];
+      }
 
       const existing = routineMap.get(localRoutine.id);
       if (!existing) {
@@ -676,10 +695,10 @@ export const NonDestructiveSyncMerger = {
           NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(
             localRoutine,
             existing,
-            false
+            preferImportedMetadata
           );
         routineMap.set(localRoutine.id, merged);
-        if (cloudNeedsProgressUpdate) {
+        if (cloudNeedsProgressUpdate || preferImportedMetadata) {
           nextPendingRoutines.add(localRoutine.id);
         }
       }
@@ -689,8 +708,21 @@ export const NonDestructiveSyncMerger = {
     for (const localIcon of localBundle.customIcons) {
       if (localIcon.id.trim().length === 0 || !hasValidIconPayload(localIcon)) continue;
       const key = CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, localIcon.id);
-      if (key in localVault.tombstones) continue;
-      if (!iconMap.has(localIcon.id)) {
+      if (key in nextTombstones) {
+        if (!reviveTombstones) continue;
+        delete nextTombstones[key];
+      }
+      const existingIcon = iconMap.get(localIcon.id);
+      if (!existingIcon) {
+        iconMap.set(localIcon.id, localIcon);
+        nextPendingIcons.add(localIcon.id);
+      } else if (
+        preferImportedMetadata &&
+        (existingIcon.label !== localIcon.label ||
+          existingIcon.strokesData !== localIcon.strokesData ||
+          existingIcon.iconType !== localIcon.iconType ||
+          existingIcon.storagePath !== localIcon.storagePath)
+      ) {
         iconMap.set(localIcon.id, localIcon);
         nextPendingIcons.add(localIcon.id);
       }
@@ -701,6 +733,7 @@ export const NonDestructiveSyncMerger = {
       children: sortChildren(Array.from(childMap.values())),
       routines: sortRoutines(Array.from(routineMap.values())),
       customIcons: Array.from(iconMap.values()),
+      tombstones: nextTombstones,
       pendingChildUpserts: nextPendingChildren,
       pendingRoutineUpserts: nextPendingRoutines,
       pendingIconUpserts: nextPendingIcons

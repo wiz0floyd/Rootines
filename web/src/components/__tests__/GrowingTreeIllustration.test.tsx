@@ -75,9 +75,20 @@ describe("GrowingTreeIllustration", () => {
     render(<GrowingTreeIllustration onTimeCompletions={12} isChristmas={true} />);
     const svg = screen.getByRole("img");
     expect(svg.innerHTML).toContain("var(--color-primary-fill)");
-    expect(svg.innerHTML).toContain("var(--color-accent-icon)");
+    expect(svg.innerHTML).toContain("var(--color-tree-bark)");
+    expect(svg.innerHTML).toContain("var(--color-tree-star)");
     expect(svg.innerHTML).toContain("var(--color-paper-warm)");
     expect(svg.innerHTML).toContain("var(--color-card)");
     expect(svg.innerHTML).toContain("var(--color-ink)");
+  });
+
+  it("uses a div wrapper (valid inside button) and widens the star pill for 4-digit counts", () => {
+    const { container } = render(<GrowingTreeIllustration onTimeCompletions={1234} />);
+    expect(container.querySelector("figure")).toBeNull();
+    expect(container.querySelector("div.growing-tree-figure")).not.toBeNull();
+    const badge = container.querySelector("[data-testid='tree-star-badge']");
+    expect(badge).toHaveTextContent("1234");
+    const badgeRect = badge?.querySelector("rect");
+    expect(badgeRect).toHaveAttribute("width", "72");
   });
 });

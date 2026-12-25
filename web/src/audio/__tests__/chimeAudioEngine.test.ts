@@ -220,4 +220,66 @@ describe("chimeAudioEngine", () => {
     await expect(unlockAudioContext()).resolves.toBe(false);
     await expect(playCue("bubbles")).resolves.toBe(false);
   });
+
+  it("exposes lullaby in SOUND_CUE_OPTIONS and synthesizes warning30s, celebrationLate, and sleighBellPreview", () => {
+    const keys = SOUND_CUE_OPTIONS.map((opt) => opt.key);
+    expect(keys).toContain("lullaby");
+
+    const extraCues: readonly SoundCueKey[] = [
+      "warning30s",
+      "celebrationLate",
+      "sleighBellPreview"
+    ];
+    for (const cue of extraCues) {
+      const pcm = synthesizeCuePcm(cue, false);
+      expect(pcm.length).toBeGreaterThan(SAMPLE_RATE * 0.2);
+      expect(rms(pcm)).toBeGreaterThan(0.01);
+    }
+    expect(
+      samplesEqual(synthesizeCuePcm("celebration", false), synthesizeCuePcm("celebrationLate", false))
+    ).toBe(false);
+  });
+
+  it("stops prior overlapping BufferSource before starting a new cue", async () => {
+    const stopSpies: Array<ReturnType<typeof vi.fn>> = [];
+
+    class OverlapAudioContext {
+      state = "running";
+      sampleRate = 44100;
+      destination = { id: "dest" };
+      resume = vi.fn().mockResolvedValue(undefined);
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const channelData = new Float32Array(length);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData,
+          copyToChannel: (src: Float32Array) => {
+            channelData.set(src);
+          }
+        };
+      }
+      createBufferSource() {
+        const stop = vi.fn();
+        stopSpies.push(stop);
+        return {
+          buffer: null as unknown,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop,
+          onended: null as (() => void) | null
+        };
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = OverlapAudioContext;
+
+    await playCue("chime");
+    await playCue("fanfare");
+
+    expect(stopSpies).toHaveLength(2);
+    expect(stopSpies[0]).toHaveBeenCalledTimes(1);
+    expect(stopSpies[1]).not.toHaveBeenCalled();
+  });
 });
