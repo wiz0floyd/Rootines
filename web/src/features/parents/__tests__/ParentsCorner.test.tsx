@@ -5,6 +5,8 @@ import {
   ALL_THEME_KEYS,
   ParentGateChallenge,
   RoutineBackupCodec,
+  StarAdjustmentCodec,
+  StarAdjustmentReason,
   THEME_TOKENS,
   type ChildProfile,
   type CloudVaultSnapshot,
@@ -413,9 +415,11 @@ describe("ParentsCornerScreen", () => {
     await user.click(screen.getByRole("button", { name: /^apply$/i }));
     expect(screen.getByText(/12 ★ earned · 12 runs/i)).toBeInTheDocument();
 
-    // Reset Tree inline confirmation
+    // Reset Tree inline confirmation has alertdialog + aria-labelledby (#19)
     await user.click(screen.getByRole("button", { name: /reset tree to 0/i }));
-    await user.click(screen.getByRole("button", { name: /confirm reset/i }));
+    const resetDialog = screen.getByRole("alertdialog", { name: /reset maya's growing tree/i });
+    expect(resetDialog).toHaveAttribute("aria-labelledby");
+    await user.click(within(resetDialog).getByRole("button", { name: /confirm reset/i }));
 
     await waitFor(async () => {
       const snap = await vaultInstance.loadVaultSnapshot();
@@ -473,9 +477,11 @@ describe("ParentsCornerScreen", () => {
       expect(screen.getByRole("button", { name: "Edit Norah" })).toBeInTheDocument();
     });
 
-    // Delete Norah with confirmation
+    // Delete Norah with confirmation (alertdialog + aria-labelledby, #19)
     await user.click(screen.getByRole("button", { name: "Delete Norah" }));
-    await user.click(screen.getByRole("button", { name: /confirm delete/i }));
+    const deleteDialog = screen.getByRole("alertdialog", { name: /delete norah's profile/i });
+    expect(deleteDialog).toHaveAttribute("aria-labelledby");
+    await user.click(within(deleteDialog).getByRole("button", { name: /confirm delete/i }));
 
     await waitFor(async () => {
       const snap = await vaultInstance.loadVaultSnapshot();
@@ -531,11 +537,9 @@ describe("ParentsCornerScreen", () => {
       expect(settings.chimesEnabled).toBe(false);
     });
 
-    await user.click(screen.getByRole("switch", { name: /bedtime dark/i }));
-    expect(onToggleDark).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole("switch", { name: /christmas storybook/i }));
-    expect(onToggleChristmas).toHaveBeenCalledTimes(1);
+    // Redundant theme switches removed (#19); 4-theme Color Theme picker handles all themes
+    expect(screen.queryByRole("switch", { name: /bedtime dark/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /christmas storybook/i })).not.toBeInTheDocument();
 
     const themeGroup = screen.getByRole("group", { name: /color theme choices/i });
     for (const key of ALL_THEME_KEYS) {
@@ -644,7 +648,13 @@ describe("ParentsCornerScreen", () => {
     });
 
     await user.click(screen.getByRole("button", { name: /delete account & cloud data/i }));
-    await user.click(screen.getByRole("button", { name: /confirm delete account/i }));
+    const deleteAccountDialog = screen.getByRole("alertdialog", {
+      name: /permanently delete your account/i
+    });
+    expect(deleteAccountDialog).toHaveAttribute("aria-labelledby");
+    await user.click(
+      within(deleteAccountDialog).getByRole("button", { name: /confirm delete account/i })
+    );
     await waitFor(() => {
       expect(adapterIn.deleteMyAccountData).toHaveBeenCalledTimes(1);
     });
@@ -925,6 +935,91 @@ describe("ParentsCornerScreen", () => {
     const alertDialog2 = await screen.findByRole("alertdialog");
     await user.click(within(alertDialog2).getByRole("button", { name: /confirm leave|leave household/i }));
     await waitFor(() => expect(leaveHousehold).toHaveBeenCalledWith("hh_test_1"));
+  });
+
+  it("collapses Recent Adjustments to latest 3 items with Show all / Show fewer, removes redundant quick avatar grids, hides file inputs from AT, and shows tree progress sliver (#19, #21)", async () => {
+    const user = userEvent.setup();
+    const vaultInstance = new IndexedDbVault(`test_declutter_${Math.random()}`);
+    const historyEntries = [5, 4, 3, 2, 1].map((stars, index) =>
+      StarAdjustmentCodec.encode({
+        timestampEpochMillis: 1_700_000_000_000 + (5 - index) * 60_000,
+        deltaStars: 1,
+        resultingStars: stars,
+        reasonKey: StarAdjustmentReason.BONUS_EFFORT,
+        actorName: "Parent"
+      })
+    );
+
+    await seedVault(vaultInstance, [
+      {
+        id: "child_zero",
+        householdId: "local_household",
+        name: "Zero",
+        avatarIconKey: "star",
+        colorKey: "mint",
+        sortOrder: 0,
+        onTimeCompletions: 0,
+        totalCompletions: 0,
+        progressRevision: 0,
+        starAdjustmentHistory: historyEntries
+      },
+      {
+        id: "child_stage",
+        householdId: "local_household",
+        name: "Sprout",
+        avatarIconKey: "sun",
+        colorKey: "sky",
+        sortOrder: 1,
+        onTimeCompletions: 3,
+        totalCompletions: 3,
+        progressRevision: 0,
+        starAdjustmentHistory: []
+      }
+    ]);
+
+    const { container } = renderParentsCorner({ vaultInstance });
+    await screen.findByRole("heading", { level: 1, name: "Parents Corner" });
+
+    // Recent Adjustments collapses to 3 items by default with Show all (5) / Show fewer toggle (#19)
+    const historySection = screen.getByRole("heading", { name: /recent adjustments/i }).closest("section")!;
+    expect(within(historySection).getAllByRole("listitem")).toHaveLength(3);
+    const toggleBtn = within(historySection).getByRole("button", { name: "Show all (5)" });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggleBtn);
+    expect(within(historySection).getAllByRole("listitem")).toHaveLength(5);
+    const fewerBtn = within(historySection).getByRole("button", { name: "Show fewer" });
+    expect(fewerBtn).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(fewerBtn);
+    expect(within(historySection).getAllByRole("listitem")).toHaveLength(3);
+
+    // Tree progress bar shows 4% sliver at 0 stars and 8% sliver at stage boundary (>0 stars, 0% progress) (#21)
+    const zeroProgress = screen.getByRole("progressbar", { name: /progress to next tree stage for zero/i });
+    const zeroFill = zeroProgress.querySelector(".tree-progress-fill") as HTMLElement;
+    expect(zeroFill.style.width).toBe("4%");
+
+    await user.click(screen.getByRole("button", { name: /Sprout.*3 ★/i }));
+    const sproutProgress = screen.getByRole("progressbar", { name: /progress to next tree stage for sprout/i });
+    const sproutFill = sproutProgress.querySelector(".tree-progress-fill") as HTMLElement;
+    expect(sproutFill.style.width).toBe("8%");
+
+    // Redundant 10-icon quick avatar grids are removed in Add Child and Edit Child forms (#19)
+    await user.click(screen.getByRole("button", { name: /\+ add child/i }));
+    expect(screen.getByRole("button", { name: /choose avatar icon/i })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /new child avatar/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit Zero" }));
+    expect(screen.getByRole("button", { name: /choose avatar icon/i })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /avatar for zero/i })).not.toBeInTheDocument();
+
+    // Hidden file inputs have aria-hidden="true" and tabIndex={-1} (#21)
+    const backupInput = container.querySelector('input[data-testid="backup-file-input"]') as HTMLInputElement;
+    const iconsInput = container.querySelector('input[data-testid="icons-file-input"]') as HTMLInputElement;
+    expect(backupInput).toHaveAttribute("aria-hidden", "true");
+    expect(backupInput).toHaveAttribute("tabindex", "-1");
+    expect(iconsInput).toHaveAttribute("aria-hidden", "true");
+    expect(iconsInput).toHaveAttribute("tabindex", "-1");
   });
 });
 

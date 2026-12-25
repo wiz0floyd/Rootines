@@ -107,6 +107,9 @@ export function DrawingSpaceScreen({
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
+  const [dockStatic, setDockStatic] = useState(false);
 
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -125,6 +128,41 @@ export function DrawingSpaceScreen({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+
+  // Un-stick the bottom creation dock when root font scale or stacked height exceeds 20% of the viewport (#20).
+  useEffect(() => {
+    if (customIcons.length === 0 || typeof window === "undefined") {
+      setDockStatic(false);
+      return;
+    }
+
+    const evaluateDockSticky = () => {
+      const rootEl = document.documentElement;
+      const inlineFontSize = rootEl.style.fontSize.trim();
+      const computedFontPx = Number.parseFloat(window.getComputedStyle(rootEl).fontSize) || 16;
+      const scaledByPercent =
+        inlineFontSize.endsWith("%") && Number.parseFloat(inlineFontSize) >= 150;
+      const scaledByPx = computedFontPx >= 24;
+      const viewportHeight = window.innerHeight || 800;
+      const dockHeight = dockRef.current?.getBoundingClientRect().height ?? 0;
+      const exceedsViewportShare = dockHeight > 0 && dockHeight > viewportHeight * 0.2;
+      setDockStatic(scaledByPercent || scaledByPx || viewportHeight <= 700 || exceedsViewportShare);
+    };
+
+    evaluateDockSticky();
+    window.addEventListener("resize", evaluateDockSticky);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (dockRef.current && typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(evaluateDockSticky);
+      resizeObserver.observe(dockRef.current);
+    }
+
+    return () => {
+      window.removeEventListener("resize", evaluateDockSticky);
+      resizeObserver?.disconnect();
+    };
+  }, [customIcons.length]);
 
   // Auto-open sketch canvas when launched with an existing vector icon ID (AC-DS8).
   useEffect(() => {
@@ -673,7 +711,12 @@ export function DrawingSpaceScreen({
 
           {/* Paired bottom creation dock — rendered only when gallery has >= 1 icon (AC-DS9) */}
           <div
-            className="drawing-dock drawing-pair-actions"
+            ref={dockRef}
+            className={
+              dockStatic
+                ? "drawing-dock drawing-dock--static drawing-pair-actions"
+                : "drawing-dock drawing-pair-actions"
+            }
             data-testid="drawing-creation-dock"
           >
             <button

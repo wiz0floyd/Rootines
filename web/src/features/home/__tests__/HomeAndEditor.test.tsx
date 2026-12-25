@@ -339,7 +339,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(await within(dailySection).findByText("Active now")).toBeInTheDocument();
   });
 
-  it("AC-P1HOME3: reorders daily routines with accessible Move buttons while preserving one-time routines after daily routines", async () => {
+  it("AC-P1HOME3 & #18: gates daily routine reorder controls behind a Reorder mode toggle and preserves one-time routines after daily routines", async () => {
     const user = userEvent.setup();
     const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
     const bedtime = DefaultRoutines.bedtimeRoutine("local_household", "local_user");
@@ -358,7 +358,17 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       </StoreWrapper>
     );
 
-    const moveDownMorning = await screen.findByRole("button", {
+    const reorderToggle = await screen.findByRole("button", { name: /^Reorder$/i });
+    expect(reorderToggle).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.queryByRole("button", { name: "Move Morning Preschool down" })
+    ).not.toBeInTheDocument();
+
+    await user.click(reorderToggle);
+    const doneReorderingBtn = screen.getByRole("button", { name: /^Done Reordering$/i });
+    expect(doneReorderingBtn).toHaveAttribute("aria-pressed", "true");
+
+    const moveDownMorning = screen.getByRole("button", {
       name: "Move Morning Preschool down"
     });
     await user.click(moveDownMorning);
@@ -371,6 +381,15 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
         "onetime_zoo"
       ]);
     });
+
+    await user.click(doneReorderingBtn);
+    expect(screen.getByRole("button", { name: /^Reorder$/i })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+    expect(
+      screen.queryByRole("button", { name: "Move Morning Preschool down" })
+    ).not.toBeInTheDocument();
   });
 
   it("AC-P1HOME4 & AC-P1HOME5: creates a routine with Target Finish Time, Weekdays preset, full-day aria-labels, reminder preview, and counted flexible step", async () => {
@@ -432,8 +451,20 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       "false"
     );
 
-    // Single step cannot be removed
+    // Single step cannot be removed and enforces 40-char maxLength aligned with save truncation (#17)
     expect(within(editor).getByRole("button", { name: /Remove First Step/i })).toBeDisabled();
+    const stepTitleInput = within(editor).getByLabelText("Step Title");
+    expect(stepTitleInput).toHaveAttribute("maxLength", "40");
+
+    // Per-step secondary controls start collapsed behind More options (#17)
+    expect(within(editor).queryByRole("button", { name: /Preview Chime/i })).not.toBeInTheDocument();
+    expect(within(editor).queryByRole("switch", { name: /Flexible Step/i })).not.toBeInTheDocument();
+    const moreOptionsBtn = within(editor).getByRole("button", { name: /More options/i });
+    expect(moreOptionsBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(moreOptionsBtn);
+    expect(
+      within(editor).getByRole("button", { name: /Hide options/i })
+    ).toHaveAttribute("aria-expanded", "true");
 
     // Preview Chime plays cue through audio engine
     const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
@@ -452,6 +483,10 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(
       within(editor).getByText(/Start by 7:54 AM to finish by 8:00 AM/i)
     ).toBeInTheDocument();
+
+    // Collapsing More options keeps a compact Flexible summary pill visible
+    await user.click(within(editor).getByRole("button", { name: /Hide options/i }));
+    expect(within(editor).getByText(/Flexible/i)).toBeInTheDocument();
 
     // Enable Remind When to Start & choose 15m lead time
     const reminderSwitch = within(editor).getByRole("switch", { name: /Remind When to Start/i });
@@ -561,21 +596,24 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     await user.click(await screen.findByRole("button", { name: "Edit Bedtime Routine" }));
     const editor = await screen.findByTestId("routine-editor-sheet");
 
-    // Bedtime routine retains lullaby cue option
+    // Bedtime routine retains lullaby cue option inside step options disclosure
+    const firstMoreBtn = within(editor).getAllByRole("button", { name: /More options/i })[0]!;
+    await user.click(firstMoreBtn);
     expect(within(editor).getAllByRole("option", { name: /Lullaby/i }).length).toBeGreaterThan(0);
 
     await user.click(within(editor).getByRole("button", { name: /^Delete Routine$/i }));
-    const confirmDialog = within(editor).getByRole("alertdialog", {
+    expect(within(editor).queryByRole("alertdialog")).not.toBeInTheDocument();
+    const confirmRegion = within(editor).getByRole("region", {
       name: /Confirm delete routine/i
     });
-    await user.click(within(confirmDialog).getByRole("button", { name: /^Cancel$/i }));
+    await user.click(within(confirmRegion).getByRole("button", { name: /^Cancel$/i }));
     expect(screen.getByText("Bedtime Routine")).toBeInTheDocument();
 
     await user.click(within(editor).getByRole("button", { name: /^Delete Routine$/i }));
-    const confirmDialog2 = within(editor).getByRole("alertdialog", {
+    const confirmRegion2 = within(editor).getByRole("region", {
       name: /Confirm delete routine/i
     });
-    await user.click(within(confirmDialog2).getByRole("button", { name: /Confirm Delete/i }));
+    await user.click(within(confirmRegion2).getByRole("button", { name: /Confirm Delete/i }));
 
     await waitFor(() => {
       expect(screen.queryByTestId("routine-editor-sheet")).not.toBeInTheDocument();
@@ -691,6 +729,8 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(minInput).toHaveValue(4);
     expect(secInput).toHaveValue(0);
 
+    const firstMoreBtn = within(editor).getAllByRole("button", { name: /More options/i })[0]!;
+    await user.click(firstMoreBtn);
     const previewBtn = within(editor).getAllByRole("button", { name: /preview chime/i })[0]!;
     await user.click(previewBtn);
     expect(playCueSpy).toHaveBeenCalledWith(
@@ -886,6 +926,165 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     const builtinCard = builtinHeading.closest("article")!;
     const builtinFrame = builtinCard.querySelector(".home-routine-icon-frame")!;
     expect(builtinFrame).not.toHaveClass("home-routine-icon-frame--custom");
+  });
+
+  it("#13: renders compact horizontal Growing Tree hero, removes standalone status bar, and places Drawing Space below routine sections", async () => {
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    const oneTime = makeOneTimeRoutine();
+    await seedVault({ routines: [morning, oneTime] });
+
+    const { container } = render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onResumeLiveSession={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const dailySection = await screen.findByRole("region", { name: /Daily Routines/i });
+    const oneTimeSection = screen.getByRole("region", { name: /One-Time Adventures/i });
+    const drawingCard = screen.getByRole("button", { name: /Drawing Space/i });
+
+    // Standalone .home-status-bar band is removed; sync badge lives inline in Daily Routines header
+    expect(container.querySelector(".home-status-bar")).toBeNull();
+    expect(within(dailySection).getByText(/Local only/i)).toBeInTheDocument();
+
+    // Compact horizontal tree frame (~112px) inside hero
+    const treeHero = container.querySelector(".home-tree-hero")!;
+    const treeFrame = treeHero.querySelector(".growing-tree-frame") as HTMLElement;
+    expect(treeFrame).not.toBeNull();
+    expect(treeFrame.style.width).toBe("112px");
+
+    // Drawing Space comes AFTER both Daily Routines and One-Time Adventures in DOM order
+    expect(
+      dailySection.compareDocumentPosition(drawingCard) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      oneTimeSection.compareDocumentPosition(drawingCard) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Reorder toggle is hidden when there is only 1 daily routine
+    expect(screen.queryByRole("button", { name: /^Reorder$/i })).not.toBeInTheDocument();
+  });
+
+  it("#14: shows top-of-Home ActiveRoutineResumeBanner for activeChild's own minimized session as well as siblings", async () => {
+    const user = userEvent.setup();
+    const onResumeLiveSession = vi.fn();
+    const maya: ChildProfile = {
+      ...createDefaultChild("local_household"),
+      id: "child_maya",
+      name: "Maya",
+      sortOrder: 0
+    };
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    const mayaActiveSession: LiveRoutineSession = {
+      householdId: "local_household",
+      childId: "child_maya",
+      childName: "Maya",
+      routineSnapshot: morning,
+      status: "running",
+      currentSegmentIndex: 0,
+      currentSegmentActiveItems: 1,
+      totalMillisInSegment: 180_000,
+      segmentEndEpochMillis: Date.now() + 180_000,
+      pausedRemainingMillis: 0,
+      pausedOvertimeMillis: 0,
+      routineStartEpochMillis: Date.now(),
+      totalPausedMillis: 0,
+      effectiveTargetEpochMillis: 0,
+      completedSegmentIds: [],
+      skippedSegmentIds: [],
+      savedProgressBySegment: {},
+      segmentOvertimeMillisById: {},
+      finishedOnTime: false,
+      hasLiveRoutineChanges: false,
+      updatedByDeviceId: "dev_1",
+      updatedByName: "Parent",
+      revision: 1,
+      runId: "run_maya_minimized",
+      watermarkEpochMillis: Date.now()
+    };
+
+    await seedVault({
+      children: [maya],
+      routines: [morning],
+      selectedChildId: "child_maya"
+    });
+
+    render(
+      <StoreWrapper>
+        <LiveSessionSeeder session={mayaActiveSession} />
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onResumeLiveSession={onResumeLiveSession}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await screen.findByRole("heading", { name: "Morning Preschool" });
+    await user.click(screen.getByTestId("seed-live-session"));
+
+    const banner = await screen.findByTestId("active-routine-resume-banner");
+    expect(within(banner).getByText("Maya active now")).toBeInTheDocument();
+    const bannerResumeBtn = within(banner).getByRole("button", {
+      name: "Resume Maya's Morning Preschool"
+    });
+    await user.click(bannerResumeBtn);
+    expect(onResumeLiveSession).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: "run_maya_minimized" })
+    );
+  });
+
+  it("#16 & #21: pins Parents: Adjust Stars & Tools in TreeGardenProgressSheet modal footer and styles Current stage badge distinctly", async () => {
+    const user = userEvent.setup();
+    const onOpenParentsCorner = vi.fn();
+
+    await seedVault({
+      children: [
+        {
+          ...createDefaultChild("local_household"),
+          name: "Maya",
+          onTimeCompletions: 4,
+          totalCompletions: 5
+        }
+      ]
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={onOpenParentsCorner}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: /Happy Sapling/i }));
+    const sheet = await screen.findByTestId("tree-garden-progress-sheet");
+
+    const footer = sheet.querySelector(".modal-footer");
+    expect(footer).not.toBeNull();
+    const parentsButton = within(footer as HTMLElement).getByRole("button", {
+      name: /Parents: Adjust Stars & Tools/i
+    });
+    expect(parentsButton).toBeInTheDocument();
+
+    const currentItem = sheet.querySelector(".tree-stage-item--current");
+    expect(currentItem).not.toBeNull();
+    expect(currentItem).toHaveAttribute("aria-current", "step");
+    expect(within(currentItem as HTMLElement).getByText("Current")).toBeInTheDocument();
+
+    await user.click(parentsButton);
+    expect(onOpenParentsCorner).toHaveBeenCalledTimes(1);
   });
 });
 

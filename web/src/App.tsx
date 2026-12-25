@@ -389,32 +389,24 @@ function RootinesAppContent() {
         Skip to main content
       </a>
 
-      <header className="app-header">
-        <div className="app-title-row">
-          {isHome ? (
+      {isHome && (
+        <header className="app-header">
+          <div className="app-title-row">
             <h1 className="app-title">{APP_IDENTITY.appName}</h1>
-          ) : (
-            <span className="app-title">{APP_IDENTITY.appName}</span>
-          )}
-          <div className="action-row">
-            <span className="status-pill">
-              <span aria-hidden="true">✓</span>
-              <span>{tokens.label}</span>
-            </span>
             <button
               type="button"
               className="choice-pill"
               aria-pressed={tokens.isDark}
-              aria-label={tokens.isDark ? "Daylight mode" : "Bedtime mode"}
+              aria-label="Bedtime Dark mode"
               onClick={toggleDark}
             >
-              <span aria-hidden="true">{tokens.isDark ? "☀️" : "🌙"}</span>
-              <span>{tokens.isDark ? "Daylight" : "Bedtime"}</span>
+              <span aria-hidden="true">{tokens.isDark ? "✓" : "🌙"}</span>
+              <span>Bedtime Dark</span>
             </button>
           </div>
-        </div>
-        {isHome && <p className="app-tagline">{APP_IDENTITY.tagline}</p>}
-      </header>
+          <p className="app-tagline">{APP_IDENTITY.tagline}</p>
+        </header>
+      )}
 
       <main id="main-content" className="app-main">
         {!isReady ? (

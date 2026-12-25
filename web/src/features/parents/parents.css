@@ -81,16 +81,28 @@
   font-weight: 700;
   border-radius: var(--sketch-radius-btn);
   border: 2.5px solid var(--color-chip-border-selected);
-  background-color: var(--color-card);
+  background-color: var(--color-paper-warm);
   box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
   color: var(--color-ink);
   cursor: pointer;
   overflow-wrap: anywhere;
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.parents-gate-option:active:not(:disabled) {
+  transform: translate(1px, 2px) scale(0.98);
+  box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
 }
 
 .parents-gate-option:focus-visible {
   outline: 3px solid var(--color-accent-text);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parents-gate-option {
+    transition: none;
+  }
 }
 
 /* Manual Star Adjustments */
@@ -331,20 +343,6 @@
   background-color: var(--color-paper-warm);
   border: 2px solid var(--color-card-border);
   min-width: 0;
-}
-
-.parents-avatar-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.parents-avatar-pill {
-  min-height: 48px;
-  min-width: 48px;
-  max-width: 100%;
-  padding: 0.375rem 0.625rem;
 }
 
 /* Settings & Audio */

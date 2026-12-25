@@ -169,7 +169,9 @@ export function RoutineCompleteCelebration({
           >
             <div
               className="tree-progress-fill"
-              style={{ width: `${progressPercent}%` }}
+              style={{
+                width: `${Math.max(progressPercent, treeState.totalOnTimeCompletions > 0 ? 8 : 4)}%`
+              }}
             />
           </div>
           <p className="celebration-next-note">
@@ -192,15 +194,17 @@ export function RoutineCompleteCelebration({
           if (overtimeEntries.length === 0) return null;
           return (
             <div className="inline-alert" role="region" aria-label="Overtime summary">
-              <strong>Steps with extra time:</strong>{" "}
-              {overtimeEntries
-                .map(
-                  (entry) =>
-                    `${entry.title} (+${TreeGrowthEngine.formatDurationMinutesSeconds(
-                      Math.ceil(entry.ms / 1000)
-                    )})`
-                )
-                .join(", ")}
+              <p className="card-copy">
+                <strong>Steps with extra time:</strong>{" "}
+                {overtimeEntries
+                  .map(
+                    (entry) =>
+                      `${entry.title} (+${TreeGrowthEngine.formatDurationMinutesSeconds(
+                        Math.ceil(entry.ms / 1000)
+                      )})`
+                  )
+                  .join(", ")}
+              </p>
             </div>
           );
         })()}

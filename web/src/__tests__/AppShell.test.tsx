@@ -41,8 +41,12 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     render(<App />);
 
     expect(screen.getByRole("link", { name: /skip to main content/i })).toBeInTheDocument();
-    expect(screen.getByRole("banner")).toBeInTheDocument();
+    const banner = screen.getByRole("banner");
+    expect(banner).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
+
+    // No redundant theme status-pill beside the Bedtime Dark toggle (#15/#21)
+    expect(banner.querySelector(".status-pill")).toBeNull();
 
     const h1Headings = screen.getAllByRole("heading", { level: 1 });
     expect(h1Headings).toHaveLength(1);
@@ -52,7 +56,85 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(await screen.findByRole("heading", { name: /morning preschool/i })).toBeInTheDocument();
   });
 
-  it("navigates Home -> Tree Progress -> Parent Gate -> Parents Corner, toggles all 4 WCAG themes via switches and pills, and persists rootines.theme", async () => {
+  it("renders a static Bedtime Dark toggle with consistent aria-pressed & SC 2.5.3 Label-in-Name on Home, and hides app-header on sub-views (#15, #21)", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByText(/tiny sprout/i);
+    const banner = screen.getByRole("banner");
+    const darkToggle = within(banner).getByRole("button", { name: /bedtime dark mode/i });
+
+    expect(darkToggle).toHaveTextContent(/bedtime dark/i);
+    expect(darkToggle).toHaveAttribute("aria-pressed", "false");
+    expect(document.documentElement.dataset.theme).toBe("daylight");
+
+    await user.click(darkToggle);
+    expect(document.documentElement.dataset.theme).toBe("bedtime-dark");
+    expect(darkToggle).toHaveAttribute("aria-pressed", "true");
+    // Label remains static (does not swap to Daylight while aria-pressed=true)
+    expect(darkToggle).toHaveTextContent(/bedtime dark/i);
+    expect(darkToggle).toHaveAccessibleName(/bedtime dark mode/i);
+
+    await user.click(darkToggle);
+    expect(document.documentElement.dataset.theme).toBe("daylight");
+    expect(darkToggle).toHaveAttribute("aria-pressed", "false");
+
+    // Drawing Space hides .app-header (uses its own top bar)
+    await user.click(screen.getByRole("button", { name: /drawing space/i }));
+    await screen.findByRole("heading", { level: 1, name: /drawing space/i });
+    expect(document.querySelector("header.app-header")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^back$/i }));
+    await screen.findByRole("heading", { level: 1, name: /rootines/i });
+    expect(document.querySelector("header.app-header")).not.toBeNull();
+
+    // Parents Corner hides .app-header (uses its own top bar)
+    await openParentsCornerFromHome(user);
+    expect(document.querySelector("header.app-header")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /back to home/i }));
+    await screen.findByRole("heading", { level: 1, name: /rootines/i });
+    expect(document.querySelector("header.app-header")).not.toBeNull();
+
+    // Active Timer hides .app-header (uses its own top bar)
+    await user.click(screen.getByRole("button", { name: /start morning preschool/i }));
+    const deadlinePrompt = screen.queryByTestId("start-deadline-prompt-sheet");
+    if (deadlinePrompt) {
+      await user.click(within(deadlinePrompt).getByRole("button", { name: /run without clock goal/i }));
+    }
+    await screen.findByTestId("timer-clock");
+    expect(document.querySelector("header.app-header")).toBeNull();
+  });
+
+  it("defines shared layout utilities, safe-area insets, active-row badge, and deduplicated button/pill rules in CSS (#7, #10, #21)", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const tokensCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/styles/tokens.css"),
+      "utf-8"
+    );
+    const sharedCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/shared.css"),
+      "utf-8"
+    );
+
+    // #7: missing layout utility classes
+    expect(sharedCss).toMatch(/\.action-row\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-wrap:\s*wrap;/);
+    expect(sharedCss).toMatch(/\.form-stack\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
+    expect(sharedCss).toMatch(/\.stack-md\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;/);
+    expect(sharedCss).toMatch(/\.stack-md\s*>\s*button\s*\{[\s\S]*width:\s*100%;/);
+
+    // #10: safe-area insets
+    expect(tokensCss).toMatch(/\.app-shell\s*\{[\s\S]*padding-top:\s*max\(1rem,\s*env\(safe-area-inset-top\)\);/);
+    expect(tokensCss).toMatch(/\.app-shell\s*\{[\s\S]*padding-bottom:\s*max\(1rem,\s*env\(safe-area-inset-bottom\)\);/);
+    expect(sharedCss).toMatch(/\.modal-footer\s*\{[\s\S]*padding-bottom:\s*max\(0\.875rem,\s*env\(safe-area-inset-bottom\)\);/);
+
+    // #21: deduplicated .choice-pill / .secondary-button & sketchbook styling preserved in shared.css + active-row badge
+    expect(tokensCss).not.toMatch(/^\.choice-pill\s*\{/m);
+    expect(tokensCss).not.toMatch(/^\.secondary-button\s*\{/m);
+    expect(sharedCss).toMatch(/\.choice-pill\s*\{[\s\S]*border-radius:\s*var\(--sketch-radius-pill\);[\s\S]*font-weight:\s*700;/);
+    expect(sharedCss).toMatch(/\.badge-pill--active-row\s*\{[\s\S]*background-color:\s*var\(--color-primary-fill\);[\s\S]*color:\s*var\(--color-on-primary\);/);
+  });
+
+  it("navigates Home -> Tree Progress -> Parent Gate -> Parents Corner, toggles all 4 WCAG themes via direct theme pills, and persists rootines.theme", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -61,28 +143,25 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     await openParentsCornerFromHome(user);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    const darkSwitch = screen.getByRole("switch", { name: /bedtime dark/i });
-    const xmasSwitch = screen.getByRole("switch", { name: /christmas storybook/i });
+    const bedtimePill = screen.getByRole("button", { name: /^bedtime dark$/i });
+    const xmasDarkPill = screen.getByRole("button", { name: /^christmas dark$/i });
+    const xmasDaylightPill = screen.getByRole("button", { name: /^christmas daylight$/i });
 
-    expect(darkSwitch).toHaveAttribute("aria-checked", "false");
-    expect(xmasSwitch).toHaveAttribute("aria-checked", "false");
-
-    await user.click(darkSwitch);
-    expect(darkSwitch).toHaveAttribute("aria-checked", "true");
+    await user.click(bedtimePill);
+    expect(bedtimePill).toHaveAttribute("aria-pressed", "true");
+    expect(bedtimePill).toHaveTextContent(/active/i);
     expect(document.documentElement.dataset.theme).toBe("bedtime-dark");
 
-    await user.click(xmasSwitch);
-    expect(xmasSwitch).toHaveAttribute("aria-checked", "true");
+    await user.click(xmasDarkPill);
+    expect(xmasDarkPill).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.theme).toBe("christmas-dark");
 
-    await user.click(darkSwitch);
+    await user.click(xmasDaylightPill);
+    expect(xmasDaylightPill).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.theme).toBe("christmas-daylight");
     expect(window.localStorage.getItem("rootines.theme")).toBe("christmas-daylight");
 
-    // Direct theme choice pills carry non-color cues (aria-pressed + Active badge)
-    const bedtimePill = screen.getByRole("button", { name: /bedtime dark/i });
     await user.click(bedtimePill);
-
     expect(bedtimePill).toHaveAttribute("aria-pressed", "true");
     expect(bedtimePill).toHaveTextContent(/active/i);
     expect(document.documentElement.dataset.theme).toBe("bedtime-dark");
@@ -113,7 +192,7 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(screen.queryByTestId("sketchbook-snowfall")).not.toBeInTheDocument();
 
     await openParentsCornerFromHome(user);
-    await user.click(screen.getByRole("switch", { name: /christmas storybook/i }));
+    await user.click(screen.getByRole("button", { name: /^christmas daylight$/i }));
     expect(screen.getByTestId("sketchbook-snowfall")).toBeInTheDocument();
   });
 

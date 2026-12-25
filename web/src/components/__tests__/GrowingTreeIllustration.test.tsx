@@ -1,6 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { TREE_STAGES } from "@rootines/domain";
+import { TREE_STAGES, contrastRatio } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../GrowingTreeIllustration";
 
 describe("GrowingTreeIllustration", () => {
@@ -88,13 +90,47 @@ describe("GrowingTreeIllustration", () => {
     expect(figure).toHaveStyle({ width: "120px", height: "120px" });
   });
 
-  it("uses theme CSS custom properties for frame, canopy stars, and badge reactivity", () => {
+  it("uses warm-paper-safe high-contrast colors on SVG paper overlays across all 4 themes while keeping badge theme-reactive (#8)", () => {
     render(<GrowingTreeIllustration onTimeCompletions={12} isChristmas={true} />);
     const figure = screen.getByRole("img");
-    expect(figure.innerHTML).toContain("var(--color-primary-fill)");
-    expect(figure.innerHTML).toContain("var(--color-tree-star)");
-    expect(figure.innerHTML).toContain("var(--color-card)");
-    expect(figure.innerHTML).toContain("var(--color-ink)");
+    const overlay = figure.querySelector("[data-testid='tree-pencil-frame']");
+    const badge = figure.querySelector("[data-testid='tree-star-badge']");
+
+    expect(overlay).not.toBeNull();
+    expect(badge).not.toBeNull();
+
+    // Overlay sits directly on top of the warm-paper illustration: must use warm-paper-safe
+    // high-contrast hex colors instead of dark-mode pastel CSS vars.
+    const overlayMarkup = overlay?.innerHTML ?? "";
+    expect(overlayMarkup).toContain("#2d2926");
+    expect(overlayMarkup).toContain("#b87600");
+    expect(overlayMarkup).not.toContain("var(--color-primary-fill)");
+    expect(overlayMarkup).not.toContain("var(--color-tree-star)");
+    expect(overlayMarkup).not.toContain("var(--color-card)");
+    expect(overlayMarkup).not.toContain("var(--color-card-border)");
+    expect(overlayMarkup).not.toContain("var(--color-ink)");
+    expect(overlayMarkup).not.toContain("var(--color-destructive-text)");
+
+    // Verify warm-paper contrast >= 3.0:1 for outline & rich gold star fill
+    expect(contrastRatio("#2d2926", "#fbf6e9")).toBeGreaterThanOrEqual(3.0);
+    expect(contrastRatio("#b87600", "#fbf6e9")).toBeGreaterThanOrEqual(3.0);
+    expect(contrastRatio("#2d2926", "#b87600")).toBeGreaterThanOrEqual(3.0);
+
+    // Star badge sits on themed --color-card pill and remains theme-reactive
+    const badgeMarkup = badge?.innerHTML ?? "";
+    expect(badgeMarkup).toContain("var(--color-tree-star)");
+    expect(badgeMarkup).toContain("var(--color-ink)");
+
+    // CSS frame uses var(--color-paper-warm), full-bleed artwork, and tuned dark filter (no bright halo)
+    const sharedCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/shared.css"),
+      "utf-8"
+    );
+    expect(sharedCss).toMatch(/\.growing-tree-frame\s*\{[\s\S]*background-color:\s*var\(--color-paper-warm\);/);
+    expect(sharedCss).toMatch(
+      /\.growing-tree-artwork\s*\{[\s\S]*inset:\s*0;[\s\S]*width:\s*100%;[\s\S]*height:\s*100%;[\s\S]*border-radius:\s*inherit;/
+    );
+    expect(sharedCss).toContain("filter: brightness(0.84) contrast(1.04) saturate(0.92);");
   });
 
   it("uses a div wrapper (valid inside button) and widens the star pill for 4-digit counts", () => {

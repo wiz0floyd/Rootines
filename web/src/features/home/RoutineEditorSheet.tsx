@@ -218,12 +218,14 @@ export function RoutineEditorSheet({
   const [isSaving, setIsSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<IconPickerTarget>(null);
+  const [expandedStepIds, setExpandedStepIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!isOpen) {
       lastInitKeyRef.current = null;
       setPickerTarget(null);
       setConfirmingDelete(false);
+      setExpandedStepIds(new Set());
       return;
     }
 
@@ -268,6 +270,7 @@ export function RoutineEditorSheet({
     setValidationError(null);
     setConfirmingDelete(false);
     setIsSaving(false);
+    setExpandedStepIds(new Set());
   }, [isOpen, routine]);
 
   const normalizedDays = useMemo(() => ScheduleDays.normalize(targetDays), [targetDays]);
@@ -389,6 +392,24 @@ export function RoutineEditorSheet({
     setDurationDrafts((prev) => {
       const next = { ...prev };
       delete next[segmentId];
+      return next;
+    });
+    setExpandedStepIds((prev) => {
+      if (!prev.has(segmentId)) return prev;
+      const next = new Set(prev);
+      next.delete(segmentId);
+      return next;
+    });
+  };
+
+  const toggleStepExpanded = (segmentId: string) => {
+    setExpandedStepIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(segmentId)) {
+        next.delete(segmentId);
+      } else {
+        next.add(segmentId);
+      }
       return next;
     });
   };
@@ -520,7 +541,7 @@ export function RoutineEditorSheet({
         : clampDurationSeconds(parsedDraftTotal ?? effectivePlannedSeconds(seg));
       return {
         ...seg,
-        title: seg.title.trim().slice(0, 50),
+        title: seg.title.trim().slice(0, 40),
         durationSeconds: resolvedDuration,
         flexUnitCount: counted ? Math.min(Math.max(seg.flexUnitCount, 2), 12) : 1,
         flexUnitSeconds: counted
@@ -925,6 +946,8 @@ export function RoutineEditorSheet({
                 const stepMinId = `${baseId}-step-min-${seg.segmentId}`;
                 const stepSecId = `${baseId}-step-sec-${seg.segmentId}`;
                 const stepCueId = `${baseId}-step-cue-${seg.segmentId}`;
+                const stepOptionsId = `${baseId}-step-options-${seg.segmentId}`;
+                const isExpanded = expandedStepIds.has(seg.segmentId);
 
                 return (
                   <div className="editor-step-card">
@@ -969,7 +992,7 @@ export function RoutineEditorSheet({
                         id={stepTitleId}
                         type="text"
                         className="text-input"
-                        maxLength={50}
+                        maxLength={40}
                         value={seg.title}
                         placeholder="e.g., Brush Teeth"
                         onChange={(event) => {
@@ -1021,106 +1044,140 @@ export function RoutineEditorSheet({
                       </div>
                     )}
 
-                    <div className="editor-audio-row">
-                      <div className="form-field editor-audio-select-wrap">
-                        <label htmlFor={stepCueId} className="form-label">
-                          Sound Cue
-                        </label>
-                        <select
-                          id={stepCueId}
-                          className="text-input"
-                          value={seg.soundCue}
-                          onChange={(event) => {
-                            const cue = event.target.value;
-                            updateSegment(seg.segmentId, (prev) => ({ ...prev, soundCue: cue }));
-                          }}
-                        >
-                          {EDITOR_SOUND_CUES.map((cueOption) => (
-                            <option key={cueOption.key} value={cueOption.key}>
-                              {cueOption.label}
-                            </option>
-                          ))}
-                        </select>
+                    <div className="editor-step-disclosure-row">
+                      <div className="editor-step-summary-badges">
+                        {seg.flexible && (
+                          <span className="badge-pill">
+                            {countedFlex
+                              ? `Flexible · ${seg.flexUnitCount} × ${Math.round(seg.flexUnitSeconds / 60)}m`
+                              : "Flexible"}
+                          </span>
+                        )}
+                        {!isExpanded && seg.soundCue !== "chime" && (
+                          <span className="badge-pill badge-pill--muted">
+                            {resolveCueLabel(seg.soundCue)}
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
-                        className="secondary-button"
-                        aria-label={`Preview Chime (${resolveCueLabel(seg.soundCue)}) for ${stepLabel}`}
-                        onClick={() => {
-                          void playCue(seg.soundCue, {
-                            isChristmas,
-                            enabled: true
-                          });
-                        }}
+                        className="secondary-button editor-step-more-button"
+                        aria-expanded={isExpanded}
+                        aria-controls={stepOptionsId}
+                        aria-label={`${isExpanded ? "Hide" : "More"} options for ${stepLabel}`}
+                        onClick={() => toggleStepExpanded(seg.segmentId)}
                       >
-                        Preview Chime
+                        {isExpanded ? "Hide options" : "More options"}
                       </button>
                     </div>
 
-                    <AccessibleSwitchRow
-                      title="Flexible Step"
-                      description="Can shrink or trim extra items if running behind schedule."
-                      checked={seg.flexible}
-                      onToggle={() => handleFlexToggle(seg)}
-                    />
-
-                    {seg.flexible && (
-                      <div className="form-field">
-                        <span className="form-label">Counted Items (1–12)</span>
-                        <p className="form-hint">
-                          Set 2 or more (for example, 3 books) to drop whole items before trimming.
-                        </p>
-                        <div className="editor-stepper-row">
+                    {isExpanded && (
+                      <div id={stepOptionsId} className="editor-step-options">
+                        <div className="editor-audio-row">
+                          <div className="form-field editor-audio-select-wrap">
+                            <label htmlFor={stepCueId} className="form-label">
+                              Sound Cue
+                            </label>
+                            <select
+                              id={stepCueId}
+                              className="text-input"
+                              value={seg.soundCue}
+                              onChange={(event) => {
+                                const cue = event.target.value;
+                                updateSegment(seg.segmentId, (prev) => ({
+                                  ...prev,
+                                  soundCue: cue
+                                }));
+                              }}
+                            >
+                              {EDITOR_SOUND_CUES.map((cueOption) => (
+                                <option key={cueOption.key} value={cueOption.key}>
+                                  {cueOption.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                           <button
                             type="button"
                             className="secondary-button"
-                            aria-label={`Decrease counted items for ${stepLabel}`}
-                            disabled={seg.flexUnitCount <= 1}
-                            onClick={() => handleFlexCountChange(seg, seg.flexUnitCount - 1)}
+                            aria-label={`Preview Chime (${resolveCueLabel(seg.soundCue)}) for ${stepLabel}`}
+                            onClick={() => {
+                              void playCue(seg.soundCue, {
+                                isChristmas,
+                                enabled: true
+                              });
+                            }}
                           >
-                            −
-                          </button>
-                          <span className="editor-stepper-value" aria-live="polite">
-                            {seg.flexUnitCount}
-                          </span>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            aria-label={`Increase counted items for ${stepLabel}`}
-                            disabled={seg.flexUnitCount >= 12}
-                            onClick={() => handleFlexCountChange(seg, seg.flexUnitCount + 1)}
-                          >
-                            +
+                            Preview Chime
                           </button>
                         </div>
 
-                        {seg.flexUnitCount > 1 && (
+                        <AccessibleSwitchRow
+                          title="Flexible Step"
+                          description="Can shrink or trim extra items if running behind schedule."
+                          checked={seg.flexible}
+                          onToggle={() => handleFlexToggle(seg)}
+                        />
+
+                        {seg.flexible && (
                           <div className="form-field">
-                            <span className="form-label">Time Per Item</span>
-                            <div className="choice-grid" role="group" aria-label="Time per item">
-                              {FLEX_UNIT_SECONDS_OPTIONS.map((option) => {
-                                const selected = seg.flexUnitSeconds === option.seconds;
-                                return (
-                                  <button
-                                    key={option.seconds}
-                                    type="button"
-                                    className="choice-pill"
-                                    aria-pressed={selected}
-                                    onClick={() =>
-                                      handleFlexUnitSecondsSelect(seg, option.seconds)
-                                    }
-                                  >
-                                    {selected && <span aria-hidden="true">✓</span>}
-                                    <span>{option.label}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            <span className="form-label">Counted Items (1–12)</span>
                             <p className="form-hint">
-                              Planned total: {seg.flexUnitCount} ×{" "}
-                              {Math.round(seg.flexUnitSeconds / 60)}m ={" "}
-                              {formatTotalSecondsSummary(effectivePlannedSeconds(seg))}
+                              Set 2 or more (for example, 3 books) to drop whole items before trimming.
                             </p>
+                            <div className="editor-stepper-row">
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                aria-label={`Decrease counted items for ${stepLabel}`}
+                                disabled={seg.flexUnitCount <= 1}
+                                onClick={() => handleFlexCountChange(seg, seg.flexUnitCount - 1)}
+                              >
+                                −
+                              </button>
+                              <span className="editor-stepper-value" aria-live="polite">
+                                {seg.flexUnitCount}
+                              </span>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                aria-label={`Increase counted items for ${stepLabel}`}
+                                disabled={seg.flexUnitCount >= 12}
+                                onClick={() => handleFlexCountChange(seg, seg.flexUnitCount + 1)}
+                              >
+                                +
+                              </button>
+                            </div>
+
+                            {seg.flexUnitCount > 1 && (
+                              <div className="form-field">
+                                <span className="form-label">Time Per Item</span>
+                                <div className="choice-grid" role="group" aria-label="Time per item">
+                                  {FLEX_UNIT_SECONDS_OPTIONS.map((option) => {
+                                    const selected = seg.flexUnitSeconds === option.seconds;
+                                    return (
+                                      <button
+                                        key={option.seconds}
+                                        type="button"
+                                        className="choice-pill"
+                                        aria-pressed={selected}
+                                        onClick={() =>
+                                          handleFlexUnitSecondsSelect(seg, option.seconds)
+                                        }
+                                      >
+                                        {selected && <span aria-hidden="true">✓</span>}
+                                        <span>{option.label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <p className="form-hint">
+                                  Planned total: {seg.flexUnitCount} ×{" "}
+                                  {Math.round(seg.flexUnitSeconds / 60)}m ={" "}
+                                  {formatTotalSecondsSummary(effectivePlannedSeconds(seg))}
+                                </p>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1144,7 +1201,7 @@ export function RoutineEditorSheet({
           {routine && (
             <section className="editor-section" aria-label="Delete routine">
               {confirmingDelete ? (
-                <div className="editor-delete-confirm" role="alertdialog" aria-label="Confirm delete routine">
+                <div className="editor-delete-confirm" role="region" aria-label="Confirm delete routine">
                   <p className="card-copy">
                     Delete <strong>{routine.title}</strong>? This removes it from this device and
                     syncs the deletion to your household.

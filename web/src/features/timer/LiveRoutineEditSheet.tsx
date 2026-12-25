@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import {
   TreeGrowthEngine,
   effectivePlannedSeconds,
@@ -55,12 +55,21 @@ export function LiveRoutineEditSheet({
   const titleInputId = useId();
   const titleErrorId = useId();
   const minutesInputId = useId();
+  const quickAddPanelId = useId();
 
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickTitle, setQuickTitle] = useState("");
   const [quickMinutes, setQuickMinutes] = useState("2");
   const [quickFlexible, setQuickFlexible] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    if (!isOpen) {
+      setShowQuickAdd(false);
+      setTitleError(null);
+    }
+  }, [isOpen]);
 
   const segments = timerState.routineSnapshot.segments;
   const completedSet = new Set(timerState.completedSegmentIds);
@@ -103,6 +112,7 @@ export function LiveRoutineEditSheet({
     setQuickMinutes("2");
     setQuickFlexible(false);
     setTitleError(null);
+    setShowQuickAdd(false);
     setAnnouncement(`Added step ${newSegment.title}.`);
   };
 
@@ -149,6 +159,92 @@ export function LiveRoutineEditSheet({
         quick step without resetting the running clock.
       </p>
 
+      <button
+        type="button"
+        className="secondary-button live-edit-sheet-button live-edit-quick-toggle"
+        aria-expanded={showQuickAdd}
+        aria-controls={showQuickAdd ? quickAddPanelId : undefined}
+        onClick={() => {
+          setShowQuickAdd((prev) => !prev);
+          setTitleError(null);
+        }}
+      >
+        <span>+ Add Quick Step</span>
+        <span aria-hidden="true">{showQuickAdd ? "▴" : "▾"}</span>
+      </button>
+
+      {showQuickAdd ? (
+        <form
+          id={quickAddPanelId}
+          className="live-edit-quick-form"
+          onSubmit={handleAddQuickStep}
+          noValidate
+        >
+          <h3 className="section-heading">Add Quick Step</h3>
+          {atLimit ? (
+            <div className="inline-alert" role="status">
+              Maximum of {MAX_ROUTINE_SEGMENTS} steps reached for this routine.
+            </div>
+          ) : (
+            <>
+              <div className="live-edit-quick-fields">
+                <div className="form-field">
+                  <label htmlFor={titleInputId} className="form-label">
+                    Step title
+                  </label>
+                  <input
+                    id={titleInputId}
+                    type="text"
+                    className="text-input"
+                    maxLength={40}
+                    value={quickTitle}
+                    placeholder="e.g., Grab water bottle"
+                    aria-invalid={titleError ? "true" : undefined}
+                    aria-describedby={titleError ? titleErrorId : undefined}
+                    onChange={(e) => {
+                      setQuickTitle(e.target.value);
+                      if (titleError) setTitleError(null);
+                    }}
+                  />
+                  {titleError ? (
+                    <span id={titleErrorId} className="form-error" role="alert">
+                      {titleError}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor={minutesInputId} className="form-label">
+                    Minutes
+                  </label>
+                  <input
+                    id={minutesInputId}
+                    type="number"
+                    className="text-input"
+                    min={0.5}
+                    max={120}
+                    step={0.5}
+                    value={quickMinutes}
+                    onChange={(e) => setQuickMinutes(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <AccessibleSwitchRow
+                title="Flexible step"
+                description="May shorten or trim gently if running behind target time."
+                checked={quickFlexible}
+                onToggle={() => setQuickFlexible((prev) => !prev)}
+              />
+
+              <button type="submit" className="primary-button live-edit-sheet-button">
+                Add Step
+              </button>
+            </>
+          )}
+        </form>
+      ) : null}
+
       <SortableList
         items={segments}
         getKey={(seg) => seg.segmentId}
@@ -186,39 +282,47 @@ export function LiveRoutineEditSheet({
                 {controls.renderControls()}
               </div>
 
-              <div className="live-edit-duration-controls">
-                <button
-                  type="button"
-                  className="secondary-button live-edit-sheet-button"
-                  disabled={minReached}
-                  aria-label={`−1m — subtract 1 minute from ${seg.title}`}
-                  onClick={() =>
-                    onUpdateDuration(
-                      seg.segmentId,
-                      Math.max(MIN_DURATION_SECONDS, currentSec - 60)
-                    )
-                  }
-                >
-                  −1m
-                </button>
-                <span className="live-edit-duration-value">
-                  {TreeGrowthEngine.formatDurationMinutesSeconds(currentSec)}
-                </span>
-                <button
-                  type="button"
-                  className="secondary-button live-edit-sheet-button"
-                  disabled={maxReached}
-                  aria-label={`+1m — add 1 minute to ${seg.title}`}
-                  onClick={() =>
-                    onUpdateDuration(
-                      seg.segmentId,
-                      Math.min(MAX_DURATION_SECONDS, currentSec + 60)
-                    )
-                  }
-                >
-                  +1m
-                </button>
-              </div>
+              {isCompleted ? (
+                <div className="live-edit-duration-readonly">
+                  <span className="badge-pill badge-pill--muted live-edit-duration-value">
+                    {TreeGrowthEngine.formatDurationMinutesSeconds(currentSec)}
+                  </span>
+                </div>
+              ) : (
+                <div className="live-edit-duration-controls">
+                  <button
+                    type="button"
+                    className="secondary-button live-edit-sheet-button"
+                    disabled={minReached}
+                    aria-label={`−1m — subtract 1 minute from ${seg.title}`}
+                    onClick={() =>
+                      onUpdateDuration(
+                        seg.segmentId,
+                        Math.max(MIN_DURATION_SECONDS, currentSec - 60)
+                      )
+                    }
+                  >
+                    −1m
+                  </button>
+                  <span className="live-edit-duration-value">
+                    {TreeGrowthEngine.formatDurationMinutesSeconds(currentSec)}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-button live-edit-sheet-button"
+                    disabled={maxReached}
+                    aria-label={`+1m — add 1 minute to ${seg.title}`}
+                    onClick={() =>
+                      onUpdateDuration(
+                        seg.segmentId,
+                        Math.min(MAX_DURATION_SECONDS, currentSec + 60)
+                      )
+                    }
+                  >
+                    +1m
+                  </button>
+                </div>
+              )}
 
               {showStepActions ? (
                 <div className="live-edit-step-actions">
@@ -276,71 +380,6 @@ export function LiveRoutineEditSheet({
           );
         }}
       />
-
-      <form className="live-edit-quick-form" onSubmit={handleAddQuickStep} noValidate>
-        <h3 className="section-heading">Add Quick Step</h3>
-        {atLimit ? (
-          <div className="inline-alert" role="status">
-            Maximum of {MAX_ROUTINE_SEGMENTS} steps reached for this routine.
-          </div>
-        ) : (
-          <>
-            <div className="live-edit-quick-fields">
-              <div className="form-field">
-                <label htmlFor={titleInputId} className="form-label">
-                  Step title
-                </label>
-                <input
-                  id={titleInputId}
-                  type="text"
-                  className="text-input"
-                  maxLength={40}
-                  value={quickTitle}
-                  placeholder="e.g., Grab water bottle"
-                  aria-invalid={titleError ? "true" : undefined}
-                  aria-describedby={titleError ? titleErrorId : undefined}
-                  onChange={(e) => {
-                    setQuickTitle(e.target.value);
-                    if (titleError) setTitleError(null);
-                  }}
-                />
-                {titleError ? (
-                  <span id={titleErrorId} className="form-error" role="alert">
-                    {titleError}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="form-field">
-                <label htmlFor={minutesInputId} className="form-label">
-                  Minutes
-                </label>
-                <input
-                  id={minutesInputId}
-                  type="number"
-                  className="text-input"
-                  min={0.5}
-                  max={120}
-                  step={0.5}
-                  value={quickMinutes}
-                  onChange={(e) => setQuickMinutes(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <AccessibleSwitchRow
-              title="Flexible step"
-              description="May shorten or trim gently if running behind target time."
-              checked={quickFlexible}
-              onToggle={() => setQuickFlexible((prev) => !prev)}
-            />
-
-            <button type="submit" className="primary-button live-edit-sheet-button">
-              Add Step
-            </button>
-          </>
-        )}
-      </form>
 
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {announcement}

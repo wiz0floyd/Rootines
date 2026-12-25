@@ -326,13 +326,17 @@ describe("DrawingSpaceScreen & SketchCanvasModal", () => {
     drawStrokeOnCanvas(dirtyCanvas);
 
     await user.click(within(d3).getByRole("button", { name: /close dialog/i }));
-    expect(within(d3).getByText(/discard changes\?/i)).toBeInTheDocument();
+    const d3Footer = d3.querySelector(".modal-footer") as HTMLElement;
+    expect(d3Footer).not.toBeNull();
+    const discardDialog = within(d3Footer).getByRole("alertdialog", { name: /discard changes\?/i });
+    expect(discardDialog).toBeInTheDocument();
 
-    await user.click(within(d3).getByRole("button", { name: /keep drawing/i }));
+    await user.click(within(discardDialog).getByRole("button", { name: /keep drawing/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(d3Footer).getByRole("button", { name: /^save$/i })).toBeInTheDocument();
 
     await user.click(within(d3).getByRole("button", { name: /close dialog/i }));
-    await user.click(within(d3).getByRole("button", { name: /discard changes/i }));
+    await user.click(within(d3Footer).getByRole("button", { name: /discard changes/i }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -557,5 +561,46 @@ describe("DrawingSpaceScreen & SketchCanvasModal", () => {
     expect(
       within(canvasFooter as HTMLElement).getByRole("button", { name: /save as copy/i })
     ).toBeInTheDocument();
+  });
+
+  it("renders compact swatches with visually-hidden names, keeps canvas & palette before drawing name, and un-sticks dock at 200% font scale (#11, #20)", async () => {
+    const user = userEvent.setup();
+    await seedVault({
+      customIcons: [makeVectorIcon({ id: VECTOR_ICON_ID, label: "Compact Sun" })]
+    });
+
+    const originalFontSize = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize = "200%";
+    try {
+      renderDrawingSpace();
+      const dock = await screen.findByTestId("drawing-creation-dock");
+      await waitFor(() => {
+        expect(dock).toHaveClass("drawing-dock--static");
+      });
+
+      await user.click(within(dock).getByRole("button", { name: /new drawing/i }));
+      const modal = await screen.findByTestId("sketch-canvas-modal");
+
+      // Canvas & palette appear before Drawing name so canvas + Undo/Redo/Clear + swatches stay reachable together on 360x800
+      const canvasWrap = modal.querySelector(".sketch-canvas-wrap")!;
+      const palette = within(modal).getByRole("group", { name: /color palette/i });
+      const nameInput = within(modal).getByLabelText(/drawing name/i);
+      expect(
+        Boolean(canvasWrap.compareDocumentPosition(palette) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+      expect(
+        Boolean(palette.compareDocumentPosition(nameInput) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+
+      // Compact swatches: 10 buttons with accessible names, visually-hidden labels, and eraser dot
+      const swatches = within(palette).getAllByRole("button");
+      expect(swatches).toHaveLength(10);
+      const coralSwatch = within(palette).getByRole("button", { name: "Coral color" });
+      expect(coralSwatch.querySelector(".visually-hidden")).toHaveTextContent("Coral");
+      const eraserSwatch = within(palette).getByRole("button", { name: "Eraser tool" });
+      expect(eraserSwatch.querySelector(".sketch-swatch-dot--eraser")).not.toBeNull();
+    } finally {
+      document.documentElement.style.fontSize = originalFontSize;
+    }
   });
 });

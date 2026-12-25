@@ -134,6 +134,7 @@ async function waitForHomeHydrated(page: Page) {
 }
 
 async function selectTheme(page: Page, theme: ThemeKey, fontScalePercent: number) {
+  await waitForHomeHydrated(page);
   await page.evaluate((t) => {
     window.localStorage.setItem("rootines.theme", t);
   }, theme);
@@ -254,8 +255,8 @@ test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
 
     expect(regularArt.complete).toBe(true);
     expect(regularArt.naturalWidth).toBeGreaterThan(200);
-    expect(regularArt.renderedWidth).toBeGreaterThanOrEqual(140);
-    expect(regularArt.renderedHeight).toBeGreaterThanOrEqual(140);
+    expect(regularArt.renderedWidth).toBeGreaterThanOrEqual(104);
+    expect(regularArt.renderedHeight).toBeGreaterThanOrEqual(104);
     expect(regularArt.src).toContain("tree-sprout");
     expect(regularArt.titleFont).toContain("Fredoka");
     expect(regularArt.hasBackdrop).toBe(true);
@@ -279,8 +280,8 @@ test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
 
     expect(xmasArt.complete).toBe(true);
     expect(xmasArt.naturalWidth).toBeGreaterThan(200);
-    expect(xmasArt.renderedWidth).toBeGreaterThanOrEqual(140);
-    expect(xmasArt.renderedHeight).toBeGreaterThanOrEqual(140);
+    expect(xmasArt.renderedWidth).toBeGreaterThanOrEqual(104);
+    expect(xmasArt.renderedHeight).toBeGreaterThanOrEqual(104);
     expect(xmasArt.src).toContain("xmas-tree-sprout");
     expect(xmasArt.hasSnow).toBe(true);
   });

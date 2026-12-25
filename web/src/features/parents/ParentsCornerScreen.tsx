@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ALL_THEME_KEYS,
-  BUILTIN_ICONS,
   StarAdjustmentCodec,
   StarAdjustmentMath,
   StarAdjustmentReason,
@@ -30,18 +29,7 @@ export interface ParentsCornerScreenProps {
   onBack: () => void;
 }
 
-const CHILD_AVATAR_KEYS = [
-  "star",
-  "sun",
-  "moon",
-  "breakfast",
-  "car",
-  "bath",
-  "book",
-  "toys",
-  "music",
-  "shoes"
-] as const;
+const RECENT_HISTORY_PREVIEW_COUNT = 3;
 
 const CHILD_COLOR_OPTIONS = [
   { key: "mint", label: "Mint" },
@@ -169,11 +157,8 @@ function pluralize(count: number, singular: string, plural: string): string {
 
 export function ParentsCornerScreen({
   themeKey,
-  isDark,
   isChristmas,
   onSelectTheme,
-  onToggleDark,
-  onToggleChristmas,
   onBack
 }: ParentsCornerScreenProps) {
   const store = useRoutineStore();
@@ -226,6 +211,7 @@ export function ParentsCornerScreen({
   const [exactCountInput, setExactCountInput] = useState(String(savedOnTime));
   const [exactCountError, setExactCountError] = useState<string | null>(null);
   const [confirmResetTree, setConfirmResetTree] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const [starStatus, setStarStatus] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
   const [savingStars, setSavingStars] = useState(false);
@@ -236,6 +222,7 @@ export function ParentsCornerScreen({
     setExactCountInput(String(savedOnTime));
     setExactCountError(null);
     setConfirmResetTree(false);
+    setShowAllHistory(false);
   }, [activeChild?.id, savedOnTime, savedTotal]);
 
   const previewCounts = useMemo(
@@ -282,11 +269,10 @@ export function ParentsCornerScreen({
     return items;
   }, [activeChild]);
 
-  // Avatar subset from BUILTIN_ICONS
-  const avatarChoices = useMemo(() => {
-    const allowed = new Set<string>(CHILD_AVATAR_KEYS);
-    return BUILTIN_ICONS.filter((icon) => allowed.has(icon.key));
-  }, []);
+  const visibleHistory = showAllHistory
+    ? decodedHistory
+    : decodedHistory.slice(0, RECENT_HISTORY_PREVIEW_COUNT);
+  const hasMoreHistory = decodedHistory.length > RECENT_HISTORY_PREVIEW_COUNT;
 
   // Child Profiles CRUD state
   const [showAddChildForm, setShowAddChildForm] = useState(false);
@@ -750,7 +736,9 @@ export function ParentsCornerScreen({
               >
                 <div
                   className="tree-progress-fill"
-                  style={{ width: `${progressPercent}%` }}
+                  style={{
+                    width: `${Math.max(progressPercent, previewTree.totalOnTimeCompletions > 0 ? 8 : 4)}%`
+                  }}
                 />
               </div>
             </div>
@@ -884,8 +872,12 @@ export function ParentsCornerScreen({
               ) : null}
 
               {confirmResetTree ? (
-                <div className="parents-confirm-box">
-                  <p className="parents-confirm-copy">
+                <div
+                  className="parents-confirm-box"
+                  role="alertdialog"
+                  aria-labelledby={`${baseId}-confirm-reset-tree`}
+                >
+                  <p id={`${baseId}-confirm-reset-tree`} className="parents-confirm-copy">
                     Reset {activeChild.name}&apos;s Growing Tree to 0 ★ and 0 runs? This logs a
                     fresh start entry.
                   </p>
@@ -938,33 +930,47 @@ export function ParentsCornerScreen({
               <span>No manual star adjustments yet for {activeChild.name}.</span>
             </div>
           ) : (
-            <ul className="parents-history-list">
-              {decodedHistory.map((entry, idx) => (
-                <li
-                  key={`${entry.timestampEpochMillis}-${entry.resultingStars}-${idx}`}
-                  className="parents-history-item"
-                >
-                  <div className="parents-history-top">
-                    <span
-                      className={`badge-pill ${
-                        entry.deltaStars < 0
-                          ? "badge-pill--alert"
-                          : entry.deltaStars === 0
-                            ? "badge-pill--muted"
-                            : ""
-                      }`.trim()}
-                    >
-                      {formatDeltaLabel(entry.deltaStars)}
+            <>
+              <ul className="parents-history-list">
+                {visibleHistory.map((entry, idx) => (
+                  <li
+                    key={`${entry.timestampEpochMillis}-${entry.resultingStars}-${idx}`}
+                    className="parents-history-item"
+                  >
+                    <div className="parents-history-top">
+                      <span
+                        className={`badge-pill ${
+                          entry.deltaStars < 0
+                            ? "badge-pill--alert"
+                            : entry.deltaStars === 0
+                              ? "badge-pill--muted"
+                              : ""
+                        }`.trim()}
+                      >
+                        {formatDeltaLabel(entry.deltaStars)}
+                      </span>
+                      <strong>{entry.resultingStars} ★ total</strong>
+                      <span>{StarAdjustmentReason.label(entry.reasonKey)}</span>
+                    </div>
+                    <span className="parents-history-meta">
+                      By {entry.actorName} · {formatAdjustmentTimestamp(entry.timestampEpochMillis)}
                     </span>
-                    <strong>{entry.resultingStars} ★ total</strong>
-                    <span>{StarAdjustmentReason.label(entry.reasonKey)}</span>
-                  </div>
-                  <span className="parents-history-meta">
-                    By {entry.actorName} · {formatAdjustmentTimestamp(entry.timestampEpochMillis)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+              {hasMoreHistory ? (
+                <div className="parents-action-row">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-expanded={showAllHistory}
+                    onClick={() => setShowAllHistory((prev) => !prev)}
+                  >
+                    {showAllHistory ? "Show fewer" : `Show all (${decodedHistory.length})`}
+                  </button>
+                </div>
+              ) : null}
+            </>
           )}
         </section>
       ) : null}
@@ -1032,24 +1038,6 @@ export function ParentsCornerScreen({
                 <IconPreview iconKey={newChildAvatar} customIcons={customIcons} size={24} decorative />
                 <span>Choose Avatar Icon</span>
               </button>
-              <div className="parents-avatar-grid" role="group" aria-label="New child avatar">
-                {avatarChoices.map((icon) => {
-                  const selected = newChildAvatar === icon.key;
-                  return (
-                    <button
-                      key={icon.key}
-                      type="button"
-                      className="choice-pill parents-avatar-pill"
-                      aria-pressed={selected}
-                      aria-label={icon.label}
-                      onClick={() => setNewChildAvatar(icon.key)}
-                    >
-                      {selected ? <span aria-hidden="true">✓</span> : null}
-                      <IconPreview iconKey={icon.key} customIcons={customIcons} size={24} decorative />
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <div className="parents-reason-group">
@@ -1192,29 +1180,6 @@ export function ParentsCornerScreen({
                         />
                         <span>Choose Avatar Icon</span>
                       </button>
-                      <div className="parents-avatar-grid" role="group" aria-label={`Avatar for ${child.name}`}>
-                        {avatarChoices.map((icon) => {
-                          const selected = editProfileAvatar === icon.key;
-                          return (
-                            <button
-                              key={icon.key}
-                              type="button"
-                              className="choice-pill parents-avatar-pill"
-                              aria-pressed={selected}
-                              aria-label={icon.label}
-                              onClick={() => setEditProfileAvatar(icon.key)}
-                            >
-                              {selected ? <span aria-hidden="true">✓</span> : null}
-                              <IconPreview
-                                iconKey={icon.key}
-                                customIcons={customIcons}
-                                size={24}
-                                decorative
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
                     </div>
 
                     <div className="parents-reason-group">
@@ -1258,8 +1223,15 @@ export function ParentsCornerScreen({
                 ) : null}
 
                 {isConfirmingDelete ? (
-                  <div className="parents-confirm-box">
-                    <p className="parents-confirm-copy">
+                  <div
+                    className="parents-confirm-box"
+                    role="alertdialog"
+                    aria-labelledby={`${baseId}-confirm-delete-child-${child.id}`}
+                  >
+                    <p
+                      id={`${baseId}-confirm-delete-child-${child.id}`}
+                      className="parents-confirm-copy"
+                    >
                       Delete {child.name}&apos;s profile? This records a sync tombstone so it
                       won&apos;t reappear from other devices.
                     </p>
@@ -1327,21 +1299,6 @@ export function ParentsCornerScreen({
           >
             Test Chime
           </button>
-        </div>
-
-        <div className="switch-stack">
-          <AccessibleSwitchRow
-            title="Bedtime Dark"
-            description="Soft low-light colors designed for calm evening routines."
-            checked={isDark}
-            onToggle={onToggleDark}
-          />
-          <AccessibleSwitchRow
-            title="Christmas Storybook"
-            description="Festive evergreen colors, ornaments, and cheerful sleigh-bell chimes."
-            checked={isChristmas}
-            onToggle={onToggleChristmas}
-          />
         </div>
 
         <div className="parents-settings-group">
@@ -1680,8 +1637,12 @@ export function ParentsCornerScreen({
             </div>
 
             {confirmDeleteAccount ? (
-              <div className="parents-confirm-box">
-                <p className="parents-confirm-copy">
+              <div
+                className="parents-confirm-box"
+                role="alertdialog"
+                aria-labelledby={`${baseId}-confirm-delete-account`}
+              >
+                <p id={`${baseId}-confirm-delete-account`} className="parents-confirm-copy">
                   Permanently delete your account and cloud profile? If you are the last member of
                   this household, its cloud rows are deleted too; local device data resets to
                   defaults.
@@ -1749,6 +1710,8 @@ export function ParentsCornerScreen({
             accept="application/json,.json"
             className="parents-file-input"
             data-testid="backup-file-input"
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={(e) => void handleBackupFileSelected(e)}
           />
           <div className="parents-action-row">
@@ -1781,6 +1744,8 @@ export function ParentsCornerScreen({
             accept="application/json,.json"
             className="parents-file-input"
             data-testid="icons-file-input"
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={(e) => void handleIconsFileSelected(e)}
           />
           <div className="parents-action-row">

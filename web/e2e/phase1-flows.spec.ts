@@ -156,8 +156,9 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await editor.getByRole("button", { name: "Weekdays", exact: true }).click();
     await editor.getByRole("switch", { name: /remind when to start/i }).click();
 
-    // Configure step 1 as a flexible counted step
+    // Configure step 1 as a flexible counted step (expand per-step More options disclosure #17)
     await editor.getByLabel(/step title/i).first().fill("Read Books");
+    await editor.getByRole("button", { name: /more options/i }).first().click();
     await editor.getByRole("switch", { name: /flexible step/i }).first().click();
     await editor.getByRole("button", { name: /increase counted items for read books/i }).click();
     await editor.getByRole("button", { name: "2m", exact: true }).click();
@@ -168,7 +169,8 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     // Schedule summary pill appears on Home
     await expect(page.getByText("By 8:00 AM · Weekdays")).toBeVisible();
 
-    // Reorder Daily Routines using Move Down button on Morning Preschool
+    // Toggle Reorder mode (#18) and reorder Daily Routines using Move Down button on Morning Preschool
+    await page.getByRole("button", { name: /^reorder$/i }).click();
     const dailyList = page.getByRole("list", { name: "Daily Routines" });
     await dailyList.getByRole("button", { name: "Move Morning Preschool down" }).click();
 
@@ -908,5 +910,77 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     expect(sketchSaveMetrics.saveBottom).toBeLessThanOrEqual(sketchSaveMetrics.viewportHeight);
 
     await assertWcagAndTargets(page, "New Drawing with pinned Save footer on 360x800");
+  });
+
+  test("Above-the-fold Home & Timer ergonomics, active-child Resume banner, pinned Tree Sheet Parents entry, and ModalSheet End Early on 360x800 (#12-#16)", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    // #13: First Daily Routine Start button is immediately above the fold on 360x800
+    const startRect = await page
+      .getByRole("button", { name: "Start Morning Preschool" })
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, viewportHeight: window.innerHeight };
+      });
+    expect(startRect.top).toBeGreaterThanOrEqual(0);
+    expect(startRect.bottom).toBeLessThanOrEqual(startRect.viewportHeight);
+
+    // #16: TreeGardenProgressSheet pins Parents: Adjust Stars & Tools in viewport without scrolling
+    await page.getByRole("button", { name: /tiny sprout|\d+ ★ earned/i }).click();
+    const progressSheet = page.getByTestId("tree-garden-progress-sheet");
+    await expect(progressSheet).toBeVisible();
+    const parentsEntryRect = await progressSheet
+      .locator(".modal-footer")
+      .getByRole("button", { name: /parents: adjust stars & tools/i })
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, viewportHeight: window.innerHeight };
+      });
+    expect(parentsEntryRect.top).toBeGreaterThanOrEqual(0);
+    expect(parentsEntryRect.bottom).toBeLessThanOrEqual(parentsEntryRect.viewportHeight);
+    await progressSheet.getByRole("button", { name: "Close dialog" }).click();
+    await expect(progressSheet).toBeHidden();
+
+    // #15: Active Timer hides global .app-header and fits Done Step above the fold on 360x800
+    await page.getByRole("button", { name: "Start Morning Preschool" }).click();
+    const deadlineSheet = page.getByTestId("start-deadline-prompt-sheet");
+    if (await deadlineSheet.isVisible().catch(() => false)) {
+      await deadlineSheet.getByRole("button", { name: /run without clock goal/i }).click();
+    }
+    await expect(page.getByTestId("timer-clock")).toBeVisible();
+    expect(await page.locator(".app-header").count()).toBe(0);
+
+    const doneStepRect = await page
+      .getByRole("button", { name: /done step|finish routine/i })
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, viewportHeight: window.innerHeight };
+      });
+    expect(doneStepRect.top).toBeGreaterThanOrEqual(0);
+    expect(doneStepRect.bottom).toBeLessThanOrEqual(doneStepRect.viewportHeight);
+
+    // #12: End Early opens accessible ModalSheet with Keep Going / End Routine pinned
+    await page.getByRole("button", { name: /end early/i }).click();
+    const endModal = page.getByTestId("timer-end-confirm-modal");
+    await expect(endModal).toBeVisible();
+    await expect(endModal.locator(".modal-footer").getByRole("button", { name: /end routine/i })).toBeVisible();
+    await endModal.getByRole("button", { name: /keep going/i }).click();
+    await expect(endModal).toBeHidden();
+
+    // #14: Minimizing Active Timer shows top-of-Home ActiveRoutineResumeBanner for activeChild
+    await page.getByRole("button", { name: /^minimize$/i }).click();
+    await waitForHomeHydrated(page);
+    const resumeBanner = page.getByTestId("active-routine-resume-banner");
+    await expect(resumeBanner).toBeVisible();
+    const bannerRect = await resumeBanner.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, viewportHeight: window.innerHeight };
+    });
+    expect(bannerRect.top).toBeGreaterThanOrEqual(0);
+    expect(bannerRect.bottom).toBeLessThanOrEqual(bannerRect.viewportHeight);
   });
 });

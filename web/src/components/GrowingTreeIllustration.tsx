@@ -55,6 +55,13 @@ function starPath(cx: number, cy: number, outerR: number, innerR: number): strin
   return `${pts.join(" ")} Z`;
 }
 
+// Warm-paper-safe high-contrast colors for SVG accents drawn directly over
+// the hand-painted warm-paper tree illustration across all 4 themes (>= 3.0:1).
+const PAPER_OUTLINE_INK = "#2d2926";
+const PAPER_STAR_GOLD = "#b87600";
+const PAPER_LEAF_GREEN = "#2b6e36";
+const PAPER_BERRY_RED = "#a62920";
+
 /**
  * Subtle stage-specific hand-drawn sketchbook flair so all 6 TreeGrowthEngine stages
  * remain visually distinct even when sharing one of the 3 hand-painted POC artwork tiers.
@@ -70,15 +77,17 @@ function renderStageAccent(stageId: TreeStageId) {
             cx="154"
             cy="42"
             r="4.5"
-            fill="var(--color-primary-fill)"
-            opacity="0.72"
+            fill={PAPER_LEAF_GREEN}
+            stroke={PAPER_OUTLINE_INK}
+            strokeWidth="1.2"
           />
           <circle
             cx="166"
             cy="52"
-            r="2.8"
-            fill="var(--color-tree-star)"
-            opacity="0.85"
+            r="3.2"
+            fill={PAPER_STAR_GOLD}
+            stroke={PAPER_OUTLINE_INK}
+            strokeWidth="1.1"
           />
         </g>
       );
@@ -88,10 +97,10 @@ function renderStageAccent(stageId: TreeStageId) {
           <path
             d="M36 38 Q46 30 58 34"
             fill="none"
-            stroke="var(--color-primary-fill)"
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="2.4"
             strokeLinecap="round"
-            opacity="0.7"
+            opacity="0.82"
           />
         </g>
       );
@@ -101,18 +110,18 @@ function renderStageAccent(stageId: TreeStageId) {
           <path
             d="M32 36 Q46 24 62 32"
             fill="none"
-            stroke="var(--color-primary-fill)"
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="2.6"
             strokeLinecap="round"
-            opacity="0.8"
+            opacity="0.86"
           />
           <path
             d="M140 30 Q154 24 166 36"
             fill="none"
-            stroke="var(--color-primary-fill)"
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="2.6"
             strokeLinecap="round"
-            opacity="0.8"
+            opacity="0.86"
           />
         </g>
       );
@@ -122,17 +131,17 @@ function renderStageAccent(stageId: TreeStageId) {
           <circle
             cx="34"
             cy="40"
-            r="4"
-            fill="var(--color-tree-star)"
-            stroke="var(--color-card)"
+            r="4.2"
+            fill={PAPER_STAR_GOLD}
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="1.4"
           />
           <circle
             cx="168"
             cy="40"
-            r="4"
-            fill="var(--color-tree-star)"
-            stroke="var(--color-card)"
+            r="4.2"
+            fill={PAPER_STAR_GOLD}
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="1.4"
           />
         </g>
@@ -145,22 +154,22 @@ function renderStageAccent(stageId: TreeStageId) {
             cy="96"
             r="80"
             fill="none"
-            stroke="var(--color-tree-star)"
-            strokeWidth="2.2"
+            stroke={PAPER_STAR_GOLD}
+            strokeWidth="2.4"
             strokeDasharray="6 7"
-            opacity="0.72"
+            opacity="0.9"
           />
           <path
             d={starPath(32, 34, 7.5, 3.2)}
-            fill="var(--color-tree-star)"
-            stroke="var(--color-card)"
-            strokeWidth="1.2"
+            fill={PAPER_STAR_GOLD}
+            stroke={PAPER_OUTLINE_INK}
+            strokeWidth="1.4"
           />
           <path
             d={starPath(168, 34, 7.5, 3.2)}
-            fill="var(--color-tree-star)"
-            stroke="var(--color-card)"
-            strokeWidth="1.2"
+            fill={PAPER_STAR_GOLD}
+            stroke={PAPER_OUTLINE_INK}
+            strokeWidth="1.4"
           />
         </g>
       );
@@ -238,8 +247,8 @@ export function GrowingTreeIllustration({
                 <path
                   key={idx}
                   d={starPath(star.cx, star.cy, star.r, star.r * 0.45)}
-                  fill="var(--color-tree-star)"
-                  stroke="var(--color-card)"
+                  fill={PAPER_STAR_GOLD}
+                  stroke={PAPER_OUTLINE_INK}
                   strokeWidth="1.6"
                   strokeLinejoin="round"
                   className="growing-tree-twinkle-star"
@@ -253,8 +262,8 @@ export function GrowingTreeIllustration({
             <g data-christmas-decor="true">
               <path
                 d={starPath(100, 20, 10, 4.4)}
-                fill="var(--color-tree-star)"
-                stroke="var(--color-ink)"
+                fill={PAPER_STAR_GOLD}
+                stroke={PAPER_OUTLINE_INK}
                 strokeWidth="1.4"
                 strokeLinejoin="round"
               />
@@ -262,16 +271,16 @@ export function GrowingTreeIllustration({
                 cx="26"
                 cy="174"
                 r="4.2"
-                fill="var(--color-destructive-text)"
-                stroke="var(--color-card)"
+                fill={PAPER_BERRY_RED}
+                stroke={PAPER_OUTLINE_INK}
                 strokeWidth="1.3"
               />
               <circle
                 cx="36"
                 cy="178"
                 r="3.6"
-                fill="var(--color-primary-fill)"
-                stroke="var(--color-card)"
+                fill={PAPER_LEAF_GREEN}
+                stroke={PAPER_OUTLINE_INK}
                 strokeWidth="1.2"
               />
             </g>
@@ -281,16 +290,16 @@ export function GrowingTreeIllustration({
           <path
             d="M 28 6 C 72 4, 128 8, 172 6 C 188 6, 195 14, 194 30 C 196 74, 192 128, 194 172 C 194 188, 186 195, 170 194 C 126 196, 74 192, 28 194 C 12 194, 5 186, 6 170 C 4 126, 8 74, 6 28 C 6 12, 14 5, 32 6"
             fill="none"
-            stroke={isChristmas ? "var(--color-tree-star)" : "var(--color-primary-fill)"}
+            stroke={isChristmas ? PAPER_STAR_GOLD : PAPER_OUTLINE_INK}
             strokeWidth="6.2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            opacity="0.24"
+            opacity="0.22"
           />
           <path
             d="M 26 6 C 72 4, 128 8, 172 6 C 188 6, 195 14, 194 30 C 196 74, 192 128, 194 172 C 194 188, 186 195, 170 194 C 126 196, 74 192, 28 194 C 12 194, 5 186, 6 170 C 4 126, 8 74, 6 28 C 6 12, 14 5, 34 6"
             fill="none"
-            stroke={isChristmas ? "var(--color-tree-star)" : "var(--color-card-border)"}
+            stroke={isChristmas ? PAPER_STAR_GOLD : PAPER_OUTLINE_INK}
             strokeWidth="3.2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -298,11 +307,11 @@ export function GrowingTreeIllustration({
           <path
             d="M 30 9.5 C 74 8.5, 126 11, 169 9.5 C 184 10, 190 16, 190 31 C 191 74, 188 126, 190 169 C 189 184, 183 190, 168 190 C 126 191, 74 188, 31 190 C 16 190, 10 183, 10 168 C 9 126, 11 74, 10 31 C 10 16, 16 10, 30 9.5 Z"
             fill="none"
-            stroke="var(--color-primary-fill)"
+            stroke={PAPER_OUTLINE_INK}
             strokeWidth="1.4"
             strokeLinecap="round"
             strokeLinejoin="round"
-            opacity="0.42"
+            opacity="0.45"
           />
         </svg>
 

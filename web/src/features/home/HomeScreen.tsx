@@ -128,19 +128,21 @@ export function HomeScreen({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
   const [routinePendingStart, setRoutinePendingStart] = useState<Routine | null>(null);
+  const [isReorderingDaily, setIsReorderingDaily] = useState(false);
 
   const activeChild = selectedChild ?? children[0] ?? null;
 
-  const otherChildActiveSessions = useMemo(
-    () =>
-      Object.values(liveSessions).filter(
-        (session) =>
-          session.status !== "finished" &&
-          activeChild !== null &&
-          session.childId !== activeChild.id
-      ),
-    [activeChild, liveSessions]
-  );
+  const activeLiveSessions = useMemo(() => {
+    const running = Object.values(liveSessions).filter(
+      (session) => session.status !== "finished"
+    );
+    if (!activeChild) return running;
+    return [...running].sort((a, b) => {
+      const aIsActive = a.childId === activeChild.id ? 0 : 1;
+      const bIsActive = b.childId === activeChild.id ? 0 : 1;
+      return aIsActive - bIsActive;
+    });
+  }, [activeChild, liveSessions]);
 
   const handleRequestStartRoutine = (routine: Routine) => {
     const now = Date.now();
@@ -167,6 +169,7 @@ export function HomeScreen({
   );
 
   const syncPill = getSyncPillInfo(syncStatus.state);
+  const showReorderControls = isReorderingDaily && dailyRoutines.length > 1;
 
   const handleOpenNewRoutine = () => {
     setEditingRoutine(null);
@@ -203,51 +206,6 @@ export function HomeScreen({
 
   return (
     <div className="home-screen">
-      <div className="home-status-bar">
-        <span
-          className={[
-            "badge-pill",
-            syncPill.isMuted ? "badge-pill--muted" : "",
-            syncPill.isAlert ? "badge-pill--alert" : ""
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          aria-live="polite"
-          aria-label={`Sync status: ${syncPill.label.replace(/^✓\s*/, "")}`}
-        >
-          {syncPill.label}
-        </span>
-      </div>
-
-      {showInstallCard && (
-        <section className="install-card" aria-label="Install on Home Screen">
-          <h2 className="card-heading">Install on Home Screen</h2>
-          <p className="card-copy">
-            {isIosSafari
-              ? "Tap Share → Add to Home Screen to keep Rootines one tap away for full-screen timers and offline routines."
-              : "Keep Rootines one tap away for full-screen timers and reliable offline routines."}
-          </p>
-          <div className="install-actions">
-            {canPromptInstall && onPromptInstall && (
-              <button
-                type="button"
-                className="primary-button"
-                onClick={onPromptInstall}
-              >
-                Install App
-              </button>
-            )}
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={onDismissInstall}
-            >
-              Dismiss
-            </button>
-          </div>
-        </section>
-      )}
-
       {children.length > 1 && (
         <div
           className="home-child-switcher"
@@ -279,13 +237,14 @@ export function HomeScreen({
         </div>
       )}
 
-      {otherChildActiveSessions.length > 0 && onResumeLiveSession && (
+      {activeLiveSessions.length > 0 && onResumeLiveSession && (
         <section
-          className="story-card home-install-card"
-          aria-label="Active routines for other children"
+          className="story-card home-active-banner"
+          aria-label="Active routines in progress"
+          data-testid="active-routine-resume-banner"
         >
-          {otherChildActiveSessions.map((session) => (
-            <div key={session.childId} className="home-routine-top">
+          {activeLiveSessions.map((session) => (
+            <div key={session.childId} className="home-active-banner-row">
               <div className="home-routine-text">
                 <span className="badge-pill">
                   <span aria-hidden="true">●</span>
@@ -295,7 +254,7 @@ export function HomeScreen({
               </div>
               <button
                 type="button"
-                className="primary-button"
+                className="primary-button home-active-banner-resume"
                 aria-label={`Resume ${session.childName}'s ${session.routineSnapshot.title}`}
                 onClick={() => onResumeLiveSession(session)}
               >
@@ -316,7 +275,7 @@ export function HomeScreen({
             onTimeCompletions={activeChild.onTimeCompletions}
             totalCompletions={activeChild.totalCompletions}
             isChristmas={isChristmas}
-            size="hero"
+            size={112}
           />
           <span className="home-tree-hero-body">
             <span className="home-tree-hero-title">
@@ -346,37 +305,45 @@ export function HomeScreen({
         </button>
       )}
 
-      <button
-        type="button"
-        className="home-drawing-card"
-        onClick={onOpenDrawingSpace}
-      >
-        <span className="home-drawing-card-main">
-          <span className="home-routine-icon-frame" aria-hidden="true">
-            <span style={{ fontSize: "1.5rem", lineHeight: 1 }}>🎨</span>
-          </span>
-          <span className="home-drawing-card-text">
-            <span className="home-drawing-card-title">Drawing Space</span>
-            <span className="home-drawing-card-meta">{iconCountLabel}</span>
-          </span>
-        </span>
-        <span className="home-drawing-card-action" aria-hidden="true">
-          Open →
-        </span>
-      </button>
-
       <section className="home-section" aria-labelledby="daily-routines-heading">
         <div className="home-section-header">
-          <h2 id="daily-routines-heading" className="section-heading">
-            Daily Routines
-          </h2>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={handleOpenNewRoutine}
-          >
-            + New Routine
-          </button>
+          <div className="home-section-title-group">
+            <h2 id="daily-routines-heading" className="section-heading">
+              Daily Routines
+            </h2>
+            <span
+              className={[
+                "badge-pill",
+                syncPill.isMuted ? "badge-pill--muted" : "",
+                syncPill.isAlert ? "badge-pill--alert" : ""
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              aria-live="polite"
+              aria-label={`Sync status: ${syncPill.label.replace(/^✓\s*/, "")}`}
+            >
+              {syncPill.label}
+            </span>
+          </div>
+          <div className="home-section-actions">
+            {dailyRoutines.length > 1 && (
+              <button
+                type="button"
+                className="secondary-button"
+                aria-pressed={showReorderControls}
+                onClick={() => setIsReorderingDaily((prev) => !prev)}
+              >
+                {showReorderControls ? "Done Reordering" : "Reorder"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary-button"
+              onClick={handleOpenNewRoutine}
+            >
+              + New Routine
+            </button>
+          </div>
         </div>
 
         {dailyRoutines.length === 0 ? (
@@ -392,6 +359,7 @@ export function HomeScreen({
             getKey={(routine) => routine.id}
             getLabel={(routine) => routine.title}
             onReorder={handleReorderDaily}
+            disabled={!showReorderControls}
             ariaLabel="Daily Routines"
             renderItem={(routine, _index, controls) => {
               const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
@@ -428,7 +396,7 @@ export function HomeScreen({
                         </p>
                       </div>
                     </div>
-                    {controls.renderControls()}
+                    {showReorderControls ? controls.renderControls() : null}
                   </div>
 
                   {(scheduleSummary || active || assignedNames.length > 0) && (
@@ -573,6 +541,54 @@ export function HomeScreen({
               );
             })}
           </ul>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className="home-drawing-card"
+        onClick={onOpenDrawingSpace}
+      >
+        <span className="home-drawing-card-main">
+          <span className="home-routine-icon-frame" aria-hidden="true">
+            <span style={{ fontSize: "1.5rem", lineHeight: 1 }}>🎨</span>
+          </span>
+          <span className="home-drawing-card-text">
+            <span className="home-drawing-card-title">Drawing Space</span>
+            <span className="home-drawing-card-meta">{iconCountLabel}</span>
+          </span>
+        </span>
+        <span className="home-drawing-card-action" aria-hidden="true">
+          Open →
+        </span>
+      </button>
+
+      {showInstallCard && (
+        <section className="install-card" aria-label="Install on Home Screen">
+          <h2 className="card-heading">Install on Home Screen</h2>
+          <p className="card-copy">
+            {isIosSafari
+              ? "Tap Share → Add to Home Screen to keep Rootines one tap away for full-screen timers and offline routines."
+              : "Keep Rootines one tap away for full-screen timers and reliable offline routines."}
+          </p>
+          <div className="install-actions">
+            {canPromptInstall && onPromptInstall && (
+              <button
+                type="button"
+                className="primary-button"
+                onClick={onPromptInstall}
+              >
+                Install App
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onDismissInstall}
+            >
+              Dismiss
+            </button>
+          </div>
         </section>
       )}
 

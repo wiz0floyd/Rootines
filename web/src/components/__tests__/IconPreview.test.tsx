@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   BUILTIN_ICONS,
   SketchStrokeCodec,
+  contrastRatio,
   type CustomSketchIcon
 } from "@rootines/domain";
 import {
@@ -175,19 +178,79 @@ describe("IconPreview", () => {
     expect(hasResolvedCustomIcon("emoji_🦕", SAMPLE_CUSTOM_ICONS)).toBe(false);
   });
 
-  it("renders native emoji_, tinted emojic_, and pyjamas/pajamas alias icons", () => {
+  it("renders native emoji_, tinted emojic_ with theme-aware CSS vars, and pyjamas/pajamas alias icons (#9)", () => {
     const { rerender } = render(<IconPreview iconKey="emoji_🦕" />);
     expect(screen.getByRole("img", { name: "Dino" })).toHaveTextContent("🦕");
 
-    rerender(<IconPreview iconKey="emojic_coral:★" />);
-    const tinted = screen.getByRole("img", { name: "Star Symbol" });
-    expect(tinted).toHaveTextContent("★");
+    const tintKeys = [
+      "coral",
+      "tangerine",
+      "gold",
+      "mint",
+      "sky",
+      "periwinkle",
+      "berry",
+      "lavender"
+    ] as const;
+
+    for (const key of tintKeys) {
+      rerender(<IconPreview iconKey={`emojic_${key}:★`} />);
+      const tinted = screen.getByRole("img", { name: "Star Symbol" });
+      expect(tinted).toHaveTextContent("★");
+      expect(tinted.style.color).toBe(`var(--emoji-tint-${key})`);
+    }
 
     rerender(<IconPreview iconKey="pyjamas" />);
     expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
 
     rerender(<IconPreview iconKey="pajamas" />);
     expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
+  });
+
+  it("achieves >= 4.5:1 WCAG AA contrast for all 8 --emoji-tint-* tokens on dark and light card surfaces (#9)", () => {
+    const tokensCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/styles/tokens.css"),
+      "utf-8"
+    );
+
+    const extractThemeBlock = (themeSelector: string): string => {
+      const idx = tokensCss.indexOf(themeSelector);
+      expect(idx, `Missing theme block ${themeSelector}`).toBeGreaterThanOrEqual(0);
+      const braceStart = tokensCss.indexOf("{", idx);
+      const braceEnd = tokensCss.indexOf("}", braceStart);
+      return tokensCss.slice(braceStart + 1, braceEnd);
+    };
+
+    const tintKeys = [
+      "coral",
+      "tangerine",
+      "gold",
+      "mint",
+      "sky",
+      "periwinkle",
+      "berry",
+      "lavender"
+    ] as const;
+
+    const themeSurfaces: ReadonlyArray<{ selector: string; bgHex: string }> = [
+      { selector: ':root[data-theme="daylight"]', bgHex: "#fffdf7" },
+      { selector: ':root[data-theme="bedtime-dark"]', bgHex: "#232636" },
+      { selector: ':root[data-theme="christmas-daylight"]', bgHex: "#fffdf9" },
+      { selector: ':root[data-theme="christmas-dark"]', bgHex: "#1a2a25" }
+    ];
+
+    for (const { selector, bgHex } of themeSurfaces) {
+      const block = extractThemeBlock(selector);
+      for (const key of tintKeys) {
+        const match = new RegExp(`--emoji-tint-${key}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
+        expect(match, `Missing --emoji-tint-${key} in ${selector}`).not.toBeNull();
+        const hex = match![1]!;
+        expect(
+          contrastRatio(hex, bgHex),
+          `${selector} --emoji-tint-${key} (${hex}) on ${bgHex}`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it("renders photo custom icons as data URI <img> elements matching their mime prefix", () => {
@@ -255,6 +318,38 @@ describe("IconPickerModal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Cocoa Mug/i }));
     expect(onSelect).toHaveBeenCalledWith("sketch_mug_2");
+  });
+
+  it("renders category filter chips in a compact horizontally scrollable strip (#21)", () => {
+    render(
+      <IconPickerModal
+        isOpen={true}
+        selectedIconKey="brush_teeth"
+        customIcons={SAMPLE_CUSTOM_ICONS}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const categoryGroup = screen.getByRole("group", { name: "Icon categories" });
+    expect(categoryGroup).toHaveClass("icon-picker-categories");
+    const chips = Array.from(categoryGroup.querySelectorAll("button"));
+    expect(chips.length).toBeGreaterThan(1);
+    for (const chip of chips) {
+      expect(chip).toHaveClass("choice-pill", "icon-picker-category-chip");
+    }
+
+    const sharedCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/shared.css"),
+      "utf-8"
+    );
+    const categoriesMatch = /\.icon-picker-categories\s*\{([^}]*)\}/.exec(sharedCss);
+    expect(categoriesMatch).not.toBeNull();
+    const categoriesBody = categoriesMatch![1]!;
+    expect(categoriesBody).toContain("overflow-x: auto;");
+    expect(categoriesBody).toContain("flex-wrap: nowrap;");
+    expect(categoriesBody).toContain("scrollbar-width: thin;");
+    expect(sharedCss).toMatch(/\.icon-picker-category-chip\s*\{[^}]*flex-shrink:\s*0;/);
   });
 
   it("shows empty state in My Icons when no custom icons exist", () => {

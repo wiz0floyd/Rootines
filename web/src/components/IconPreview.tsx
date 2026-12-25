@@ -32,6 +32,17 @@ export const SKETCH_COLOR_HEX: Record<string, string> = {
   eraser: SKETCH_PAPER_HEX
 };
 
+const EMOJI_TINT_KEYS = new Set<string>([
+  "coral",
+  "tangerine",
+  "gold",
+  "mint",
+  "sky",
+  "periwinkle",
+  "berry",
+  "lavender"
+]);
+
 const STROKE_WIDTH_MAP: Record<SketchStrokeWidthCode, number> = {
   s: 4,
   m: 7,
@@ -208,7 +219,9 @@ export function IconPreview({
           ? "var(--color-accent-text)"
           : parsedEmoji.fontColorKey === "ink"
             ? "var(--color-ink)"
-            : (SKETCH_COLOR_HEX[parsedEmoji.fontColorKey] ?? "var(--color-ink)");
+            : EMOJI_TINT_KEYS.has(parsedEmoji.fontColorKey)
+              ? `var(--emoji-tint-${parsedEmoji.fontColorKey})`
+              : "var(--color-ink)";
 
     return (
       <span

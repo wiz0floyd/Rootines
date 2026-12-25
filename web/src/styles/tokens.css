@@ -37,6 +37,16 @@
   --color-destructive-text: #a62920;
   --color-card-border: #8b5e3c;
 
+  /* Theme-aware tinted emoji tokens (>= 4.5:1 on --color-card & --color-paper-warm) */
+  --emoji-tint-coral: #c43831;
+  --emoji-tint-tangerine: #b04f12;
+  --emoji-tint-gold: #946100;
+  --emoji-tint-mint: #1b7850;
+  --emoji-tint-sky: #186b9c;
+  --emoji-tint-periwinkle: #4454ba;
+  --emoji-tint-berry: #a82864;
+  --emoji-tint-lavender: #74449e;
+
   /* Colored-pencil sketchbook surface tokens */
   --sketch-wash-top: rgb(87 184 107 / 0.12);
   --sketch-wash-bottom: rgb(242 201 76 / 0.14);
@@ -73,6 +83,15 @@
   --color-destructive-text: #ff9b94;
   --color-card-border: #8e95b0;
 
+  --emoji-tint-coral: #ff8f88;
+  --emoji-tint-tangerine: #ffab6b;
+  --emoji-tint-gold: #f6cb58;
+  --emoji-tint-mint: #6ee0a8;
+  --emoji-tint-sky: #73c9ff;
+  --emoji-tint-periwinkle: #a2b0ff;
+  --emoji-tint-berry: #ff8ac0;
+  --emoji-tint-lavender: #cda6ff;
+
   --sketch-wash-top: rgb(108 124 231 / 0.11);
   --sketch-wash-bottom: rgb(246 203 88 / 0.08);
   --sketch-doodle: rgb(246 203 88 / 0.16);
@@ -105,6 +124,15 @@
   --color-destructive-text: #a82424;
   --color-card-border: #6b625b;
 
+  --emoji-tint-coral: #c43831;
+  --emoji-tint-tangerine: #b04f12;
+  --emoji-tint-gold: #946100;
+  --emoji-tint-mint: #1b7850;
+  --emoji-tint-sky: #186b9c;
+  --emoji-tint-periwinkle: #4454ba;
+  --emoji-tint-berry: #a82864;
+  --emoji-tint-lavender: #74449e;
+
   --sketch-wash-top: rgb(30 107 67 / 0.11);
   --sketch-wash-bottom: rgb(198 58 58 / 0.1);
   --sketch-doodle: rgb(198 58 58 / 0.17);
@@ -136,6 +164,15 @@
   --color-tree-star: #f7cf5b;
   --color-destructive-text: #ff9b96;
   --color-card-border: #8aa39a;
+
+  --emoji-tint-coral: #ff8f88;
+  --emoji-tint-tangerine: #ffab6b;
+  --emoji-tint-gold: #f6cb58;
+  --emoji-tint-mint: #6ee0a8;
+  --emoji-tint-sky: #73c9ff;
+  --emoji-tint-periwinkle: #a2b0ff;
+  --emoji-tint-berry: #ff8ac0;
+  --emoji-tint-lavender: #cda6ff;
 
   --sketch-wash-top: rgb(240 110 110 / 0.11);
   --sketch-wash-bottom: rgb(247 207 91 / 0.1);
@@ -196,6 +233,8 @@ body {
   max-width: 48rem;
   margin: 0 auto;
   padding: 1rem;
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -432,56 +471,6 @@ body {
   background-color: var(--color-on-primary);
 }
 
-.choice-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.625rem;
-}
-
-.choice-pill {
-  min-height: 48px;
-  min-width: 48px;
-  padding: 0.625rem 0.875rem;
-  border-radius: var(--sketch-radius-pill);
-  border: 2px solid var(--color-chip-border-unselected);
-  background-color: var(--color-card);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 11px,
-    var(--sketch-hatch) 11px 13px
-  );
-  box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
-  color: var(--color-ink);
-  font: inherit;
-  font-weight: 700;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
-}
-
-.choice-pill:active:not(:disabled) {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
-}
-
-.choice-pill[aria-pressed="true"] {
-  background-color: var(--color-chip-fill);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 10px,
-    var(--sketch-hatch-accent) 10px 12px
-  );
-  color: var(--color-on-chip);
-  border-color: var(--color-chip-border-selected);
-  border-width: 3px;
-  font-weight: 700;
-}
-
 .active-tag {
   font-size: 0.75rem;
   font-weight: 700;
@@ -515,22 +504,6 @@ body {
   gap: 0.625rem;
 }
 
-.secondary-button {
-  min-height: 48px;
-  min-width: 48px;
-  padding: 0.625rem 1rem;
-  border-radius: var(--sketch-radius-btn);
-  border: 2px solid var(--color-chip-border-selected);
-  background-color: var(--color-card);
-  color: var(--color-accent-text);
-  font-family: var(--font-display);
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
 .readiness-list {
   margin: 0;
   padding-left: 1.25rem;
@@ -552,7 +525,6 @@ a:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .switch-row,
-  .choice-pill,
   .tree-progress-fill {
     transition: none;
   }

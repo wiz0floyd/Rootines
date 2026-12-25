@@ -481,94 +481,79 @@ export function SketchCanvasModal({
       onClose={handleRequestClose}
       testId="sketch-canvas-modal"
       footer={
-        <div className="modal-footer-stack">
-          {errorMessage && (
-            <div className="inline-alert inline-alert--error" role="alert">
-              {errorMessage}
+        showDiscardConfirm ? (
+          <div
+            className="sketch-discard-box"
+            role="alertdialog"
+            aria-labelledby={discardTitleId}
+          >
+            <h3 id={discardTitleId} className="sketch-discard-title">
+              Discard changes?
+            </h3>
+            <p className="card-copy">
+              You have unsaved edits to this drawing. Keep drawing to save them, or discard your
+              changes.
+            </p>
+            <div className="sketch-discard-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setShowDiscardConfirm(false)}
+              >
+                Keep Drawing
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                onClick={() => {
+                  setShowDiscardConfirm(false);
+                  onClose();
+                }}
+              >
+                Discard Changes
+              </button>
             </div>
-          )}
-          <div className="drawing-modal-actions">
-            {editingIcon !== null ? (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => void handleSave(true)}
-                disabled={isSaving}
-              >
-                Save as Copy
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={handleRequestClose}
-                disabled={isSaving}
-              >
-                Cancel
-              </button>
-            )}
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => void handleSave(false)}
-              disabled={isSaving}
-            >
-              {isSaving ? "Saving…" : "Save"}
-            </button>
           </div>
-        </div>
+        ) : (
+          <div className="modal-footer-stack">
+            {errorMessage && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                {errorMessage}
+              </div>
+            )}
+            <div className="drawing-modal-actions">
+              {editingIcon !== null ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void handleSave(true)}
+                  disabled={isSaving}
+                >
+                  Save as Copy
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={handleRequestClose}
+                  disabled={isSaving}
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => void handleSave(false)}
+                disabled={isSaving}
+              >
+                {isSaving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        )
       }
     >
-      {showDiscardConfirm && (
-        <div
-          className="sketch-discard-box"
-          role="alertdialog"
-          aria-labelledby={discardTitleId}
-        >
-          <h3 id={discardTitleId} className="sketch-discard-title">
-            Discard changes?
-          </h3>
-          <p className="card-copy">
-            You have unsaved edits to this drawing. Keep drawing to save them, or discard your
-            changes.
-          </p>
-          <div className="sketch-discard-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => setShowDiscardConfirm(false)}
-            >
-              Keep Drawing
-            </button>
-            <button
-              type="button"
-              className="danger-button"
-              onClick={() => {
-                setShowDiscardConfirm(false);
-                onClose();
-              }}
-            >
-              Discard Changes
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="form-field">
-        <label htmlFor={labelInputId} className="form-label">
-          Drawing name
-        </label>
-        <input
-          id={labelInputId}
-          type="text"
-          className="text-input"
-          value={label}
-          maxLength={MAX_LABEL_LENGTH}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="My Drawing"
-        />
-      </div>
-
       <p id={canvasHintId} className="form-hint">
         Draw inside the circle using touch, mouse, or pen. Use Undo, Redo, or Clear below.
       </p>
@@ -617,7 +602,7 @@ export function SketchCanvasModal({
         </button>
       </div>
 
-      <div>
+      <div className="sketch-tool-section">
         <h3 className="sketch-section-label">Colors and eraser</h3>
         <div className="sketch-palette" role="group" aria-label="Color palette">
           {PALETTE_ORDER.map((swatch) => {
@@ -638,6 +623,7 @@ export function SketchCanvasModal({
                 className="sketch-swatch"
                 aria-label={swatch.ariaLabel}
                 aria-pressed={isSelected}
+                title={swatch.label}
                 onClick={() => setSelectedColor(swatch.key)}
               >
                 <span
@@ -649,10 +635,12 @@ export function SketchCanvasModal({
                   }
                   style={dotStyle}
                 />
-                <span>{swatch.label}</span>
+                <span className="visually-hidden">{swatch.label}</span>
                 {isSelected && (
                   <>
-                    <span aria-hidden="true">✓</span>
+                    <span aria-hidden="true" className="sketch-swatch-check">
+                      ✓
+                    </span>
                     <span className="visually-hidden"> (selected)</span>
                   </>
                 )}
@@ -662,7 +650,7 @@ export function SketchCanvasModal({
         </div>
       </div>
 
-      <div>
+      <div className="sketch-tool-section">
         <h3 className="sketch-section-label">Brush size</h3>
         <div className="sketch-brush-row" role="group" aria-label="Brush sizes">
           {BRUSH_SIZES.map((brush) => {
@@ -691,6 +679,21 @@ export function SketchCanvasModal({
             );
           })}
         </div>
+      </div>
+
+      <div className="form-field">
+        <label htmlFor={labelInputId} className="form-label">
+          Drawing name
+        </label>
+        <input
+          id={labelInputId}
+          type="text"
+          className="text-input"
+          value={label}
+          maxLength={MAX_LABEL_LENGTH}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="My Drawing"
+        />
       </div>
     </ModalSheet>
   );

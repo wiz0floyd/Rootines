@@ -10,6 +10,7 @@ import {
 } from "@rootines/domain";
 import { playCue } from "../../audio/chimeAudioEngine";
 import { IconPreview } from "../../components/IconPreview";
+import { ModalSheet } from "../../components/ModalSheet";
 import { useRoutineStore } from "../../data/routineStore";
 import {
   addLiveSegment,
@@ -586,63 +587,54 @@ export function ActiveTimerScreen({
       className="timer-screen"
       aria-label={`${timerState.routineSnapshot.title} active timer`}
     >
-      <div className="story-card timer-card">
-        <div className="timer-header-top">
-          <div className="timer-meta-pills">
-            <span className="badge-pill badge-pill--muted">{timerState.childName}</span>
-            {timerState.effectiveTargetEpochMillis !== null ? (
-              <span className="badge-pill badge-pill--muted">
-                By {formatTargetClock(timerState.effectiveTargetEpochMillis)}
-              </span>
-            ) : null}
-            {timerState.updatedByDeviceId &&
-            timerState.updatedByDeviceId !== deviceId &&
-            timerState.updatedByName ? (
-              <span className="badge-pill">
-                Live · Updated by {timerState.updatedByName}
-              </span>
-            ) : null}
-          </div>
-          <span
-            className={`badge-pill ${wakeLock.held ? "" : "badge-pill--muted"}`.trim()}
-          >
-            <span aria-hidden="true">{wakeLock.held ? "●" : "○"}</span>
-            {wakeLockLabel}
-          </span>
-        </div>
-
-        <h1 className="timer-routine-title">{timerState.routineSnapshot.title}</h1>
-
-        <div className="action-row">
+      <div className="timer-top-bar">
+        <div className="timer-top-row">
           {onMinimizeToHome ? (
             <button
               type="button"
-              className="secondary-button"
+              className="secondary-button timer-compact-btn"
               onClick={onMinimizeToHome}
             >
               Minimize
             </button>
           ) : null}
+          <h1 className="timer-routine-title">{timerState.routineSnapshot.title}</h1>
           <button
             type="button"
-            className="choice-pill"
-            aria-pressed={!parentSettings.chimesEnabled}
+            className="choice-pill timer-compact-btn"
+            aria-label="Sound chimes"
+            aria-pressed={parentSettings.chimesEnabled}
             onClick={() =>
               void updateParentSettings?.({ chimesEnabled: !parentSettings.chimesEnabled })
             }
           >
             <span aria-hidden="true">{parentSettings.chimesEnabled ? "🔔" : "🔇"}</span>
-            <span>{parentSettings.chimesEnabled ? "Sound On" : "Muted"}</span>
+            <span>Chimes</span>
           </button>
-          {timerState.currentSegmentIndex > 0 ? (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handlePreviousStep}
-            >
-              Previous Step
-            </button>
+        </div>
+
+        <div className="timer-status-strip">
+          <span className="badge-pill badge-pill--muted timer-status-pill">
+            {timerState.childName}
+          </span>
+          {timerState.effectiveTargetEpochMillis !== null ? (
+            <span className="badge-pill badge-pill--muted timer-status-pill">
+              By {formatTargetClock(timerState.effectiveTargetEpochMillis)}
+            </span>
           ) : null}
+          {timerState.updatedByDeviceId &&
+          timerState.updatedByDeviceId !== deviceId &&
+          timerState.updatedByName ? (
+            <span className="badge-pill timer-status-pill">
+              Live · Updated by {timerState.updatedByName}
+            </span>
+          ) : null}
+          <span
+            className={`badge-pill timer-status-pill ${wakeLock.held ? "" : "badge-pill--muted"}`.trim()}
+          >
+            <span aria-hidden="true">{wakeLock.held ? "●" : "○"}</span>
+            {wakeLockLabel}
+          </span>
         </div>
       </div>
 
@@ -679,7 +671,7 @@ export function ActiveTimerScreen({
             <IconPreview
               iconKey={currentSeg.iconKey}
               customIcons={customIcons}
-              size={56}
+              size={48}
               decorative
             />
             <h2 className="timer-step-title">{currentSeg.title}</h2>
@@ -759,6 +751,15 @@ export function ActiveTimerScreen({
             >
               +1 Min
             </button>
+            {timerState.currentSegmentIndex > 0 ? (
+              <button
+                type="button"
+                className="secondary-button timer-control-btn"
+                onClick={handlePreviousStep}
+              >
+                Previous Step
+              </button>
+            ) : null}
             <button
               type="button"
               className="secondary-button timer-control-btn"
@@ -781,38 +782,6 @@ export function ActiveTimerScreen({
               End Early
             </button>
           </div>
-
-          {isEndConfirmOpen ? (
-            <div
-              className="timer-end-confirm"
-              role="alertdialog"
-              aria-labelledby="timer-end-confirm-heading"
-              aria-describedby="timer-end-confirm-desc"
-            >
-              <h3 id="timer-end-confirm-heading" className="timer-end-confirm-title">
-                End this routine early?
-              </h3>
-              <p id="timer-end-confirm-desc" className="timer-end-confirm-copy">
-                Your progress in this run will stop and no star will be recorded.
-              </p>
-              <div className="timer-end-confirm-actions">
-                <button
-                  type="button"
-                  className="secondary-button timer-control-btn"
-                  onClick={() => setIsEndConfirmOpen(false)}
-                >
-                  Keep Going
-                </button>
-                <button
-                  type="button"
-                  className="danger-button timer-control-btn"
-                  onClick={handleExit}
-                >
-                  End Routine
-                </button>
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : null}
 
@@ -913,6 +882,36 @@ export function ActiveTimerScreen({
         onToggleSkip={handleLiveToggleSkip}
         onRemoveStep={handleLiveRemoveStep}
       />
+
+      <ModalSheet
+        isOpen={isEndConfirmOpen}
+        title="End this routine early?"
+        onClose={() => setIsEndConfirmOpen(false)}
+        testId="timer-end-confirm-modal"
+        footer={
+          <>
+            <button
+              type="button"
+              className="secondary-button timer-control-btn"
+              onClick={() => setIsEndConfirmOpen(false)}
+            >
+              Keep Going
+            </button>
+            <button
+              type="button"
+              className="danger-button timer-control-btn"
+              onClick={handleExit}
+            >
+              End Routine
+            </button>
+          </>
+        }
+      >
+        <p className="card-copy">
+          Your progress in this run will stop and no star will be recorded. You can jump back into
+          any routine from Home whenever you&apos;re ready.
+        </p>
+      </ModalSheet>
 
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {announcement}

@@ -46,6 +46,17 @@ export function TreeGardenProgressSheet({
       title={`${child.name}'s Growing Tree`}
       onClose={onClose}
       testId="tree-garden-progress-sheet"
+      footer={
+        <div className="modal-footer-stack">
+          <button
+            type="button"
+            className="secondary-button tree-parents-button"
+            onClick={onOpenParentsCorner}
+          >
+            Parents: Adjust Stars &amp; Tools
+          </button>
+        </div>
+      }
     >
       <div className="tree-sheet-hero">
         <GrowingTreeIllustration
@@ -152,20 +163,6 @@ export function TreeGardenProgressSheet({
             );
           })}
         </ol>
-      </section>
-
-      <section className="tree-parents-section" aria-label="Parent tools">
-        <p className="card-copy">
-          Grown-ups can adjust stars, manage child profiles, themes, sound chimes, cloud sync,
-          and backups in Parents Corner.
-        </p>
-        <button
-          type="button"
-          className="secondary-button tree-parents-button"
-          onClick={onOpenParentsCorner}
-        >
-          Parents: Adjust Stars &amp; Tools
-        </button>
       </section>
     </ModalSheet>
   );

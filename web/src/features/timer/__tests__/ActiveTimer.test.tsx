@@ -112,6 +112,7 @@ interface HarnessOptions {
   isChristmas?: boolean;
   customIcons?: CustomSketchIcon[];
   onExitToHome?: () => void;
+  onMinimizeToHome?: () => void;
   onStateChangeSpy?: (next: ActiveTimerState) => void;
 }
 
@@ -130,7 +131,8 @@ function createSpies() {
     publishLiveSession: vi.fn<(session: LiveRoutineSession) => Promise<{ applied: boolean; serverSession: LiveRoutineSession }>>(),
     clearLiveSession: vi.fn<(childId: string) => Promise<void>>(),
     updateRoutine: vi.fn<(routine: Routine) => Promise<void>>(),
-    deleteRoutine: vi.fn<(routineId: string) => Promise<void>>()
+    deleteRoutine: vi.fn<(routineId: string) => Promise<void>>(),
+    updateParentSettings: vi.fn<(patch: Partial<MockStoreState["parentSettings"]>) => Promise<void>>()
   };
 }
 
@@ -141,6 +143,7 @@ function TimerHarness({
   isChristmas = false,
   customIcons = [],
   onExitToHome = vi.fn(),
+  onMinimizeToHome,
   onStateChangeSpy,
   remoteLiveSessions,
   spies
@@ -218,6 +221,14 @@ function TimerHarness({
   if (!spies.deleteRoutine.getMockImplementation()) {
     spies.deleteRoutine.mockResolvedValue(undefined);
   }
+  if (!spies.updateParentSettings.getMockImplementation()) {
+    spies.updateParentSettings.mockImplementation(async (patch) => {
+      setStoreState((prev) => ({
+        ...prev,
+        parentSettings: { ...prev.parentSettings, ...patch }
+      }));
+    });
+  }
 
   mockStoreRef.current = {
     ...storeState,
@@ -229,7 +240,8 @@ function TimerHarness({
     publishLiveSession: spies.publishLiveSession,
     clearLiveSession: spies.clearLiveSession,
     updateRoutine: spies.updateRoutine,
-    deleteRoutine: spies.deleteRoutine
+    deleteRoutine: spies.deleteRoutine,
+    updateParentSettings: spies.updateParentSettings
   };
 
   return (
@@ -241,6 +253,7 @@ function TimerHarness({
         setTimerState(next);
       }}
       onExitToHome={onExitToHome}
+      onMinimizeToHome={onMinimizeToHome}
     />
   );
 }
@@ -608,6 +621,12 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "+1m — add 1 minute to Brush Teeth" }));
     expect(screen.getByTestId("timer-clock")).toHaveTextContent("02:45");
 
+    // Expand Quick Add Step disclosure at top of sheet
+    const quickAddToggle = within(dialog).getByRole("button", { name: /\+ Add Quick Step/i });
+    expect(quickAddToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(quickAddToggle);
+    expect(quickAddToggle).toHaveAttribute("aria-expanded", "true");
+
     // Validation error when submitting empty quick step title
     fireEvent.click(within(dialog).getByRole("button", { name: "Add Step" }));
     expect(within(dialog).getByText("Please enter a step title.")).toBeInTheDocument();
@@ -630,7 +649,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(screen.getByTestId("timer-clock")).toHaveTextContent("02:45");
   });
 
-  it("requires inline confirmation before exiting on End Early", () => {
+  it("opens a ModalSheet confirmation before exiting on End Early (Issue #12)", () => {
     const spies = createSpies();
     const onExitToHome = vi.fn();
     const initialState = startRoutineRun({
@@ -645,18 +664,24 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     render(<TimerHarness initialState={initialState} onExitToHome={onExitToHome} spies={spies} />);
 
     fireEvent.click(screen.getByRole("button", { name: /End Early/i }));
-    const confirm = screen.getByRole("alertdialog");
-    expect(confirm).toBeInTheDocument();
+    const modal = screen.getByTestId("timer-end-confirm-modal");
+    expect(modal).toHaveAttribute("role", "dialog");
+    expect(modal).toHaveAttribute("aria-modal", "true");
+    expect(within(modal).getByRole("heading", { name: "End this routine early?" })).toBeInTheDocument();
+    expect(
+      within(modal).getByText(/You can jump back into any routine from Home whenever you're ready\./i)
+    ).toBeInTheDocument();
     expect(onExitToHome).not.toHaveBeenCalled();
 
     // Cancel keeps going
-    fireEvent.click(within(confirm).getByRole("button", { name: /Keep Going/i }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(modal).getByRole("button", { name: /Keep Going/i }));
+    expect(screen.queryByTestId("timer-end-confirm-modal")).toBeNull();
     expect(onExitToHome).not.toHaveBeenCalled();
 
     // Confirm exits and clears live session
     fireEvent.click(screen.getByRole("button", { name: /End Early/i }));
-    fireEvent.click(screen.getByRole("button", { name: /End Routine/i }));
+    const reopenModal = screen.getByTestId("timer-end-confirm-modal");
+    fireEvent.click(within(reopenModal).getByRole("button", { name: /End Routine/i }));
     expect(spies.clearLiveSession).toHaveBeenCalledWith("child_1");
     expect(onExitToHome).toHaveBeenCalledTimes(1);
   });
@@ -1025,6 +1050,203 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       expect(order).toContain("excusedStar");
       expect(order).toContain("saveLiveChanges");
     });
+  });
+
+  it("renders compact top bar with Minimize, static aria-pressed Sound chimes toggle, and Previous Step navigation (Issues #15, #21)", async () => {
+    const spies = createSpies();
+    const onMinimizeToHome = vi.fn();
+    const initialState = startRoutineRun({
+      routine: createRoutine(),
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+
+    render(
+      <TimerHarness
+        initialState={initialState}
+        chimesEnabled={true}
+        onMinimizeToHome={onMinimizeToHome}
+        spies={spies}
+      />
+    );
+
+    const minimizeBtn = screen.getByRole("button", { name: /^Minimize$/i });
+    fireEvent.click(minimizeBtn);
+    expect(onMinimizeToHome).toHaveBeenCalledTimes(1);
+
+    // Static accessible name "Sound chimes" containing visible text "Chimes" (SC 2.5.3)
+    const chimesBtn = screen.getByRole("button", { name: "Sound chimes" });
+    expect(chimesBtn).toHaveTextContent("Chimes");
+    expect(chimesBtn).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(chimesBtn);
+    await waitFor(() => {
+      expect(spies.updateParentSettings).toHaveBeenCalledWith({ chimesEnabled: false });
+      expect(screen.getByRole("button", { name: "Sound chimes" })).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      );
+      expect(screen.getByRole("button", { name: "Sound chimes" })).toHaveTextContent("Chimes");
+    });
+
+    // Previous Step only appears after advancing past step 0
+    expect(screen.queryByRole("button", { name: /Previous Step/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
+    const prevBtn = screen.getByRole("button", { name: /Previous Step/i });
+    expect(prevBtn).toBeInTheDocument();
+    fireEvent.click(prevBtn);
+    expect(screen.getByRole("heading", { level: 2, name: "Brush Teeth" })).toBeInTheDocument();
+  });
+
+  it("hides duration steppers on completed steps and places + Add Quick Step toggle at the top of LiveRoutineEditSheet (Issue #20)", () => {
+    const routine = createRoutine();
+    const started = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+    const secondStepState: ActiveTimerState = {
+      ...started,
+      currentSegmentIndex: 1,
+      completedSegmentIds: ["seg_brush"]
+    };
+
+    render(
+      <LiveRoutineEditSheet
+        isOpen={true}
+        timerState={secondStepState}
+        customIcons={[]}
+        onClose={vi.fn()}
+        onReorder={vi.fn()}
+        onUpdateDuration={vi.fn()}
+        onAddStep={vi.fn()}
+      />
+    );
+
+    const sheet = screen.getByTestId("live-edit-sheet");
+
+    // Completed step ("Brush Teeth") must NOT render active -1m/+1m duration steppers
+    expect(
+      within(sheet).queryByRole("button", { name: "−1m — subtract 1 minute from Brush Teeth" })
+    ).toBeNull();
+    expect(
+      within(sheet).queryByRole("button", { name: "+1m — add 1 minute to Brush Teeth" })
+    ).toBeNull();
+    expect(within(sheet).getByText("02:00")).toBeInTheDocument();
+
+    // Non-completed step ("Put On Shoes") still renders active -1m/+1m steppers
+    expect(
+      within(sheet).getByRole("button", { name: "−1m — subtract 1 minute from Put On Shoes" })
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("button", { name: "+1m — add 1 minute to Put On Shoes" })
+    ).toBeInTheDocument();
+
+    // + Add Quick Step disclosure appears BEFORE the sortable step list in DOM order
+    const quickToggle = within(sheet).getByRole("button", { name: /\+ Add Quick Step/i });
+    const stepList = within(sheet).getByRole("list", { name: "Routine steps order" });
+    expect(quickToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      Boolean(quickToggle.compareDocumentPosition(stepList) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+    expect(within(sheet).queryByLabelText("Step title")).toBeNull();
+
+    // Clicking opens the quick add form cleanly
+    fireEvent.click(quickToggle);
+    expect(quickToggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(sheet).getByLabelText("Step title")).toBeInTheDocument();
+
+    // Clicking again collapses it
+    fireEvent.click(quickToggle);
+    expect(quickToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(sheet).queryByLabelText("Step title")).toBeNull();
+  });
+
+  it("wraps Celebration overtime summary in a single p.card-copy and shows minimum visible progress sliver (Issue #21)", async () => {
+    const spies = createSpies();
+    const routine = createRoutine({
+      segments: [
+        {
+          segmentId: "s_only",
+          title: "Brush Teeth",
+          iconKey: "toothbrush",
+          durationSeconds: 60,
+          colorKey: "ocean",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 60
+        }
+      ]
+    });
+    const initialState = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+
+    // 0 stars -> late finish stays at 0 on-time stars (progressPercent = 0, sliver = 4%)
+    const { unmount } = render(
+      <TimerHarness
+        initialState={initialState}
+        initialChild={createChild({ onTimeCompletions: 0, totalCompletions: 0 })}
+        spies={spies}
+      />
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(150_000);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Done Step" }));
+
+    const overtimeRegion = await screen.findByRole("region", { name: "Overtime summary" });
+    const overtimeParagraph = overtimeRegion.querySelector("p.card-copy");
+    expect(overtimeParagraph).not.toBeNull();
+    expect(overtimeParagraph?.querySelector("strong")).toHaveTextContent("Steps with extra time:");
+    expect(overtimeParagraph).toHaveTextContent(/Brush Teeth \(\+/);
+
+    const zeroProgress = screen.getByRole("progressbar", {
+      name: /Progress toward next tree stage/i
+    });
+    expect(zeroProgress).toHaveAttribute("aria-valuenow", "0");
+    expect(zeroProgress.querySelector(".tree-progress-fill")).toHaveStyle({ width: "4%" });
+
+    unmount();
+
+    // 3 stars (exact start of Happy Sapling stage -> progressPercent = 0, totalOnTimeCompletions = 3 -> sliver = 8%)
+    const spies2 = createSpies();
+    const onTimeState = startRoutineRun({
+      routine,
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+    render(
+      <TimerHarness
+        initialState={onTimeState}
+        initialChild={createChild({ onTimeCompletions: 2, totalCompletions: 2 })}
+        spies={spies2}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Done Step" }));
+    await screen.findByRole("heading", { level: 1, name: /Way to go! You earned a Golden Star!/i });
+
+    const saplingProgress = screen.getByRole("progressbar", {
+      name: /Progress toward next tree stage/i
+    });
+    expect(saplingProgress).toHaveAttribute("aria-valuenow", "0");
+    expect(saplingProgress.querySelector(".tree-progress-fill")).toHaveStyle({ width: "8%" });
   });
 });
 

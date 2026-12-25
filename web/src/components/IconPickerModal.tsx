@@ -191,10 +191,14 @@ export function IconPickerModal({
             />
           </div>
 
-          <div className="choice-grid" role="group" aria-label="Icon categories">
+          <div
+            className="icon-picker-categories"
+            role="group"
+            aria-label="Icon categories"
+          >
             <button
               type="button"
-              className="choice-pill"
+              className="choice-pill icon-picker-category-chip"
               aria-pressed={selectedCategory === "all"}
               onClick={() => setSelectedCategory("all")}
             >
@@ -205,7 +209,7 @@ export function IconPickerModal({
               <button
                 key={cat.id}
                 type="button"
-                className="choice-pill"
+                className="choice-pill icon-picker-category-chip"
                 aria-pressed={selectedCategory === cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
               >
