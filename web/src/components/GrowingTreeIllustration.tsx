@@ -1,4 +1,10 @@
 import { TreeGrowthEngine, type TreeStageId } from "@rootines/domain";
+import treeSproutUrl from "../assets/illustrations/tree-sprout.webp";
+import treeSaplingUrl from "../assets/illustrations/tree-sapling.webp";
+import treeBloomingUrl from "../assets/illustrations/tree-blooming.webp";
+import xmasTreeSproutUrl from "../assets/illustrations/xmas-tree-sprout.webp";
+import xmasTreeSaplingUrl from "../assets/illustrations/xmas-tree-sapling.webp";
+import xmasTreeBloomingUrl from "../assets/illustrations/xmas-tree-blooming.webp";
 import "./shared.css";
 
 export interface GrowingTreeIllustrationProps {
@@ -9,13 +15,33 @@ export interface GrowingTreeIllustrationProps {
   label?: string;
 }
 
-const STAR_POSITIONS: readonly { readonly cx: number; readonly cy: number; readonly scale: number }[] = [
-  { cx: 74, cy: 76, scale: 0.65 },
-  { cx: 128, cy: 72, scale: 0.6 },
-  { cx: 98, cy: 52, scale: 0.7 },
-  { cx: 62, cy: 104, scale: 0.55 },
-  { cx: 140, cy: 100, scale: 0.55 }
+const CANOPY_STARS: readonly {
+  readonly cx: number;
+  readonly cy: number;
+  readonly r: number;
+  readonly delaySec: number;
+}[] = [
+  { cx: 58, cy: 52, r: 7.5, delaySec: 0 },
+  { cx: 146, cy: 48, r: 7, delaySec: 0.6 },
+  { cx: 100, cy: 34, r: 8.5, delaySec: 1.2 },
+  { cx: 42, cy: 96, r: 6.5, delaySec: 1.8 },
+  { cx: 160, cy: 92, r: 6.5, delaySec: 2.4 },
+  { cx: 104, cy: 76, r: 6, delaySec: 0.9 }
 ];
+
+function resolveTreeArtworkUrl(stageId: TreeStageId, isChristmas: boolean): string {
+  switch (stageId) {
+    case "tiny_seed":
+    case "little_sprout":
+      return isChristmas ? xmasTreeSproutUrl : treeSproutUrl;
+    case "happy_sapling":
+    case "leafy_tree":
+      return isChristmas ? xmasTreeSaplingUrl : treeSaplingUrl;
+    case "blooming_orchard":
+    case "starlight_tree":
+      return isChristmas ? xmasTreeBloomingUrl : treeBloomingUrl;
+  }
+}
 
 function starPath(cx: number, cy: number, outerR: number, innerR: number): string {
   const pts: string[] = [];
@@ -29,343 +55,123 @@ function starPath(cx: number, cy: number, outerR: number, innerR: number): strin
   return `${pts.join(" ")} Z`;
 }
 
-function renderStageArt(stageId: TreeStageId) {
+/**
+ * Subtle stage-specific hand-drawn sketchbook flair so all 6 TreeGrowthEngine stages
+ * remain visually distinct even when sharing one of the 3 hand-painted POC artwork tiers.
+ */
+function renderStageAccent(stageId: TreeStageId) {
   switch (stageId) {
     case "tiny_seed":
-      return (
-        <g data-stage-art="tiny_seed">
-          {/* Gentle soil pocket */}
-          <ellipse cx="100" cy="146" rx="28" ry="9" fill="var(--color-card-border)" opacity="0.35" />
-          {/* Little root curl */}
-          <path
-            d="M100 146 Q96 156 90 160"
-            fill="none"
-            stroke="var(--color-tree-bark)"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          {/* Plump storybook seed */}
-          <path
-            d="M100 112 C116 122 119 144 100 147 C81 144 84 122 100 112 Z"
-            fill="var(--color-tree-bark)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.5"
-          />
-          {/* Highlight curve */}
-          <path
-            d="M93 124 C91 131 92 136 96 139"
-            fill="none"
-            stroke="var(--color-card)"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          />
-          {/* Tiny hopeful leaf tip */}
-          <path
-            d="M100 112 C104 100 114 96 116 102 C112 108 106 112 100 112 Z"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-
+      return <g data-stage-art="tiny_seed" />;
     case "little_sprout":
       return (
         <g data-stage-art="little_sprout">
-          <path
-            d="M100 148 Q98 122 100 98"
-            fill="none"
-            stroke="var(--color-primary-fill)"
-            strokeWidth="6"
-            strokeLinecap="round"
-          />
-          {/* Left cotyledon leaf */}
-          <path
-            d="M99 116 C78 112 66 96 72 86 C84 88 96 100 99 116 Z"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-          />
-          {/* Right cotyledon leaf */}
-          <path
-            d="M101 110 C122 106 134 90 128 80 C116 82 104 94 101 110 Z"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-          />
-          {/* Soft leaf vein */}
-          <path
-            d="M101 108 Q114 97 123 86"
-            fill="none"
-            stroke="var(--color-chip-fill)"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          {/* Crown bud */}
           <circle
-            cx="100"
-            cy="92"
-            r="6"
-            fill="var(--color-chip-fill)"
-            stroke="var(--color-primary-fill)"
-            strokeWidth="2.5"
+            cx="154"
+            cy="42"
+            r="4.5"
+            fill="var(--color-primary-fill)"
+            opacity="0.72"
+          />
+          <circle
+            cx="166"
+            cy="52"
+            r="2.8"
+            fill="var(--color-tree-star)"
+            opacity="0.85"
           />
         </g>
       );
-
     case "happy_sapling":
       return (
         <g data-stage-art="happy_sapling">
-          {/* Slender trunk */}
           <path
-            d="M94 150 Q96 118 96 90 L104 90 Q104 118 106 150 Z"
-            fill="var(--color-tree-bark)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-          />
-          {/* Branches */}
-          <path
-            d="M97 116 L76 98 M103 110 L124 94"
+            d="M36 38 Q46 30 58 34"
             fill="none"
-            stroke="var(--color-tree-bark)"
-            strokeWidth="5"
-            strokeLinecap="round"
-          />
-          {/* Three fluffy leaf puffs */}
-          <circle
-            cx="74"
-            cy="90"
-            r="20"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-          />
-          <circle
-            cx="126"
-            cy="88"
-            r="19"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-          />
-          <circle
-            cx="100"
-            cy="72"
-            r="24"
-            fill="var(--color-primary-fill)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.2"
-          />
-          <circle cx="94" cy="64" r="7" fill="var(--color-chip-fill)" opacity="0.7" />
-        </g>
-      );
-
-    case "leafy_tree":
-      return (
-        <g data-stage-art="leafy_tree">
-          {/* Sturdy trunk with roots */}
-          <path
-            d="M84 154 Q92 142 91 108 L109 108 Q108 142 116 154 Z"
-            fill="var(--color-tree-bark)"
-            stroke="var(--color-ink)"
+            stroke="var(--color-primary-fill)"
             strokeWidth="2.4"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M98 122 L98 144 M104 118 L105 138"
-            fill="none"
-            stroke="var(--color-ink)"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            opacity="0.45"
-          />
-          {/* Multi-lobed lush canopy */}
-          <g fill="var(--color-primary-fill)" stroke="var(--color-ink)" strokeWidth="2.4">
-            <circle cx="64" cy="94" r="26" />
-            <circle cx="136" cy="94" r="26" />
-            <circle cx="78" cy="66" r="25" />
-            <circle cx="122" cy="66" r="25" />
-            <circle cx="100" cy="58" r="29" />
-            <ellipse cx="100" cy="96" rx="42" ry="26" stroke="none" />
-          </g>
-          {/* Canopy sunlight highlights */}
-          <circle cx="84" cy="56" r="8" fill="var(--color-chip-fill)" opacity="0.65" />
-          <circle cx="120" cy="78" r="7" fill="var(--color-chip-fill)" opacity="0.55" />
-        </g>
-      );
-
-    case "blooming_orchard":
-      return (
-        <g data-stage-art="blooming_orchard">
-          {/* Tall graceful trunk */}
-          <path
-            d="M80 156 Q91 140 90 106 L110 106 Q109 140 120 156 Z"
-            fill="var(--color-tree-bark)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-          {/* Wide orchard canopy */}
-          <g fill="var(--color-primary-fill)" stroke="var(--color-ink)" strokeWidth="2.4">
-            <circle cx="56" cy="94" r="27" />
-            <circle cx="144" cy="94" r="27" />
-            <circle cx="72" cy="62" r="27" />
-            <circle cx="128" cy="62" r="27" />
-            <circle cx="100" cy="50" r="30" />
-            <ellipse cx="100" cy="94" rx="50" ry="28" stroke="none" />
-          </g>
-          {/* Storybook blossoms */}
-          {[
-            [64, 78],
-            [102, 54],
-            [134, 76],
-            [82, 102],
-            [122, 104],
-            [100, 84]
-          ].map(([bx, by], idx) => (
-            <g key={idx} transform={`translate(${bx} ${by})`}>
-              <circle cx="0" cy="-5" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
-              <circle cx="5" cy="0" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
-              <circle cx="0" cy="5" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
-              <circle cx="-5" cy="0" r="4" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1" />
-              <circle cx="0" cy="0" r="3.2" fill="var(--color-tree-star)" />
-            </g>
-          ))}
-        </g>
-      );
-
-    case "starlight_tree":
-      return (
-        <g data-stage-art="starlight_tree">
-          {/* Shimmering starlight halo */}
-          <circle
-            cx="100"
-            cy="78"
-            r="68"
-            fill="none"
-            stroke="var(--color-tree-star)"
-            strokeWidth="2.5"
-            strokeDasharray="6 6"
-            opacity="0.8"
-          />
-          {/* Grand trunk and roots */}
-          <path
-            d="M72 158 Q88 142 88 106 L112 106 Q112 142 128 158 Q110 153 100 158 Q90 153 72 158 Z"
-            fill="var(--color-tree-bark)"
-            stroke="var(--color-ink)"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-          {/* Majestic layered canopy */}
-          <g fill="var(--color-primary-fill)" stroke="var(--color-ink)" strokeWidth="2.5">
-            <circle cx="50" cy="96" r="28" />
-            <circle cx="150" cy="96" r="28" />
-            <circle cx="68" cy="60" r="28" />
-            <circle cx="132" cy="60" r="28" />
-            <circle cx="100" cy="46" r="32" />
-            <ellipse cx="100" cy="96" rx="54" ry="29" stroke="none" />
-          </g>
-          {/* Inner glowing foliage arch */}
-          <path
-            d="M62 84 Q100 50 138 84"
-            fill="none"
-            stroke="var(--color-chip-fill)"
-            strokeWidth="4"
             strokeLinecap="round"
             opacity="0.7"
           />
-          {/* Radiant blossoms + starlight sparkles */}
-          {(
-            [
-              [42, 46],
-              [158, 48],
-              [36, 118],
-              [164, 118]
-            ] as const
-          ).map(([sx, sy], idx) => (
-            <path
-              key={idx}
-              d={starPath(sx, sy, 7, 3)}
-              fill="var(--color-tree-star)"
-              stroke="var(--color-ink)"
-              strokeWidth="1.2"
-            />
-          ))}
-          <circle cx="72" cy="70" r="5" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1.2" />
-          <circle cx="128" cy="68" r="5" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1.2" />
-          <circle cx="100" cy="98" r="5.5" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1.2" />
+        </g>
+      );
+    case "leafy_tree":
+      return (
+        <g data-stage-art="leafy_tree">
+          <path
+            d="M32 36 Q46 24 62 32"
+            fill="none"
+            stroke="var(--color-primary-fill)"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            opacity="0.8"
+          />
+          <path
+            d="M140 30 Q154 24 166 36"
+            fill="none"
+            stroke="var(--color-primary-fill)"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            opacity="0.8"
+          />
+        </g>
+      );
+    case "blooming_orchard":
+      return (
+        <g data-stage-art="blooming_orchard">
+          <circle
+            cx="34"
+            cy="40"
+            r="4"
+            fill="var(--color-tree-star)"
+            stroke="var(--color-card)"
+            strokeWidth="1.4"
+          />
+          <circle
+            cx="168"
+            cy="40"
+            r="4"
+            fill="var(--color-tree-star)"
+            stroke="var(--color-card)"
+            strokeWidth="1.4"
+          />
+        </g>
+      );
+    case "starlight_tree":
+      return (
+        <g data-stage-art="starlight_tree">
+          <circle
+            cx="100"
+            cy="96"
+            r="80"
+            fill="none"
+            stroke="var(--color-tree-star)"
+            strokeWidth="2.2"
+            strokeDasharray="6 7"
+            opacity="0.72"
+          />
+          <path
+            d={starPath(32, 34, 7.5, 3.2)}
+            fill="var(--color-tree-star)"
+            stroke="var(--color-card)"
+            strokeWidth="1.2"
+          />
+          <path
+            d={starPath(168, 34, 7.5, 3.2)}
+            fill="var(--color-tree-star)"
+            stroke="var(--color-card)"
+            strokeWidth="1.2"
+          />
         </g>
       );
   }
 }
 
-function renderChristmasDecor(stageId: TreeStageId) {
-  const isSmall = stageId === "tiny_seed" || stageId === "little_sprout";
-  const topperY =
-    stageId === "tiny_seed"
-      ? 86
-      : stageId === "little_sprout"
-        ? 64
-        : stageId === "happy_sapling"
-          ? 38
-          : stageId === "leafy_tree"
-            ? 24
-            : 16;
-
-  return (
-    <g data-christmas-decor="true">
-      {/* Golden star topper */}
-      <path
-        d={starPath(100, topperY, isSmall ? 10 : 13, isSmall ? 4.5 : 5.5)}
-        fill="var(--color-tree-star)"
-        stroke="var(--color-ink)"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      {isSmall ? (
-        /* Cozy festive bow & berries on ground mound */
-        <g>
-          <circle cx="88" cy="147" r="4.5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.2" />
-          <circle cx="112" cy="147" r="4.5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.2" />
-        </g>
-      ) : (
-        /* Garland swags & ornament baubles */
-        <g>
-          <path
-            d="M62 84 Q100 108 138 84"
-            fill="none"
-            stroke="var(--color-card)"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            strokeDasharray="1 0"
-          />
-          <path
-            d="M72 64 Q100 82 128 64"
-            fill="none"
-            stroke="var(--color-tree-star)"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeDasharray="4 4"
-          />
-          <circle cx="72" cy="90" r="5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.5" />
-          <circle cx="100" cy="98" r="5.5" fill="var(--color-card)" stroke="var(--color-ink)" strokeWidth="1.5" />
-          <circle cx="128" cy="90" r="5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.5" />
-          <circle cx="86" cy="72" r="4.5" fill="var(--color-destructive-text)" stroke="var(--color-card)" strokeWidth="1.4" />
-          <circle cx="114" cy="72" r="4.5" fill="var(--color-tree-star)" stroke="var(--color-ink)" strokeWidth="1.4" />
-        </g>
-      )}
-    </g>
-  );
-}
-
 /**
- * Theme-reactive 6-stage storybook Growing Tree SVG illustration.
- * Uses CSS custom properties from tokens.css so switching across Daylight,
- * Bedtime Dark, Christmas Daylight, and Christmas Dark redraws immediately.
+ * Framed high-resolution colored-pencil & watercolor Growing Tree illustration
+ * ported from the validated Android POC (Sprout, Sapling, and Blooming regular &
+ * Christmas editions) with a double-pass hand-sketched pencil frame, twinkling
+ * canopy stars, stage-specific flair, and a high-contrast star badge.
  */
 export function GrowingTreeIllustration({
   onTimeCompletions,
@@ -377,13 +183,16 @@ export function GrowingTreeIllustration({
   const safeTotal = totalCompletions ?? onTimeCompletions;
   const state = TreeGrowthEngine.evaluate(onTimeCompletions, safeTotal);
   const stage = state.stage;
-  const pixelSize = size === "hero" ? 200 : size === "thumb" ? 72 : Math.max(32, size);
+  const isCustomSize = typeof size === "number";
+  const pixelSize = isCustomSize ? Math.max(48, size) : undefined;
   const sizeClass =
     size === "hero"
       ? "growing-tree--hero"
       : size === "thumb"
         ? "growing-tree--thumb"
         : "";
+  const isThumb = size === "thumb" || (typeof size === "number" && size < 110);
+
   const starWord = state.totalOnTimeCompletions === 1 ? "star" : "stars";
   const resolvedLabel =
     label ??
@@ -391,93 +200,136 @@ export function GrowingTreeIllustration({
       isChristmas ? ", Christmas style" : ""
     }`;
 
-  const canopyStarCount = Math.min(state.totalOnTimeCompletions, STAR_POSITIONS.length);
-
+  const artworkSrc = resolveTreeArtworkUrl(stage.id, isChristmas);
+  const canopyStarCount = Math.min(state.totalOnTimeCompletions, CANOPY_STARS.length);
   const isWideBadge = state.totalOnTimeCompletions >= 1000;
 
   return (
     <div className="growing-tree-figure">
-      <svg
+      <div
         role="img"
         aria-label={resolvedLabel}
-        viewBox="0 0 200 200"
-        width={pixelSize}
-        height={pixelSize}
-        className={`growing-tree-svg ${sizeClass}`.trim()}
+        className={`growing-tree-frame ${sizeClass}`.trim()}
+        style={pixelSize ? { width: `${pixelSize}px`, height: `${pixelSize}px` } : undefined}
         data-stage={stage.id}
         data-christmas={String(Boolean(isChristmas))}
         data-stars={String(state.totalOnTimeCompletions)}
       >
-        {/* Warm storybook medallion background */}
-        <circle
-          cx="100"
-          cy="100"
-          r="92"
-          fill="var(--color-paper-warm)"
-          stroke="var(--color-card-border)"
-          strokeWidth="3"
+        <img
+          src={artworkSrc}
+          alt=""
+          aria-hidden="true"
+          className={`growing-tree-artwork growing-tree-artwork--${stage.id}`}
+          decoding="async"
         />
 
-        {/* Ground hill mound */}
-        <path
-          d="M22 154 Q100 130 178 154 Q170 185 100 190 Q30 185 22 154 Z"
-          fill="var(--color-chip-fill)"
-          stroke="var(--color-primary-fill)"
-          strokeWidth="2.5"
-        />
+        {/* Hand-sketched double-pass colored-pencil border, twinkling canopy stars & stage flair */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 200 200"
+          className="growing-tree-overlay"
+          data-testid="tree-pencil-frame"
+        >
+          {renderStageAccent(stage.id)}
 
-        {/* Stage-specific storybook artwork */}
-        {renderStageArt(stage.id)}
+          {canopyStarCount > 0 && (
+            <g data-testid="tree-canopy-stars">
+              {CANOPY_STARS.slice(0, canopyStarCount).map((star, idx) => (
+                <path
+                  key={idx}
+                  d={starPath(star.cx, star.cy, star.r, star.r * 0.45)}
+                  fill="var(--color-tree-star)"
+                  stroke="var(--color-card)"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                  className="growing-tree-twinkle-star"
+                  style={{ animationDelay: `${star.delaySec}s` }}
+                />
+              ))}
+            </g>
+          )}
 
-        {/* Dynamic canopy stars reflecting earned count */}
-        {canopyStarCount > 0 && (
-          <g data-testid="tree-canopy-stars">
-            {STAR_POSITIONS.slice(0, canopyStarCount).map((pos, idx) => (
+          {isChristmas && (
+            <g data-christmas-decor="true">
               <path
-                key={idx}
-                d={starPath(pos.cx, pos.cy, 10 * pos.scale, 4.5 * pos.scale)}
+                d={starPath(100, 20, 10, 4.4)}
                 fill="var(--color-tree-star)"
-                stroke="var(--color-card)"
-                strokeWidth="1.5"
+                stroke="var(--color-ink)"
+                strokeWidth="1.4"
                 strokeLinejoin="round"
               />
-            ))}
-          </g>
-        )}
+              <circle
+                cx="26"
+                cy="174"
+                r="4.2"
+                fill="var(--color-destructive-text)"
+                stroke="var(--color-card)"
+                strokeWidth="1.3"
+              />
+              <circle
+                cx="36"
+                cy="178"
+                r="3.6"
+                fill="var(--color-primary-fill)"
+                stroke="var(--color-card)"
+                strokeWidth="1.2"
+              />
+            </g>
+          )}
 
-        {/* Festive Christmas garland & topper */}
-        {isChristmas && renderChristmasDecor(stage.id)}
-
-        {/* High-contrast star count badge */}
-        <g data-testid="tree-star-badge">
-          <rect
-            x={isWideBadge ? "112" : "126"}
-            y="148"
-            width={isWideBadge ? "72" : "58"}
-            height="30"
-            rx="15"
-            fill="var(--color-card)"
-            stroke="var(--color-primary-fill)"
-            strokeWidth="2.5"
+          {/* Soft outer wax under-stroke + crisp organic hand-drawn pencil outline + inner echo */}
+          <path
+            d="M 28 6 C 72 4, 128 8, 172 6 C 188 6, 195 14, 194 30 C 196 74, 192 128, 194 172 C 194 188, 186 195, 170 194 C 126 196, 74 192, 28 194 C 12 194, 5 186, 6 170 C 4 126, 8 74, 6 28 C 6 12, 14 5, 32 6"
+            fill="none"
+            stroke={isChristmas ? "var(--color-tree-star)" : "var(--color-primary-fill)"}
+            strokeWidth="6.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.24"
           />
           <path
-            d={starPath(isWideBadge ? 128 : 142, 163, 8, 3.5)}
-            fill="var(--color-tree-star)"
-            stroke="var(--color-ink)"
-            strokeWidth="1"
+            d="M 26 6 C 72 4, 128 8, 172 6 C 188 6, 195 14, 194 30 C 196 74, 192 128, 194 172 C 194 188, 186 195, 170 194 C 126 196, 74 192, 28 194 C 12 194, 5 186, 6 170 C 4 126, 8 74, 6 28 C 6 12, 14 5, 34 6"
+            fill="none"
+            stroke={isChristmas ? "var(--color-tree-star)" : "var(--color-card-border)"}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
-          <text
-            x={isWideBadge ? "158" : "164"}
-            y="168"
-            textAnchor="middle"
-            fontSize={isWideBadge ? "12" : "14"}
-            fontWeight="700"
-            fill="var(--color-ink)"
-          >
-            {state.totalOnTimeCompletions}
-          </text>
-        </g>
-      </svg>
+          <path
+            d="M 30 9.5 C 74 8.5, 126 11, 169 9.5 C 184 10, 190 16, 190 31 C 191 74, 188 126, 190 169 C 189 184, 183 190, 168 190 C 126 191, 74 188, 31 190 C 16 190, 10 183, 10 168 C 9 126, 11 74, 10 31 C 10 16, 16 10, 30 9.5 Z"
+            fill="none"
+            stroke="var(--color-primary-fill)"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.42"
+          />
+        </svg>
+
+        {/* High-contrast hand-outlined star count pill */}
+        <span
+          data-testid="tree-star-badge"
+          aria-hidden="true"
+          className={[
+            "growing-tree-star-badge",
+            isThumb ? "growing-tree-star-badge--thumb" : "",
+            isWideBadge ? "growing-tree-star-badge--wide" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <svg viewBox="0 0 20 20" width="14" height="14" className="growing-tree-star-badge-icon">
+            <path
+              d={starPath(10, 10, 8.5, 3.8)}
+              fill="var(--color-tree-star)"
+              stroke="var(--color-ink)"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>{state.totalOnTimeCompletions}</span>
+        </span>
+      </div>
     </div>
   );
 }

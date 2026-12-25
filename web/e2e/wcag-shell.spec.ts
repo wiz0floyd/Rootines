@@ -193,6 +193,64 @@ test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
     const swResp = await request.get("/sw.js");
     expect(swResp.status()).toBe(200);
   });
+
+  test("renders high-resolution POC tree artwork, Fredoka display typography, and SketchbookBackdrop across themes (AC-P1HOME1, AC-P1UX1)", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    const regularArt = await page.evaluate(() => {
+      const img = document.querySelector<HTMLImageElement>("img.growing-tree-artwork");
+      const rect = img?.getBoundingClientRect();
+      const title = document.querySelector<HTMLElement>(".app-title");
+      const backdrop = document.querySelector<HTMLElement>('[data-testid="sketchbook-backdrop"]');
+      const snow = document.querySelector<HTMLElement>('[data-testid="sketchbook-snowfall"]');
+      return {
+        src: img?.getAttribute("src") ?? "",
+        complete: img?.complete ?? false,
+        naturalWidth: img?.naturalWidth ?? 0,
+        renderedWidth: rect?.width ?? 0,
+        renderedHeight: rect?.height ?? 0,
+        titleFont: title ? window.getComputedStyle(title).fontFamily : "",
+        hasBackdrop: Boolean(backdrop),
+        hasSnow: Boolean(snow)
+      };
+    });
+
+    expect(regularArt.complete).toBe(true);
+    expect(regularArt.naturalWidth).toBeGreaterThan(200);
+    expect(regularArt.renderedWidth).toBeGreaterThanOrEqual(140);
+    expect(regularArt.renderedHeight).toBeGreaterThanOrEqual(140);
+    expect(regularArt.src).toContain("tree-sprout");
+    expect(regularArt.titleFont).toContain("Fredoka");
+    expect(regularArt.hasBackdrop).toBe(true);
+    expect(regularArt.hasSnow).toBe(false);
+
+    // Switch to Christmas Daylight and verify Christmas WebP tree art + snowfall
+    await selectTheme(page, "christmas-daylight", 100);
+    const xmasArt = await page.evaluate(() => {
+      const img = document.querySelector<HTMLImageElement>("img.growing-tree-artwork");
+      const rect = img?.getBoundingClientRect();
+      const snow = document.querySelector<HTMLElement>('[data-testid="sketchbook-snowfall"]');
+      return {
+        src: img?.getAttribute("src") ?? "",
+        complete: img?.complete ?? false,
+        naturalWidth: img?.naturalWidth ?? 0,
+        renderedWidth: rect?.width ?? 0,
+        renderedHeight: rect?.height ?? 0,
+        hasSnow: Boolean(snow)
+      };
+    });
+
+    expect(xmasArt.complete).toBe(true);
+    expect(xmasArt.naturalWidth).toBeGreaterThan(200);
+    expect(xmasArt.renderedWidth).toBeGreaterThanOrEqual(140);
+    expect(xmasArt.renderedHeight).toBeGreaterThanOrEqual(140);
+    expect(xmasArt.src).toContain("xmas-tree-sprout");
+    expect(xmasArt.hasSnow).toBe(true);
+  });
 });
 
 test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", () => {

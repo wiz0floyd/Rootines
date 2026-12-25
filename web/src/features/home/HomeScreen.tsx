@@ -404,6 +404,7 @@ export function HomeScreen({
               return (
                 <article
                   className={`home-routine-card ${active ? "home-routine-card--active" : ""}`.trim()}
+                  data-routine-theme={routine.themeKey || "meadow"}
                 >
                   <div className="home-routine-top">
                     <div className="home-routine-info">
@@ -493,6 +494,7 @@ export function HomeScreen({
                 <li key={routine.id}>
                   <article
                     className={`home-routine-card ${active ? "home-routine-card--active" : ""}`.trim()}
+                    data-routine-theme={routine.themeKey || "meadow"}
                   >
                     <div className="home-routine-top">
                       <div className="home-routine-info">

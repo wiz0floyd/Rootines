@@ -4,82 +4,97 @@ import { TREE_STAGES } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../GrowingTreeIllustration";
 
 describe("GrowingTreeIllustration", () => {
-  it("renders distinct stage visuals and data attributes for all 6 TreeGrowthEngine stages", () => {
+  it("renders high-resolution POC storybook artwork and distinct stage visuals for all 6 TreeGrowthEngine stages", () => {
     const renderedMarkupByStage = new Map<string, string>();
 
     for (const stage of TREE_STAGES) {
       const { unmount } = render(
         <GrowingTreeIllustration onTimeCompletions={stage.minOnTimeCompletions} />
       );
-      const svg = screen.getByRole("img");
-      expect(svg).toHaveAttribute("data-stage", stage.id);
-      expect(svg).toHaveAttribute("data-christmas", "false");
-      expect(svg).toHaveAttribute("data-stars", String(stage.minOnTimeCompletions));
-      expect(svg.getAttribute("aria-label")).toContain(stage.title);
-      expect(svg.getAttribute("aria-label")).toContain(String(stage.minOnTimeCompletions));
-      renderedMarkupByStage.set(stage.id, svg.innerHTML);
+      const figure = screen.getByRole("img");
+      expect(figure).toHaveAttribute("data-stage", stage.id);
+      expect(figure).toHaveAttribute("data-christmas", "false");
+      expect(figure).toHaveAttribute("data-stars", String(stage.minOnTimeCompletions));
+      expect(figure.getAttribute("aria-label")).toContain(stage.title);
+      expect(figure.getAttribute("aria-label")).toContain(String(stage.minOnTimeCompletions));
+
+      const artworkImg = figure.querySelector("img.growing-tree-artwork");
+      expect(artworkImg).not.toBeNull();
+      expect(artworkImg?.getAttribute("src")).toMatch(/tree-(sprout|sapling|blooming)/);
+      expect(artworkImg).toHaveAttribute("alt", "");
+
+      expect(figure.querySelector("[data-testid='tree-pencil-frame']")).not.toBeNull();
+
+      renderedMarkupByStage.set(stage.id, figure.innerHTML);
       unmount();
     }
 
     expect(new Set(renderedMarkupByStage.values()).size).toBe(TREE_STAGES.length);
   });
 
-  it("updates reactively when star count, total completions, or Christmas mode changes (AC-PC9)", () => {
+  it("maps regular and Christmas stages to the exact POC sprout, sapling, and blooming artwork tiers (AC-P1HOME1)", () => {
     const { rerender } = render(
       <GrowingTreeIllustration onTimeCompletions={0} totalCompletions={0} isChristmas={false} />
     );
 
-    let svg = screen.getByRole("img");
-    expect(svg).toHaveAttribute("data-stage", "tiny_seed");
-    expect(svg).toHaveAttribute("data-christmas", "false");
-    expect(svg).toHaveAttribute("data-stars", "0");
-    expect(svg.querySelector("[data-christmas-decor='true']")).toBeNull();
+    let figure = screen.getByRole("img");
+    expect(figure).toHaveAttribute("data-stage", "tiny_seed");
+    expect(figure).toHaveAttribute("data-christmas", "false");
+    expect(figure).toHaveAttribute("data-stars", "0");
+    expect(figure.querySelector("img.growing-tree-artwork")?.getAttribute("src")).toContain(
+      "tree-sprout"
+    );
+    expect(figure.querySelector("[data-christmas-decor='true']")).toBeNull();
 
     rerender(
       <GrowingTreeIllustration onTimeCompletions={6} totalCompletions={8} isChristmas={false} />
     );
-    svg = screen.getByRole("img");
-    expect(svg).toHaveAttribute("data-stage", "leafy_tree");
-    expect(svg).toHaveAttribute("data-stars", "6");
-    expect(svg.getAttribute("aria-label")).toContain("Leafy Tree");
-    expect(svg.querySelector("[data-testid='tree-star-badge']")).toHaveTextContent("6");
+    figure = screen.getByRole("img");
+    expect(figure).toHaveAttribute("data-stage", "leafy_tree");
+    expect(figure).toHaveAttribute("data-stars", "6");
+    expect(figure.getAttribute("aria-label")).toContain("Leafy Tree");
+    expect(figure.querySelector("img.growing-tree-artwork")?.getAttribute("src")).toContain(
+      "tree-sapling"
+    );
+    expect(figure.querySelector("[data-testid='tree-star-badge']")).toHaveTextContent("6");
+    expect(figure.querySelector("[data-testid='tree-canopy-stars']")).not.toBeNull();
 
     rerender(
       <GrowingTreeIllustration onTimeCompletions={20} totalCompletions={22} isChristmas={true} />
     );
-    svg = screen.getByRole("img");
-    expect(svg).toHaveAttribute("data-stage", "starlight_tree");
-    expect(svg).toHaveAttribute("data-christmas", "true");
-    expect(svg).toHaveAttribute("data-stars", "20");
-    expect(svg.querySelector("[data-christmas-decor='true']")).not.toBeNull();
+    figure = screen.getByRole("img");
+    expect(figure).toHaveAttribute("data-stage", "starlight_tree");
+    expect(figure).toHaveAttribute("data-christmas", "true");
+    expect(figure).toHaveAttribute("data-stars", "20");
+    expect(figure.querySelector("img.growing-tree-artwork")?.getAttribute("src")).toContain(
+      "xmas-tree-blooming"
+    );
+    expect(figure.querySelector("[data-christmas-decor='true']")).not.toBeNull();
   });
 
   it("supports hero, thumb, custom numeric sizes, and custom aria-label", () => {
     const { rerender } = render(
       <GrowingTreeIllustration onTimeCompletions={3} size="hero" label="Maya's happy sapling" />
     );
-    let svg = screen.getByRole("img", { name: "Maya's happy sapling" });
-    expect(svg.classList.contains("growing-tree--hero")).toBe(true);
+    let figure = screen.getByRole("img", { name: "Maya's happy sapling" });
+    expect(figure.classList.contains("growing-tree--hero")).toBe(true);
 
     rerender(<GrowingTreeIllustration onTimeCompletions={3} size="thumb" />);
-    svg = screen.getByRole("img");
-    expect(svg.classList.contains("growing-tree--thumb")).toBe(true);
+    figure = screen.getByRole("img");
+    expect(figure.classList.contains("growing-tree--thumb")).toBe(true);
 
     rerender(<GrowingTreeIllustration onTimeCompletions={3} size={120} />);
-    svg = screen.getByRole("img");
-    expect(svg).toHaveAttribute("width", "120");
-    expect(svg).toHaveAttribute("height", "120");
+    figure = screen.getByRole("img");
+    expect(figure).toHaveStyle({ width: "120px", height: "120px" });
   });
 
-  it("uses theme CSS custom properties rather than hardcoded colors for theme reactivity", () => {
+  it("uses theme CSS custom properties for frame, canopy stars, and badge reactivity", () => {
     render(<GrowingTreeIllustration onTimeCompletions={12} isChristmas={true} />);
-    const svg = screen.getByRole("img");
-    expect(svg.innerHTML).toContain("var(--color-primary-fill)");
-    expect(svg.innerHTML).toContain("var(--color-tree-bark)");
-    expect(svg.innerHTML).toContain("var(--color-tree-star)");
-    expect(svg.innerHTML).toContain("var(--color-paper-warm)");
-    expect(svg.innerHTML).toContain("var(--color-card)");
-    expect(svg.innerHTML).toContain("var(--color-ink)");
+    const figure = screen.getByRole("img");
+    expect(figure.innerHTML).toContain("var(--color-primary-fill)");
+    expect(figure.innerHTML).toContain("var(--color-tree-star)");
+    expect(figure.innerHTML).toContain("var(--color-card)");
+    expect(figure.innerHTML).toContain("var(--color-ink)");
   });
 
   it("uses a div wrapper (valid inside button) and widens the star pill for 4-digit counts", () => {
@@ -88,7 +103,6 @@ describe("GrowingTreeIllustration", () => {
     expect(container.querySelector("div.growing-tree-figure")).not.toBeNull();
     const badge = container.querySelector("[data-testid='tree-star-badge']");
     expect(badge).toHaveTextContent("1234");
-    const badgeRect = badge?.querySelector("rect");
-    expect(badgeRect).toHaveAttribute("width", "72");
+    expect(badge?.classList.contains("growing-tree-star-badge--wide")).toBe(true);
   });
 });

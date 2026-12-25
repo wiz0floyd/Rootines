@@ -103,6 +103,20 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(document.documentElement.dataset.theme).toBe("christmas-dark");
   });
 
+  it("renders the cold-press SketchbookBackdrop across themes and snowfall only in Christmas themes (AC-P1UX1)", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText(/tiny sprout/i)).toBeInTheDocument();
+    const backdrop = screen.getByTestId("sketchbook-backdrop");
+    expect(backdrop).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByTestId("sketchbook-snowfall")).not.toBeInTheDocument();
+
+    await openParentsCornerFromHome(user);
+    await user.click(screen.getByRole("switch", { name: /christmas storybook/i }));
+    expect(screen.getByTestId("sketchbook-snowfall")).toBeInTheDocument();
+  });
+
   it("navigates Home -> Drawing Space and back with a single h1 per view", async () => {
     const user = userEvent.setup();
     render(<App />);

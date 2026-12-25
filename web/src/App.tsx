@@ -8,6 +8,7 @@ import { HomeScreen } from "./features/home";
 import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
 import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
+import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import {
   adoptRemoteLiveSession,
   startRoutineRun,
@@ -373,7 +374,9 @@ function RootinesAppContent() {
   const isHome = view === "home";
 
   return (
-    <div className="app-shell">
+    <>
+      <SketchbookBackdrop isChristmas={tokens.isChristmas} />
+      <div className="app-shell">
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
@@ -479,7 +482,8 @@ function RootinesAppContent() {
           setPickerEditIconId(null);
         }}
       />
-    </div>
+      </div>
+    </>
   );
 }
 
