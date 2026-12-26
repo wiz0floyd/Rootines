@@ -433,6 +433,7 @@
 .secondary-button:disabled,
 .danger-button:disabled,
 .icon-button:disabled,
+.sketch-icon-button:disabled,
 .choice-pill:disabled {
   opacity: 0.6;
   cursor: not-allowed;

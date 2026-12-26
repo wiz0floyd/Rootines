@@ -182,7 +182,6 @@ export function RoutineEditorSheet({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<IconPickerTarget>(null);
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
-  const [overflowStepId, setOverflowStepId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -190,7 +189,6 @@ export function RoutineEditorSheet({
       setPickerTarget(null);
       setConfirmingDelete(false);
       setEditingStepId(null);
-      setOverflowStepId(null);
       return;
     }
 
@@ -234,7 +232,6 @@ export function RoutineEditorSheet({
     setConfirmingDelete(false);
     setIsSaving(false);
     setEditingStepId(null);
-    setOverflowStepId(null);
   }, [isOpen, routine]);
 
   const normalizedDays = useMemo(() => ScheduleDays.normalize(targetDays), [targetDays]);
@@ -343,7 +340,6 @@ export function RoutineEditorSheet({
       if (prev.length >= MAX_STEPS) return prev;
       return [...prev, newSeg];
     });
-    setOverflowStepId(null);
     setEditingStepId(newSeg.segmentId);
   };
 
@@ -352,7 +348,6 @@ export function RoutineEditorSheet({
       if (prev.length <= 1) return prev;
       return prev.filter((seg) => seg.segmentId !== segmentId);
     });
-    setOverflowStepId((prev) => (prev === segmentId ? null : prev));
     setEditingStepId((prev) => (prev === segmentId ? null : prev));
   };
 
@@ -524,7 +519,6 @@ export function RoutineEditorSheet({
       next.splice(idx + 1, 0, copy);
       return next;
     });
-    setOverflowStepId(null);
   };
 
   const editingSegment = useMemo(
@@ -869,8 +863,6 @@ export function RoutineEditorSheet({
                 const stepLabel = seg.title.trim() || `Step ${idx + 1}`;
                 const plannedSeconds = effectivePlannedSeconds(seg);
                 const countedFlex = isCountedFlexSegment(seg);
-                const overflowOpen = overflowStepId === seg.segmentId;
-                const overflowDrawerId = `${baseId}-step-overflow-${seg.segmentId}`;
 
                 const metaParts: string[] = [];
                 if (countedFlex) {
@@ -896,10 +888,7 @@ export function RoutineEditorSheet({
                       <button
                         type="button"
                         className="editor-step-summary-main"
-                        onClick={() => {
-                          setOverflowStepId(null);
-                          setEditingStepId(seg.segmentId);
-                        }}
+                        onClick={() => setEditingStepId(seg.segmentId)}
                       >
                         <span
                           className={`editor-step-summary-medallion ${seg.flexible ? "editor-step-summary-medallion--flex" : ""}`.trim()}
@@ -921,47 +910,61 @@ export function RoutineEditorSheet({
                         </span>
                       </button>
 
-                      <button
-                        type="button"
-                        className="sketch-icon-button editor-step-overflow-btn"
-                        aria-label={`More actions for ${stepLabel}`}
-                        aria-expanded={overflowOpen}
-                        aria-controls={overflowDrawerId}
-                        onClick={() =>
-                          setOverflowStepId((prev) =>
-                            prev === seg.segmentId ? null : seg.segmentId
-                          )
-                        }
-                      >
-                        <span aria-hidden="true">⋮</span>
-                      </button>
+                      {controls.renderDragHandle()}
                     </div>
 
-                    {overflowOpen && (
-                      <div id={overflowDrawerId} className="editor-step-overflow-drawer">
-                        <div className="editor-step-meta-row">{controls.renderControls()}</div>
-                        <div className="editor-step-meta-row">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            aria-label={`Duplicate ${stepLabel}`}
-                            disabled={segments.length >= MAX_STEPS}
-                            onClick={() => handleDuplicateStep(seg)}
+                    <div className="editor-step-summary-actions">
+                      {parentSettings.showReorderButtons ? controls.renderMoveButtons() : null}
+                      <div className="editor-step-summary-icon-actions">
+                        <button
+                          type="button"
+                          className="sketch-icon-button editor-step-copy-btn"
+                          aria-label={`Duplicate ${stepLabel}`}
+                          disabled={segments.length >= MAX_STEPS}
+                          onClick={() => handleDuplicateStep(seg)}
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            width="20"
+                            height="20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
                           >
-                            Copy
-                          </button>
-                          <button
-                            type="button"
-                            className="danger-button"
-                            aria-label={`Remove ${stepLabel}`}
-                            disabled={segments.length <= 1}
-                            onClick={() => handleRemoveStep(seg.segmentId)}
+                            <rect x="9" y="9" width="11" height="11" rx="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="sketch-icon-button editor-step-delete-btn"
+                          aria-label={`Remove ${stepLabel}`}
+                          disabled={segments.length <= 1}
+                          onClick={() => handleRemoveStep(seg.segmentId)}
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            width="20"
+                            height="20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
                           >
-                            Remove
-                          </button>
-                        </div>
+                            <path d="M3 6h18" />
+                            <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                            <line x1="10" y1="11" x2="10" y2="17" />
+                            <line x1="14" y1="11" x2="14" y2="17" />
+                          </svg>
+                        </button>
                       </div>
-                    )}
+                    </div>
                   </div>
                 );
               }}

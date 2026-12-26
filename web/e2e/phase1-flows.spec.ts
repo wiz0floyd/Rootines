@@ -1074,4 +1074,51 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await lookSheet.getByRole("button", { name: /apply look/i }).click();
     await expect(lookSheet).toBeHidden();
   });
+
+  test("AC-DR11: Routine Editor step cards expose direct top-right drag grips, single-line icon-only Copy/Delete, and comfortable height on 360x800", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    await page.getByRole("button", { name: "Edit Morning Preschool" }).click();
+    const editor = page.getByTestId("routine-editor-sheet");
+    await expect(editor).toBeVisible();
+
+    // No 3-dot overflow accordion button exists
+    await expect(editor.getByRole("button", { name: /more actions for/i })).toHaveCount(0);
+
+    // Direct drag grip, icon-only Copy, and icon-only Remove are immediately visible and >= 48x48
+    const firstCard = editor.locator(".editor-step-summary-card").first();
+    const metrics = await firstCard.evaluate((card) => {
+      const cardRect = card.getBoundingClientRect();
+      const grip = card.querySelector<HTMLButtonElement>(".sortable-handle")!;
+      const copyBtn = card.querySelector<HTMLButtonElement>('button[aria-label^="Duplicate "]')!;
+      const removeBtn = card.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]')!;
+      return {
+        cardHeight: cardRect.height,
+        gripWidth: grip.getBoundingClientRect().width,
+        gripHeight: grip.getBoundingClientRect().height,
+        copyText: copyBtn.textContent?.trim() ?? "",
+        copyWidth: copyBtn.getBoundingClientRect().width,
+        copyHeight: copyBtn.getBoundingClientRect().height,
+        removeText: removeBtn.textContent?.trim() ?? "",
+        removeWidth: removeBtn.getBoundingClientRect().width,
+        removeHeight: removeBtn.getBoundingClientRect().height
+      };
+    });
+
+    expect(metrics.cardHeight).toBeGreaterThanOrEqual(115);
+    expect(metrics.gripWidth).toBeGreaterThanOrEqual(48);
+    expect(metrics.gripHeight).toBeGreaterThanOrEqual(48);
+    expect(metrics.copyText).toBe("");
+    expect(metrics.copyWidth).toBeGreaterThanOrEqual(48);
+    expect(metrics.copyHeight).toBeGreaterThanOrEqual(48);
+    expect(metrics.removeText).toBe("");
+    expect(metrics.removeWidth).toBeGreaterThanOrEqual(48);
+    expect(metrics.removeHeight).toBeGreaterThanOrEqual(48);
+
+    await assertWcagAndTargets(page, "Routine Editor direct drag grip & icon actions on 360x800");
+  });
 });

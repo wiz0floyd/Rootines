@@ -23,6 +23,7 @@ interface SeedOptions {
   routines?: Routine[];
   customIcons?: CustomSketchIcon[];
   selectedChildId?: string | null;
+  showReorderButtons?: boolean;
 }
 
 async function seedVault(options: SeedOptions = {}, customVault: IndexedDbVault = vault) {
@@ -47,13 +48,13 @@ async function seedVault(options: SeedOptions = {}, customVault: IndexedDbVault 
     updatedAtMillis: Date.now()
   });
 
-  if (options.selectedChildId !== undefined) {
+  if (options.selectedChildId !== undefined || options.showReorderButtons !== undefined) {
     await customVault.saveParentSettings({
       requireParentGate: true,
       chimesEnabled: true,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: options.selectedChildId,
-      showReorderButtons: false
+      selectedChildId: options.selectedChildId ?? null,
+      showReorderButtons: options.showReorderButtons ?? false
     });
   }
 }
@@ -480,8 +481,11 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       "false"
     );
 
-    // Single step cannot be removed from overflow actions
-    await user.click(within(editor).getByRole("button", { name: /More actions for First Step/i }));
+    // Single step exposes direct icon-only Duplicate & disabled Remove actions (no ⋮ overflow accordion)
+    expect(
+      within(editor).queryByRole("button", { name: /More actions for First Step/i })
+    ).not.toBeInTheDocument();
+    expect(within(editor).getByRole("button", { name: /Duplicate First Step/i })).toBeEnabled();
     expect(within(editor).getByRole("button", { name: /Remove First Step/i })).toBeDisabled();
 
     // Tap compact step summary row to open SegmentEditorSheet
@@ -1166,6 +1170,106 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
 
     await user.click(parentsButton);
     expect(onOpenParentsCorner).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-DR11: Routine Editor step cards expose direct top-right drag grips and single-line icon-only Copy/Delete without a 3-dot accordion", async () => {
+    const user = userEvent.setup();
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    await seedVault({ routines: [morning] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    const firstStepTitle = morning.segments[0]!.title;
+    const secondStepTitle = morning.segments[1]!.title;
+
+    // No 3-dot overflow accordion button on any step
+    expect(within(editor).queryAllByRole("button", { name: /More actions for/i })).toHaveLength(0);
+
+    // Direct drag grips are immediately visible for 2+ steps without clicking any accordion
+    const firstGrip = within(editor).getByRole("button", {
+      name: `Drag ${firstStepTitle} to reorder`
+    });
+    expect(firstGrip).toBeInTheDocument();
+
+    // Explicit Move Up/Down buttons are hidden by default (AC-DR10)
+    expect(within(editor).queryByRole("button", { name: `Move ${firstStepTitle} down` })).not.toBeInTheDocument();
+
+    // Direct icon-only Duplicate & Remove buttons have no visible full-text labels
+    const copyBtn = within(editor).getByRole("button", { name: `Duplicate ${firstStepTitle}` });
+    const removeBtn = within(editor).getByRole("button", { name: `Remove ${firstStepTitle}` });
+    expect(copyBtn.textContent?.trim()).toBe("");
+    expect(removeBtn.textContent?.trim()).toBe("");
+    expect(copyBtn.querySelector("svg")).not.toBeNull();
+    expect(removeBtn.querySelector("svg")).not.toBeNull();
+
+    // Keyboard ArrowDown on direct drag grip reorders steps immediately
+    firstGrip.focus();
+    fireEvent.keyDown(firstGrip, { key: "ArrowDown" });
+    const stepButtonsAfterMove = within(editor)
+      .getAllByRole("button", { name: /^Edit step:/i })
+      .map((btn) => btn.textContent);
+    expect(stepButtonsAfterMove[0]).toContain(secondStepTitle);
+    expect(stepButtonsAfterMove[1]).toContain(firstStepTitle);
+
+    // Direct Copy icon duplicates step immediately; Remove icon deletes it
+    const initialCount = morning.segments.length;
+    await user.click(within(editor).getByRole("button", { name: `Duplicate ${firstStepTitle}` }));
+    expect(within(editor).getAllByRole("button", { name: /^Edit step:/i })).toHaveLength(
+      initialCount + 1
+    );
+    await user.click(
+      within(editor).getByRole("button", { name: `Remove ${firstStepTitle} Copy` })
+    );
+    expect(within(editor).getAllByRole("button", { name: /^Edit step:/i })).toHaveLength(
+      initialCount
+    );
+  });
+
+  it("AC-DR10 & AC-DR11: Routine Editor shows opt-in Move Up/Down buttons directly on step cards when showReorderButtons is enabled", async () => {
+    const user = userEvent.setup();
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    await seedVault({
+      routines: [morning],
+      showReorderButtons: true
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+    const firstStepTitle = morning.segments[0]!.title;
+    const secondStepTitle = morning.segments[1]!.title;
+
+    const moveDownBtn = within(editor).getByRole("button", { name: `Move ${firstStepTitle} down` });
+    expect(moveDownBtn).toBeEnabled();
+    await user.click(moveDownBtn);
+
+    const stepButtons = within(editor)
+      .getAllByRole("button", { name: /^Edit step:/i })
+      .map((btn) => btn.textContent);
+    expect(stepButtons[0]).toContain(secondStepTitle);
+    expect(stepButtons[1]).toContain(firstStepTitle);
   });
 });
 
