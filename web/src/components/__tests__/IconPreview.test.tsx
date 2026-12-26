@@ -294,7 +294,7 @@ describe("IconPickerModal", () => {
     );
 
     const storybookTab = screen.getByRole("tab", { name: "Storybook Icons" });
-    const myIconsTab = screen.getByRole("tab", { name: "My Icons" });
+    const myIconsTab = screen.getByRole("tab", { name: /My Icons \(4\)/i });
     expect(storybookTab).toHaveAttribute("aria-selected", "true");
     expect(myIconsTab).toHaveAttribute("aria-selected", "false");
 
@@ -303,7 +303,7 @@ describe("IconPickerModal", () => {
     expect(selectedBtn).toHaveTextContent("✓");
 
     fireEvent.click(screen.getByRole("button", { name: /Potty/i }));
-    expect(onSelect).toHaveBeenCalledWith("potty");
+    expect(onSelect).toHaveBeenCalledWith("potty", "Potty");
 
     fireEvent.click(myIconsTab);
     expect(myIconsTab).toHaveAttribute("aria-selected", "true");
@@ -317,7 +317,7 @@ describe("IconPickerModal", () => {
     expect(onEditCustomIcon).toHaveBeenCalledWith("dino_1");
 
     fireEvent.click(screen.getByRole("button", { name: /Cocoa Mug/i }));
-    expect(onSelect).toHaveBeenCalledWith("sketch_mug_2");
+    expect(onSelect).toHaveBeenCalledWith("sketch_mug_2", "Cocoa Mug");
   });
 
   it("renders category filter chips in a compact horizontally scrollable strip (#21)", () => {
@@ -363,8 +363,27 @@ describe("IconPickerModal", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "My Icons" }));
+    fireEvent.click(screen.getByRole("tab", { name: /My Icons \(0\)/i }));
     expect(screen.getByText(/no custom icons yet/i)).toBeInTheDocument();
+  });
+
+  it("supports Emoji Font Color tinting and live starter emoji search (Loop 6 parity)", () => {
+    const onSelect = vi.fn();
+    render(
+      <IconPickerModal
+        isOpen={true}
+        selectedIconKey="star"
+        customIcons={[]}
+        onSelect={onSelect}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Emoji" }));
+    fireEvent.click(screen.getByRole("button", { name: "Strawberry" }));
+    fireEvent.change(screen.getByPlaceholderText(/Search emojis/i), { target: { value: "dino" } });
+    fireEvent.click(screen.getByRole("button", { name: /Dino/i }));
+    expect(onSelect).toHaveBeenCalledWith("emojic_coral:🦕", "Dino");
   });
 });
 

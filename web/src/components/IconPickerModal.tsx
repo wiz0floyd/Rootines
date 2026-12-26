@@ -3,6 +3,7 @@ import {
   BUILTIN_ICONS,
   BUILTIN_ICON_CATEGORIES,
   EmojiIconCodec,
+  PENCIL_BOX,
   extractCustomIconId,
   formatCustomIconKey,
   isPhotoIconData,
@@ -18,7 +19,7 @@ export interface IconPickerModalProps {
   isOpen: boolean;
   selectedIconKey: string;
   customIcons: readonly CustomSketchIcon[];
-  onSelect: (iconKey: string) => void;
+  onSelect: (iconKey: string, suggestedLabel?: string) => void;
   onClose: () => void;
   onEditCustomIcon?: (iconId: string) => void;
 }
@@ -60,12 +61,17 @@ export function IconPickerModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<BuiltinIconCategory | "all">("all");
   const [customEmojiInput, setCustomEmojiInput] = useState("");
+  const [emojiSearch, setEmojiSearch] = useState("");
+  const [emojiColorKey, setEmojiColorKey] = useState<string>("original");
 
   useEffect(() => {
     if (!isOpen) return;
     setSearchQuery("");
     setSelectedCategory("all");
     setCustomEmojiInput("");
+    setEmojiSearch("");
+    const parsedEmoji = EmojiIconCodec.parse(selectedIconKey);
+    setEmojiColorKey(parsedEmoji?.fontColorKey ?? "original");
     const hasMatchingCustom =
       selectedCustomId !== null && customIcons.some((icon) => icon.id === selectedCustomId);
     if (hasMatchingCustom) {
@@ -78,6 +84,14 @@ export function IconPickerModal({
     // Intentionally reset only when opening the modal (not when customIcons updates mid-browse)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  const filteredStarterEmojis = useMemo(() => {
+    const q = emojiSearch.trim().toLowerCase();
+    if (!q) return EmojiIconCodec.starterEmojis;
+    return EmojiIconCodec.starterEmojis.filter(
+      (opt) => opt.label.toLowerCase().includes(q) || opt.emoji.includes(q)
+    );
+  }, [emojiSearch]);
 
   const canonicalSelectedBuiltinKey = resolveBuiltinIcon(selectedIconKey)?.key ?? selectedIconKey.trim();
 
@@ -112,7 +126,8 @@ export function IconPickerModal({
   };
 
   const handleApplyCustomEmoji = () => {
-    const encoded = EmojiIconCodec.encode(customEmojiInput);
+    const colorArg = emojiColorKey === "original" ? null : emojiColorKey;
+    const encoded = EmojiIconCodec.encode(customEmojiInput, colorArg);
     if (encoded) {
       onSelect(encoded);
     }
@@ -166,7 +181,7 @@ export function IconPickerModal({
           onClick={() => setActiveTab("custom")}
         >
           {activeTab === "custom" && <span aria-hidden="true">✓</span>}
-          <span>My Icons</span>
+          <span>My Icons ({customIcons.length})</span>
         </button>
       </div>
 
@@ -231,7 +246,7 @@ export function IconPickerModal({
                     type="button"
                     className="choice-pill icon-picker-select"
                     aria-pressed={isSelected}
-                    onClick={() => onSelect(icon.key)}
+                    onClick={() => onSelect(icon.key, icon.label)}
                   >
                     <IconPreview iconKey={icon.key} size={36} decorative />
                     <span className="icon-picker-label">{icon.label}</span>
@@ -280,9 +295,49 @@ export function IconPickerModal({
             </div>
           </div>
 
+          <div className="form-field">
+            <span className="form-label">Emoji Font Color</span>
+            <div className="choice-grid" role="group" aria-label="Emoji font color">
+              {[
+                { key: "original", label: "Original" },
+                { key: "ink", label: "Graphite" },
+                ...PENCIL_BOX.map((s) => ({ key: s.key, label: s.label }))
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className="choice-pill"
+                  data-pencil-color={
+                    opt.key !== "original" && opt.key !== "ink" ? opt.key : undefined
+                  }
+                  aria-pressed={emojiColorKey === opt.key}
+                  onClick={() => setEmojiColorKey(opt.key)}
+                >
+                  {emojiColorKey === opt.key && <span aria-hidden="true">✓</span>}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor={`${baseId}-emoji-search`} className="visually-hidden">
+              Search starter emojis
+            </label>
+            <input
+              id={`${baseId}-emoji-search`}
+              type="search"
+              className="text-input"
+              placeholder="Search emojis (e.g., dino, bath, book)..."
+              value={emojiSearch}
+              onChange={(e) => setEmojiSearch(e.target.value)}
+            />
+          </div>
+
           <div className="icon-picker-grid">
-            {EmojiIconCodec.starterEmojis.map((option) => {
-              const encoded = EmojiIconCodec.encode(option.emoji)!;
+            {filteredStarterEmojis.map((option) => {
+              const colorArg = emojiColorKey === "original" ? null : emojiColorKey;
+              const encoded = EmojiIconCodec.encode(option.emoji, colorArg)!;
               const isSelected = selectedIconKey.trim() === encoded;
               return (
                 <button
@@ -290,7 +345,7 @@ export function IconPickerModal({
                   type="button"
                   className="choice-pill icon-picker-select"
                   aria-pressed={isSelected}
-                  onClick={() => onSelect(encoded)}
+                  onClick={() => onSelect(encoded, option.label)}
                 >
                   <IconPreview iconKey={encoded} size={36} decorative />
                   <span className="icon-picker-label">{option.label}</span>
@@ -330,7 +385,7 @@ export function IconPickerModal({
                       type="button"
                       className="choice-pill icon-picker-select"
                       aria-pressed={isSelected}
-                      onClick={() => onSelect(iconKey)}
+                      onClick={() => onSelect(iconKey, icon.label)}
                     >
                       <IconPreview
                         iconKey={iconKey}

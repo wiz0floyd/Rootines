@@ -1412,11 +1412,21 @@ export function RoutineEditorSheet({
         selectedIconKey={pickerSelectedIconKey}
         customIcons={customIcons}
         onClose={() => setPickerTarget(null)}
-        onSelect={(selectedKey) => {
+        onSelect={(selectedKey, suggestedLabel) => {
           if (pickerTarget?.kind === "routine") {
             setIconKey(selectedKey);
           } else if (pickerTarget?.kind === "step") {
-            updateSegment(pickerTarget.segmentId, (prev) => ({ ...prev, iconKey: selectedKey }));
+            updateSegment(pickerTarget.segmentId, (prev) => {
+              const isDefaultTitle =
+                prev.title.trim() === "" ||
+                prev.title.trim() === "First Step" ||
+                /^Step \d+$/.test(prev.title.trim());
+              return {
+                ...prev,
+                iconKey: selectedKey,
+                title: isDefaultTitle && suggestedLabel ? suggestedLabel : prev.title
+              };
+            });
           }
           setPickerTarget(null);
         }}
