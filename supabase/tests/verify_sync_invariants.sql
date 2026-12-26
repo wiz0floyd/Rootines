@@ -345,6 +345,30 @@ BEGIN
   ASSERT NOT has_function_privilege('public', 'public.clear_entity_tombstone(text, text, text)', 'EXECUTE'),
     'PUBLIC must not have EXECUTE privilege on clear_entity_tombstone';
 
+  -- 15. Migration 005 hardening: anon execute revoked & search_path pinned on triggers/utility
+  ASSERT NOT has_function_privilege('anon', 'public.create_household(text, text, text, text)', 'EXECUTE'),
+    'anon must not have EXECUTE privilege on create_household';
+  ASSERT NOT has_function_privilege('anon', 'public.join_household_by_code(text, text)', 'EXECUTE'),
+    'anon must not have EXECUTE privilege on join_household_by_code';
+  ASSERT NOT has_function_privilege('anon', 'public.delete_my_account_data()', 'EXECUTE'),
+    'anon must not have EXECUTE privilege on delete_my_account_data';
+  ASSERT NOT has_function_privilege('anon', 'public.delete_entity_with_tombstone(text, text, text)', 'EXECUTE'),
+    'anon must not have EXECUTE privilege on delete_entity_with_tombstone';
+  ASSERT (
+    SELECT count(*) = 5
+    FROM pg_proc
+    WHERE pronamespace = 'public'::regnamespace
+      AND proname IN (
+        'server_now_epoch_millis',
+        'enforce_child_progress_monotonic',
+        'enforce_routine_progress_monotonic',
+        'enforce_active_session_watermark',
+        'require_delete_tombstone'
+      )
+      AND proconfig IS NOT NULL
+      AND 'search_path=public' = ANY(proconfig)
+  ), 'All 5 utility/trigger functions must have search_path=public pinned';
+
   -- 15. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B!
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
   PERFORM public.delete_my_account_data();

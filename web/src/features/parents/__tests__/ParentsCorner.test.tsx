@@ -39,12 +39,14 @@ function createLocalMockAdapter(overrides: Partial<SupabaseAdapter> = {}): Supab
 
   return {
     isConfigured: false,
+    oauthProviders: ["google", "apple", "facebook"],
     getSession: vi.fn(async () => null),
     signInWithPassword: vi.fn(async () => {
       throw new Error("Not configured");
     }),
     signUpWithPassword: vi.fn(async () => null),
     signInWithMagicLink: vi.fn(async () => {}),
+    signInWithOAuth: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
     onAuthStateChange: vi.fn(() => () => {}),
     ensureHousehold: vi.fn(async () => {
@@ -616,7 +618,32 @@ describe("ParentsCornerScreen", () => {
     const { unmount } = renderParentsCorner({ vaultInstance: vaultA, adapter: adapterOut });
     expect(await screen.findByLabelText(/email/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /send magic link/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue with google/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue with apple/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue with facebook/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /continue with google/i }));
+    expect(adapterOut.signInWithOAuth).toHaveBeenCalledWith("google");
     unmount();
+
+    // Verify subset filtering and calm alert on provider failure (AC-P1SYNC7)
+    const adapterSubset = createCloudMockAdapter(null, null, {
+      oauthProviders: ["google", "apple"],
+      signInWithOAuth: vi.fn(async () => {
+        throw new Error(
+          "Apple sign-in isn't enabled on this server yet. Try another option or sign in with email."
+        );
+      })
+    });
+    const subsetView = renderParentsCorner({ vaultInstance: vaultA, adapter: adapterSubset });
+    expect(await screen.findByRole("button", { name: /continue with google/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue with apple/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /continue with facebook/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /continue with apple/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /apple sign-in isn't enabled on this server yet/i
+    );
+    subsetView.unmount();
 
     const vaultB = new IndexedDbVault(`test_cloud_in_${Math.random()}`);
     await seedVault(vaultB, [

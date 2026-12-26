@@ -20,6 +20,40 @@ import {
 
 export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+export const ALL_SOCIAL_AUTH_PROVIDERS = ["google", "apple", "facebook"] as const;
+export type SocialAuthProvider = (typeof ALL_SOCIAL_AUTH_PROVIDERS)[number];
+
+export const SOCIAL_AUTH_PROVIDER_LABELS: Record<SocialAuthProvider, string> = {
+  google: "Google",
+  apple: "Apple",
+  facebook: "Facebook"
+};
+
+const VALID_SOCIAL_PROVIDERS: ReadonlySet<string> = new Set(ALL_SOCIAL_AUTH_PROVIDERS);
+
+export function parseConfiguredOAuthProviders(raw: string | undefined): SocialAuthProvider[] {
+  const trimmed = (raw ?? "").trim();
+  if (trimmed.length === 0) {
+    return [...ALL_SOCIAL_AUTH_PROVIDERS];
+  }
+  if (trimmed.toLowerCase() === "none") {
+    return [];
+  }
+  const seen = new Set<SocialAuthProvider>();
+  const out: SocialAuthProvider[] = [];
+  for (const part of trimmed.split(",")) {
+    const normalized = part.trim().toLowerCase();
+    if (VALID_SOCIAL_PROVIDERS.has(normalized)) {
+      const provider = normalized as SocialAuthProvider;
+      if (!seen.has(provider)) {
+        seen.add(provider);
+        out.push(provider);
+      }
+    }
+  }
+  return out;
+}
+
 const ALLOWED_THEMES: ReadonlySet<string> = new Set([
   "sunrise",
   "twilight",
@@ -279,7 +313,9 @@ function mapSupabaseUser(user: User | null | undefined): AuthUser | null {
       ? meta.display_name.trim()
       : typeof meta?.full_name === "string" && meta.full_name.trim().length > 0
         ? meta.full_name.trim()
-        : user.email?.split("@")[0] ?? "Parent";
+        : typeof meta?.name === "string" && meta.name.trim().length > 0
+          ? meta.name.trim()
+          : user.email?.split("@")[0] ?? "Parent";
   return {
     id: user.id,
     email: user.email ?? null,
@@ -531,14 +567,17 @@ export function rowToLiveSession(row: ActiveSessionRow): LiveRoutineSession {
 
 export interface SupabaseAdapterOptions {
   client?: SupabaseClient;
+  oauthProviders?: readonly SocialAuthProvider[];
 }
 
 export interface SupabaseAdapter {
   readonly isConfigured: boolean;
+  readonly oauthProviders: readonly SocialAuthProvider[];
   getSession(): Promise<{ user: AuthUser; session: Session } | null>;
   signInWithPassword(email: string, password: string): Promise<AuthUser>;
   signUpWithPassword(email: string, password: string, displayName?: string): Promise<AuthUser | null>;
   signInWithMagicLink(email: string): Promise<void>;
+  signInWithOAuth(provider: SocialAuthProvider): Promise<void>;
   signOut(): Promise<void>;
   onAuthStateChange(cb: (user: AuthUser | null) => void): () => void;
 
@@ -576,6 +615,16 @@ export interface SupabaseAdapter {
 
 const DEFAULT_SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL ?? "").trim();
 const DEFAULT_SUPABASE_ANON_KEY = (import.meta.env?.VITE_SUPABASE_ANON_KEY ?? "").trim();
+const DEFAULT_OAUTH_PROVIDERS = parseConfiguredOAuthProviders(
+  import.meta.env?.VITE_SUPABASE_OAUTH_PROVIDERS
+);
+
+function getSubpathRedirectUrl(): string | undefined {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}${window.location.pathname || "/"}`;
+  }
+  return undefined;
+}
 
 export function createSupabaseAdapter(
   url: string = DEFAULT_SUPABASE_URL,
@@ -585,6 +634,9 @@ export function createSupabaseAdapter(
   const cleanUrl = url.trim();
   const cleanKey = anonKey.trim();
   const isConfigured = options.client ? true : cleanUrl.length > 0 && cleanKey.length > 0;
+  const oauthProviders: readonly SocialAuthProvider[] = options.oauthProviders
+    ? [...options.oauthProviders]
+    : [...DEFAULT_OAUTH_PROVIDERS];
   const client: SupabaseClient | null = !isConfigured
     ? null
     : options.client ??
@@ -592,7 +644,8 @@ export function createSupabaseAdapter(
         auth: {
           persistSession: true,
           autoRefreshToken: true,
-          detectSessionInUrl: true
+          detectSessionInUrl: true,
+          flowType: "pkce"
         }
       });
 
@@ -660,6 +713,7 @@ export function createSupabaseAdapter(
 
   return {
     isConfigured,
+    oauthProviders,
 
     async getSession() {
       if (!client) return null;
@@ -696,15 +750,30 @@ export function createSupabaseAdapter(
 
     async signInWithMagicLink(email) {
       const c = requireClient();
-      const redirectTo =
-        typeof window !== "undefined" && window.location?.origin
-          ? `${window.location.origin}${window.location.pathname || "/"}`
-          : undefined;
+      const redirectTo = getSubpathRedirectUrl();
       const { error } = await c.auth.signInWithOtp({
         email: email.trim(),
         options: redirectTo ? { emailRedirectTo: redirectTo } : undefined
       });
       if (error) throw new Error(error.message);
+    },
+
+    async signInWithOAuth(provider) {
+      const c = requireClient();
+      const redirectTo = getSubpathRedirectUrl();
+      const { error } = await c.auth.signInWithOAuth({
+        provider,
+        options: redirectTo ? { redirectTo } : undefined
+      });
+      if (error) {
+        if (/unsupported provider|not enabled/i.test(error.message)) {
+          const label = SOCIAL_AUTH_PROVIDER_LABELS[provider];
+          throw new Error(
+            `${label} sign-in isn't enabled on this server yet. Try another option or sign in with email.`
+          );
+        }
+        throw new Error(error.message);
+      }
     },
 
     async signOut() {
@@ -821,7 +890,7 @@ export function createSupabaseAdapter(
         .from("household_members")
         .select("user_id, display_name, role")
         .eq("household_id", householdId)
-        .order("created_at", { ascending: true });
+        .order("joined_at", { ascending: true });
       if (error) throw new Error(error.message);
       return ((data ?? []) as Array<{ user_id: string; display_name: string; role: string }>).map(
         (row) => ({

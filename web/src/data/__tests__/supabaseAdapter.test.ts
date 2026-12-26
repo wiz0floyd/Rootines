@@ -8,6 +8,7 @@ import {
   type LiveRoutineSession
 } from "@rootines/domain";
 import {
+  ALL_SOCIAL_AUTH_PROVIDERS,
   JOIN_CODE_ALPHABET,
   childToRow,
   createSupabaseAdapter,
@@ -15,6 +16,7 @@ import {
   generateJoinCode,
   iconToRow,
   liveSessionToRow,
+  parseConfiguredOAuthProviders,
   routineToRow,
   rowToChild,
   rowToDeleteEntry,
@@ -378,5 +380,90 @@ describe("supabaseAdapter", () => {
         /^[A-HJ-NP-Z2-9]{6}$/
       );
     }
+  });
+
+  it("orders household_members by joined_at (matching SQL schema) in listHouseholdMembers", async () => {
+    const order = vi.fn().mockResolvedValue({
+      data: [
+        { user_id: "u1", display_name: "Mom", role: "owner" },
+        { user_id: "u2", display_name: "Dad", role: "member" }
+      ],
+      error: null
+    });
+    const eq = vi.fn().mockReturnValue({ order });
+    const select = vi.fn().mockReturnValue({ eq });
+    const mockClient = {
+      from: vi.fn().mockReturnValue({ select })
+    } as unknown as SupabaseClient;
+
+    const adapter = createSupabaseAdapter("https://example.supabase.co", "anon-key", {
+      client: mockClient
+    });
+
+    const members = await adapter.listHouseholdMembers?.("hh_1");
+    expect(mockClient.from).toHaveBeenCalledWith("household_members");
+    expect(order).toHaveBeenCalledWith("joined_at", { ascending: true });
+    expect(members).toEqual([
+      { userId: "u1", displayName: "Mom", role: "owner" },
+      { userId: "u2", displayName: "Dad", role: "member" }
+    ]);
+  });
+
+  it("parses configured social OAuth providers with safe defaults and deduplication (AC-P1SYNC7)", () => {
+    expect(ALL_SOCIAL_AUTH_PROVIDERS).toEqual(["google", "apple", "facebook"]);
+    expect(parseConfiguredOAuthProviders(undefined)).toEqual(["google", "apple", "facebook"]);
+    expect(parseConfiguredOAuthProviders("")).toEqual(["google", "apple", "facebook"]);
+    expect(parseConfiguredOAuthProviders(" Google, apple, google, twitter ")).toEqual([
+      "google",
+      "apple"
+    ]);
+    expect(parseConfiguredOAuthProviders("none")).toEqual([]);
+  });
+
+  it("invokes Supabase signInWithOAuth with subpath-preserving redirectTo and calm disabled-provider errors (AC-P1SYNC7)", async () => {
+    const signInWithOAuth = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { provider: "google", url: "https://accounts.google.com" }, error: null })
+      .mockResolvedValueOnce({
+        data: { provider: "apple", url: null },
+        error: { message: "Unsupported provider: provider is not enabled" }
+      });
+
+    const mockClient = {
+      auth: {
+        signInWithOAuth,
+        getSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              user: {
+                id: "u_oauth_1",
+                email: "parent@gmail.com",
+                user_metadata: { name: "Jordan Rivera" }
+              }
+            }
+          },
+          error: null
+        })
+      }
+    } as unknown as SupabaseClient;
+
+    const adapter = createSupabaseAdapter("https://example.supabase.co", "anon-key", {
+      client: mockClient
+    });
+
+    await adapter.signInWithOAuth("google");
+    expect(signInWithOAuth).toHaveBeenCalledWith({
+      provider: "google",
+      options: expect.objectContaining({
+        redirectTo: expect.stringMatching(/^https?:\/\//)
+      })
+    });
+
+    await expect(adapter.signInWithOAuth("apple")).rejects.toThrow(
+      /Apple sign-in isn't enabled on this server yet/i
+    );
+
+    const session = await adapter.getSession();
+    expect(session?.user.displayName).toBe("Jordan Rivera");
   });
 });

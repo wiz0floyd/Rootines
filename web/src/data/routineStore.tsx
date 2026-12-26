@@ -38,6 +38,7 @@ import {
   type AuthUser,
   type HouseholdMemberSummary,
   type LiveSessionPublishResult,
+  type SocialAuthProvider,
   type SupabaseAdapter,
   type SyncCheckReport
 } from "./supabaseAdapter";
@@ -85,6 +86,7 @@ export interface RoutineStoreContextValue {
   serverClockCalibrated: boolean;
   deviceId: string;
   isSupabaseConfigured: boolean;
+  oauthProviders: readonly SocialAuthProvider[];
 
   updateParentSettings(patch: Partial<ParentSettings>): Promise<void>;
 
@@ -128,6 +130,7 @@ export interface RoutineStoreContextValue {
   signInWithPassword(email: string, password: string): Promise<void>;
   signUpWithPassword(email: string, password: string, displayName?: string): Promise<void>;
   signInWithMagicLink(email: string): Promise<void>;
+  signInWithOAuth(provider: SocialAuthProvider): Promise<void>;
   signOut(): Promise<void>;
   createHousehold(name: string): Promise<Household>;
   joinHouseholdByCode(joinCode: string, displayName?: string): Promise<Household>;
@@ -1710,6 +1713,13 @@ export function RoutineStoreProvider({
     [adapter]
   );
 
+  const signInWithOAuth = useCallback(
+    async (provider: SocialAuthProvider) => {
+      await adapter.signInWithOAuth(provider);
+    },
+    [adapter]
+  );
+
   const signOut = useCallback(async () => {
     explicitlyLeftHouseholdRef.current = false;
     await adapter.signOut();
@@ -1818,6 +1828,7 @@ export function RoutineStoreProvider({
       serverClockCalibrated,
       deviceId,
       isSupabaseConfigured: adapter.isConfigured,
+      oauthProviders: adapter.oauthProviders,
       updateParentSettings,
       createChild,
       updateChild,
@@ -1844,6 +1855,7 @@ export function RoutineStoreProvider({
       signInWithPassword,
       signUpWithPassword,
       signInWithMagicLink,
+      signInWithOAuth,
       signOut,
       createHousehold,
       joinHouseholdByCode,
@@ -1868,6 +1880,7 @@ export function RoutineStoreProvider({
       serverClockCalibrated,
       deviceId,
       adapter.isConfigured,
+      adapter.oauthProviders,
       updateParentSettings,
       createChild,
       updateChild,
@@ -1894,6 +1907,7 @@ export function RoutineStoreProvider({
       signInWithPassword,
       signUpWithPassword,
       signInWithMagicLink,
+      signInWithOAuth,
       signOut,
       createHousehold,
       joinHouseholdByCode,

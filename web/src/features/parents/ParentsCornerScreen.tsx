@@ -15,7 +15,12 @@ import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustratio
 import { IconPickerModal } from "../../components/IconPickerModal";
 import { IconPreview } from "../../components/IconPreview";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
-import type { SyncCheckReport, SyncProbeStep } from "../../data/supabaseAdapter";
+import {
+  SOCIAL_AUTH_PROVIDER_LABELS,
+  type SocialAuthProvider,
+  type SyncCheckReport,
+  type SyncProbeStep
+} from "../../data/supabaseAdapter";
 import "../../components/shared.css";
 import "./parents.css";
 
@@ -153,6 +158,73 @@ function triggerJsonDownload(filename: string, contents: string): void {
 
 function pluralize(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function SocialProviderMark({ provider }: { provider: SocialAuthProvider }) {
+  switch (provider) {
+    case "google":
+      return (
+        <svg className="parents-oauth-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M21.8 12.23c0-.72-.06-1.41-.19-2.08H12v3.94h5.49a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.05-4.4 3.05-7.5Z"
+          />
+          <path
+            fill="currentColor"
+            d="M12 22.2c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.71-4.21H2.88v2.64A10.2 10.2 0 0 0 12 22.2Z"
+          />
+          <path
+            fill="currentColor"
+            d="M6.29 13.94a6.12 6.12 0 0 1 0-3.88V7.42H2.88a10.2 10.2 0 0 0 0 9.16l3.41-2.64Z"
+          />
+          <path
+            fill="currentColor"
+            d="M12 5.85c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.8 14.75 1.8 12 1.8A10.2 10.2 0 0 0 2.88 7.42l3.41 2.64C7.09 7.65 9.34 5.85 12 5.85Z"
+          />
+        </svg>
+      );
+    case "apple":
+      return (
+        <svg className="parents-oauth-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M16.37 12.7c-.02-2.25 1.84-3.34 1.92-3.39-1.05-1.53-2.68-1.74-3.26-1.76-1.38-.14-2.71.82-3.41.82-.71 0-1.79-.8-2.95-.78-1.51.02-2.91.88-3.69 2.24-1.58 2.74-.4 6.79 1.13 9.01.75 1.09 1.64 2.31 2.82 2.27 1.13-.05 1.56-.73 2.93-.73 1.37 0 1.75.73 2.95.71 1.22-.02 1.99-1.11 2.73-2.2.86-1.26 1.22-2.49 1.24-2.55-.03-.01-2.38-.91-2.41-3.64ZM14.12 5.95c.62-.76 1.04-1.81.93-2.86-.9.04-1.99.6-2.63 1.36-.57.66-1.08 1.73-.94 2.75 1 .08 2.02-.5 2.64-1.25Z"
+          />
+        </svg>
+      );
+    case "facebook":
+      return (
+        <svg className="parents-oauth-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M13.5 21.5v-8.2h2.76l.41-3.2H13.5V8.06c0-.93.26-1.56 1.59-1.56h1.7V3.64c-.3-.04-1.31-.14-2.49-.14-2.47 0-4.16 1.51-4.16 4.28v2.32H7.34v3.2h2.8v8.2h3.36Z"
+          />
+        </svg>
+      );
+  }
+}
+
+function readOAuthCallbackError(): string | null {
+  if (typeof window === "undefined") return null;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.replace(/^#/, "");
+  const hashParams = new URLSearchParams(hashRaw.includes("=") ? hashRaw : "");
+  const message =
+    searchParams.get("error_description") ??
+    hashParams.get("error_description") ??
+    searchParams.get("error") ??
+    hashParams.get("error");
+  if (!message || message.trim().length === 0) return null;
+
+  try {
+    const cleanUrl = `${window.location.pathname || "/"}${
+      hashRaw && !hashRaw.includes("error") ? `#${hashRaw}` : ""
+    }`;
+    window.history.replaceState(window.history.state, "", cleanUrl);
+  } catch {
+    // Ignore history restrictions in sandboxed/iframe contexts
+  }
+  return message.trim();
 }
 
 export function ParentsCornerScreen({
@@ -297,7 +369,8 @@ export function ParentsCornerScreen({
   const [authPassword, setAuthPassword] = useState("");
   const [authDisplayName, setAuthDisplayName] = useState("");
   const [authStatus, setAuthStatus] = useState<string | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() => readOAuthCallbackError());
+  const [pendingOAuthProvider, setPendingOAuthProvider] = useState<SocialAuthProvider | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [newHouseholdName, setNewHouseholdName] = useState("");
   const [confirmLeaveHousehold, setConfirmLeaveHousehold] = useState(false);
@@ -522,6 +595,24 @@ export function ParentsCornerScreen({
       setAuthStatus("Magic link sent — check your inbox.");
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not send magic link.");
+    }
+  };
+
+  const handleOAuthSignIn = async (provider: SocialAuthProvider) => {
+    if (pendingOAuthProvider) return;
+    setPendingOAuthProvider(provider);
+    setAuthError(null);
+    setAuthStatus(null);
+    try {
+      await store.signInWithOAuth(provider);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : `Could not start ${SOCIAL_AUTH_PROVIDER_LABELS[provider]} sign-in.`
+      );
+    } finally {
+      setPendingOAuthProvider(null);
     }
   };
 
@@ -1450,6 +1541,35 @@ export function ParentsCornerScreen({
         ) : !authUser ? (
           <div className="parents-cloud-panel">
             <h3 className="parents-subheading">Sign in to sync your household</h3>
+            {store.oauthProviders.length > 0 ? (
+              <>
+                <div
+                  className="parents-oauth-stack"
+                  role="group"
+                  aria-label="Social sign-in options"
+                >
+                  {store.oauthProviders.map((provider) => {
+                    const label = SOCIAL_AUTH_PROVIDER_LABELS[provider];
+                    const isOpening = pendingOAuthProvider === provider;
+                    return (
+                      <button
+                        key={provider}
+                        type="button"
+                        className="parents-oauth-button"
+                        disabled={pendingOAuthProvider !== null}
+                        onClick={() => void handleOAuthSignIn(provider)}
+                      >
+                        <SocialProviderMark provider={provider} />
+                        <span>{isOpening ? `Opening ${label}…` : `Continue with ${label}`}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="parents-auth-divider" aria-hidden="true">
+                  <span>or use email</span>
+                </div>
+              </>
+            ) : null}
             <div className="form-field">
               <label className="form-label" htmlFor={`${baseId}-auth-email`}>
                 Email
