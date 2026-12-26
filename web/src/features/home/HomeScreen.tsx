@@ -784,6 +784,7 @@ export function HomeScreen({
         routine={editingRoutine}
         isChristmas={isChristmas}
         onClose={() => setEditorOpen(false)}
+        onStartNow={(saved) => handleRequestStartRoutine(saved)}
         onEditCustomIcon={
           onEditCustomIconFromPicker
             ? (iconId) => {

@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  PENCIL_BOX,
+  ROUTINE_PALETTES,
   RoutineReminderCalculator,
   ScheduleDays,
   USE_DEFAULT_REMINDER_MINUTES,
@@ -25,6 +27,7 @@ export interface RoutineEditorSheetProps {
   isChristmas: boolean;
   onClose: () => void;
   onSaved?: (routine: Routine) => void;
+  onStartNow?: (routine: Routine) => void;
   onEditCustomIcon?: (iconId: string) => void;
 }
 
@@ -61,6 +64,8 @@ const FLEX_UNIT_SECONDS_OPTIONS: readonly { readonly seconds: number; readonly l
   { seconds: 300, label: "5m" },
   { seconds: 600, label: "10m" }
 ] as const;
+
+const QUICK_DURATION_MINUTES: readonly number[] = [1, 2, 3, 5, 10, 15, 20];
 
 const EDITOR_SOUND_CUES: readonly { readonly key: string; readonly label: string }[] = SOUND_CUE_OPTIONS;
 
@@ -176,6 +181,7 @@ export function RoutineEditorSheet({
   isChristmas,
   onClose,
   onSaved,
+  onStartNow,
   onEditCustomIcon
 }: RoutineEditorSheetProps) {
   const {
@@ -516,7 +522,7 @@ export function RoutineEditorSheet({
     }));
   };
 
-  const handleSave = async () => {
+  const handleSave = async (startImmediately = false) => {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setValidationError("Please enter a routine title before saving.");
@@ -623,6 +629,9 @@ export function RoutineEditorSheet({
       }
       onSaved?.(savedRoutine);
       onClose();
+      if (startImmediately && onStartNow) {
+        onStartNow(savedRoutine);
+      }
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : "Could not save routine.");
     } finally {
@@ -650,11 +659,65 @@ export function RoutineEditorSheet({
         ? (segments.find((seg) => seg.segmentId === pickerTarget.segmentId)?.iconKey ?? "star")
         : "star";
 
+  const isExistingRoutine = Boolean(routine && routine.id.trim().length > 0);
+  const selectedPalette =
+    ROUTINE_PALETTES.find((p) => p.key === themeKey) ?? ROUTINE_PALETTES[0]!;
+  const effectiveLeadMin =
+    startReminderMinutesBefore === USE_DEFAULT_REMINDER_MINUTES
+      ? parentSettings.defaultReminderLeadMinutes
+      : startReminderMinutesBefore;
+  const reminderFireTimeLabel = useMemo(() => {
+    const startTotalMin =
+      ((targetHour * 60 + targetMinute - Math.ceil(totalPlannedSeconds / 60) - effectiveLeadMin) %
+        1440 +
+        1440) %
+      1440;
+    return RoutineReminderCalculator.formatClockTime(
+      Math.floor(startTotalMin / 60),
+      startTotalMin % 60
+    );
+  }, [effectiveLeadMin, targetHour, targetMinute, totalPlannedSeconds]);
+
+  const handleDuplicateStep = (seg: RoutineSegment) => {
+    if (segments.length >= MAX_STEPS) return;
+    const copy: RoutineSegment = {
+      ...seg,
+      segmentId: createSegmentId(),
+      title: `${seg.title.trim() || "Step"} Copy`.slice(0, 40)
+    };
+    setSegments((prev) => {
+      const idx = prev.findIndex((item) => item.segmentId === seg.segmentId);
+      if (idx < 0) return [...prev, copy];
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [copy.segmentId]: draftFromSeconds(effectivePlannedSeconds(copy))
+    }));
+  };
+
+  const handleQuickMinutePick = (seg: RoutineSegment, minutes: number) => {
+    const secs = minutes * 60;
+    updateSegment(seg.segmentId, (prev) => ({ ...prev, durationSeconds: secs }));
+    setDurationDrafts((prev) => ({
+      ...prev,
+      [seg.segmentId]: { mins: String(minutes), secs: "0" }
+    }));
+  };
+
   return (
     <>
       <ModalSheet
         isOpen={isOpen}
-        title={routine ? "Edit Routine" : "New Routine"}
+        title={
+          isExistingRoutine
+            ? "Edit Routine"
+            : oneTime
+              ? "One-Time Adventure"
+              : "New Routine"
+        }
         onClose={onClose}
         testId="routine-editor-sheet"
         footer={
@@ -674,14 +737,35 @@ export function RoutineEditorSheet({
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                form={formId}
-                className="primary-button"
-                disabled={isSaving}
-              >
-                {isSaving ? "Saving…" : "Save Routine"}
-              </button>
+              {!isExistingRoutine && oneTime && onStartNow ? (
+                <>
+                  <button
+                    type="submit"
+                    form={formId}
+                    className="secondary-button"
+                    disabled={isSaving}
+                  >
+                    {isSaving ? "Saving…" : "Save Routine"}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={isSaving}
+                    onClick={() => void handleSave(true)}
+                  >
+                    ▶ Start Now
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="submit"
+                  form={formId}
+                  className="primary-button"
+                  disabled={isSaving}
+                >
+                  {isSaving ? "Saving…" : "Save Routine"}
+                </button>
+              )}
             </div>
           </div>
         }
@@ -696,53 +780,68 @@ export function RoutineEditorSheet({
           }}
         >
 
-          {/* Title & Icon */}
-          <section className="editor-section" aria-label="Routine details">
-            <div className="form-field">
-              <label htmlFor={titleInputId} className="form-label">
-                Routine Title
-              </label>
-              <input
-                id={titleInputId}
-                type="text"
-                className="text-input"
-                maxLength={60}
-                value={title}
-                placeholder="e.g., Morning Preschool"
-                onChange={(event) => {
-                  setTitle(event.target.value);
-                  if (validationError) setValidationError(null);
-                }}
-              />
-            </div>
-
-            <div className="editor-icon-row">
+          {/* Android-parity Themed Routine Icon + Title Hero Card */}
+          <section
+            className={`editor-section editor-hero-card ${oneTime ? "editor-hero-card--onetime" : ""}`.trim()}
+            data-routine-theme={themeKey}
+            aria-label="Routine details"
+          >
+            <div className="editor-hero-top">
               <button
                 type="button"
-                className="secondary-button editor-icon-button"
+                className="editor-hero-medallion"
+                aria-label="Choose routine icon"
                 onClick={() => setPickerTarget({ kind: "routine" })}
               >
-                <IconPreview iconKey={iconKey} customIcons={customIcons} size={32} decorative />
-                <span>Choose routine icon</span>
+                <IconPreview iconKey={iconKey} customIcons={customIcons} size={42} decorative />
+                <span className="editor-hero-medallion-badge" aria-hidden="true">
+                  ✎
+                </span>
               </button>
+              <div className="form-field editor-hero-title-field">
+                <label htmlFor={titleInputId} className="form-label">
+                  Routine Title
+                </label>
+                <input
+                  id={titleInputId}
+                  type="text"
+                  className="text-input"
+                  maxLength={60}
+                  value={title}
+                  placeholder="e.g., Morning Preschool"
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    if (validationError) setValidationError(null);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="form-field">
-              <span className="form-label">Card Theme</span>
-              <div className="choice-grid" role="group" aria-label="Routine card theme">
-                {ROUTINE_THEME_OPTIONS.map((option) => {
-                  const selected = themeKey === option.key;
+              <span className="form-label">Card Theme · {selectedPalette.label}</span>
+              <div className="pencil-swatch-row" role="group" aria-label="Routine card theme">
+                {ROUTINE_PALETTES.map((palette) => {
+                  const selected = themeKey === palette.key;
+                  const option = ROUTINE_THEME_OPTIONS.find((o) => o.key === palette.key);
                   return (
                     <button
-                      key={option.key}
+                      key={palette.key}
                       type="button"
-                      className="choice-pill"
+                      className="pencil-swatch-circle"
+                      style={{
+                        backgroundColor: palette.accent,
+                        borderColor: palette.stroke,
+                        color: "#fffdf7"
+                      }}
                       aria-pressed={selected}
-                      onClick={() => setThemeKey(option.key)}
+                      aria-label={option?.label ?? palette.label}
+                      onClick={() => setThemeKey(palette.key as RoutineThemeKey)}
                     >
-                      {selected && <span aria-hidden="true">✓</span>}
-                      <span aria-hidden="true">{option.glyph}</span>
-                      <span>{option.label}</span>
+                      {selected ? (
+                        <span className="pencil-swatch-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -757,14 +856,20 @@ export function RoutineEditorSheet({
             />
           </section>
 
-          {/* Assigned children */}
-          {children.length > 0 && (
+          {/* Assigned children (shown when >1 child, with explicit All Kids chip) */}
+          {children.length > 1 && (
             <section className="editor-section" aria-label="Assigned children">
               <span className="form-label">Assigned Children</span>
-              <p className="form-hint">
-                Leave unchecked to show this routine for every child.
-              </p>
               <div className="choice-grid" role="group" aria-label="Assign children">
+                <button
+                  type="button"
+                  className="choice-pill"
+                  aria-pressed={assignedChildIds.length === 0}
+                  onClick={() => setAssignedChildIds([])}
+                >
+                  {assignedChildIds.length === 0 && <span aria-hidden="true">✓</span>}
+                  <span>All Kids</span>
+                </button>
                 {children.map((child) => {
                   const selected = assignedChildIds.includes(child.id);
                   return (
@@ -883,7 +988,7 @@ export function RoutineEditorSheet({
 
                 <AccessibleSwitchRow
                   title="Remind When to Start"
-                  description="Saves your preferred lead time (background push reminders arrive in v1.1)."
+                  description={`Notifies at ${reminderFireTimeLabel} (${effectiveLeadMin} min early) · background push arrives in v1.1.`}
                   checked={startReminderEnabled}
                   onToggle={() => setStartReminderEnabled((prev) => !prev)}
                 />
@@ -950,7 +1055,10 @@ export function RoutineEditorSheet({
                 const isExpanded = expandedStepIds.has(seg.segmentId);
 
                 return (
-                  <div className="editor-step-card">
+                  <div
+                    className="editor-step-card"
+                    data-pencil-color={seg.colorKey || "mint"}
+                  >
                     <div className="editor-step-top">
                       <div className="editor-step-meta-row">
                         <span className="badge-pill badge-pill--muted">Step {idx + 1}</span>
@@ -972,6 +1080,15 @@ export function RoutineEditorSheet({
                       </div>
                       <div className="editor-step-meta-row">
                         {controls.renderControls()}
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          aria-label={`Duplicate ${stepLabel}`}
+                          disabled={segments.length >= MAX_STEPS}
+                          onClick={() => handleDuplicateStep(seg)}
+                        >
+                          Copy
+                        </button>
                         <button
                           type="button"
                           className="danger-button"
@@ -1004,44 +1121,59 @@ export function RoutineEditorSheet({
                     </div>
 
                     {!countedFlex && (
-                      <div className="editor-duration-grid">
-                        <div className="form-field editor-duration-field">
-                          <label htmlFor={stepMinId} className="form-label">
-                            Minutes
-                          </label>
-                          <input
-                            id={stepMinId}
-                            type="number"
-                            inputMode="numeric"
-                            min={0}
-                            max={120}
-                            className="text-input"
-                            value={draftMins}
-                            onChange={(event) =>
-                              handleDurationChange(seg, event.target.value, draftSecs)
-                            }
-                            onBlur={() => handleDurationBlur(seg)}
-                          />
+                      <>
+                        <div className="editor-duration-grid">
+                          <div className="form-field editor-duration-field">
+                            <label htmlFor={stepMinId} className="form-label">
+                              Minutes
+                            </label>
+                            <input
+                              id={stepMinId}
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              max={120}
+                              className="text-input"
+                              value={draftMins}
+                              onChange={(event) =>
+                                handleDurationChange(seg, event.target.value, draftSecs)
+                              }
+                              onBlur={() => handleDurationBlur(seg)}
+                            />
+                          </div>
+                          <div className="form-field editor-duration-field">
+                            <label htmlFor={stepSecId} className="form-label">
+                              Seconds
+                            </label>
+                            <input
+                              id={stepSecId}
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              max={59}
+                              className="text-input"
+                              value={draftSecs}
+                              onChange={(event) =>
+                                handleDurationChange(seg, draftMins, event.target.value)
+                              }
+                              onBlur={() => handleDurationBlur(seg)}
+                            />
+                          </div>
                         </div>
-                        <div className="form-field editor-duration-field">
-                          <label htmlFor={stepSecId} className="form-label">
-                            Seconds
-                          </label>
-                          <input
-                            id={stepSecId}
-                            type="number"
-                            inputMode="numeric"
-                            min={0}
-                            max={59}
-                            className="text-input"
-                            value={draftSecs}
-                            onChange={(event) =>
-                              handleDurationChange(seg, draftMins, event.target.value)
-                            }
-                            onBlur={() => handleDurationBlur(seg)}
-                          />
+                        <div className="choice-grid" role="group" aria-label={`Quick duration for ${stepLabel}`}>
+                          {QUICK_DURATION_MINUTES.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className="choice-pill editor-quick-min-pill"
+                              aria-pressed={plannedSeconds === m * 60}
+                              onClick={() => handleQuickMinutePick(seg, m)}
+                            >
+                              {m}m
+                            </button>
+                          ))}
                         </div>
-                      </div>
+                      </>
                     )}
 
                     <div className="editor-step-disclosure-row">
@@ -1073,6 +1205,41 @@ export function RoutineEditorSheet({
 
                     {isExpanded && (
                       <div id={stepOptionsId} className="editor-step-options">
+                        <div className="form-field">
+                          <span className="form-label">Step Card Color</span>
+                          <div
+                            className="pencil-swatch-row"
+                            role="group"
+                            aria-label={`Card color for ${stepLabel}`}
+                          >
+                            {PENCIL_BOX.map((swatch) => {
+                              const selected = (seg.colorKey || "mint") === swatch.key;
+                              return (
+                                <button
+                                  key={swatch.key}
+                                  type="button"
+                                  className="pencil-swatch-circle"
+                                  data-pencil-color={swatch.key}
+                                  aria-pressed={selected}
+                                  aria-label={`${swatch.label} for ${stepLabel}`}
+                                  onClick={() =>
+                                    updateSegment(seg.segmentId, (prev) => ({
+                                      ...prev,
+                                      colorKey: swatch.key
+                                    }))
+                                  }
+                                >
+                                  {selected ? (
+                                    <span className="pencil-swatch-check" aria-hidden="true">
+                                      ✓
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
                         <div className="editor-audio-row">
                           <div className="form-field editor-audio-select-wrap">
                             <label htmlFor={stepCueId} className="form-label">
@@ -1198,7 +1365,7 @@ export function RoutineEditorSheet({
           </section>
 
           {/* Delete Routine confirmation (edit mode only) */}
-          {routine && (
+          {isExistingRoutine && routine && (
             <section className="editor-section" aria-label="Delete routine">
               {confirmingDelete ? (
                 <div className="editor-delete-confirm" role="region" aria-label="Confirm delete routine">
