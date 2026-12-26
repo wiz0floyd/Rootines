@@ -56,28 +56,46 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(await screen.findByRole("heading", { name: /morning preschool/i })).toBeInTheDocument();
   });
 
-  it("renders a static Bedtime Dark toggle with consistent aria-pressed & SC 2.5.3 Label-in-Name on Home, and hides app-header on sub-views (#15, #21)", async () => {
+  it("renders Android-parity Top App Bar with mint brand badge and 4 circular SketchIconButtons on Home, and hides app-header on sub-views (#15, #21)", async () => {
     const user = userEvent.setup();
     render(<App />);
 
     await screen.findByText(/tiny sprout/i);
     const banner = screen.getByRole("banner");
-    const darkToggle = within(banner).getByRole("button", { name: /bedtime dark mode/i });
+    expect(banner.querySelector(".app-brand-badge")).not.toBeNull();
 
-    expect(darkToggle).toHaveTextContent(/bedtime dark/i);
+    const christmasToggle = within(banner).getByRole("button", { name: /christmas mode/i });
+    const darkToggle = within(banner).getByRole("button", { name: /bedtime dark mode/i });
+    const notifBtn = within(banner).getByRole("button", { name: /notification settings/i });
+    const syncBtn = within(banner).getByRole("button", { name: /sync and backup/i });
+
+    expect(christmasToggle).toHaveAttribute("aria-pressed", "false");
     expect(darkToggle).toHaveAttribute("aria-pressed", "false");
     expect(document.documentElement.dataset.theme).toBe("daylight");
 
     await user.click(darkToggle);
     expect(document.documentElement.dataset.theme).toBe("bedtime-dark");
     expect(darkToggle).toHaveAttribute("aria-pressed", "true");
-    // Label remains static (does not swap to Daylight while aria-pressed=true)
-    expect(darkToggle).toHaveTextContent(/bedtime dark/i);
     expect(darkToggle).toHaveAccessibleName(/bedtime dark mode/i);
 
+    await user.click(christmasToggle);
+    expect(document.documentElement.dataset.theme).toBe("christmas-dark");
+    expect(christmasToggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("sketchbook-snowfall")).toBeInTheDocument();
+
+    await user.click(christmasToggle);
     await user.click(darkToggle);
     expect(document.documentElement.dataset.theme).toBe("daylight");
     expect(darkToggle).toHaveAttribute("aria-pressed", "false");
+
+    // Notification settings & Sync/Backup quick sheets open from header
+    await user.click(notifBtn);
+    const notifSheet = await screen.findByTestId("quick-notification-settings-sheet");
+    await user.click(within(notifSheet).getByRole("button", { name: /^done$/i }));
+
+    await user.click(syncBtn);
+    const syncSheet = await screen.findByTestId("quick-sync-backup-sheet");
+    await user.click(within(syncSheet).getByRole("button", { name: /^done$/i }));
 
     // Drawing Space hides .app-header (uses its own top bar)
     await user.click(screen.getByRole("button", { name: /drawing space/i }));

@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_THEME_KEYS,
+  PENCIL_BOX,
+  ROUTINE_PALETTES,
   THEME_TOKENS,
   contrastRatio,
+  getPencilSwatch,
+  getRoutinePalette,
   resolveThemeKey
 } from "../theme.js";
 
@@ -57,4 +61,33 @@ describe("AC-P1S2: 4-Theme WCAG 2.1 AA Contrast Parity", () => {
       expect(contrastRatio(t.treeStar, t.card)).toBeGreaterThanOrEqual(3.0);
     });
   }
+
+  it("verifies all 8 PencilBox swatches meet WCAG 2.1 AA contrast on light and dark surfaces", () => {
+    expect(PENCIL_BOX).toHaveLength(8);
+    expect(getPencilSwatch("unknown").key).toBe("mint");
+
+    for (const s of PENCIL_BOX) {
+      expect(contrastRatio(s.textLight, s.tintLight)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(s.textLight, THEME_TOKENS.daylight.card)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(s.textDark, s.tintDark)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(s.textDark, THEME_TOKENS["bedtime-dark"].card)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(s.borderLight, s.tintLight)).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(s.borderDark, s.tintDark)).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(s.onFill, s.fill)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("verifies all 6 RoutinePalettes meet WCAG 2.1 AA contrast on light and dark surfaces", () => {
+    expect(ROUTINE_PALETTES).toHaveLength(6);
+    expect(getRoutinePalette("unknown").key).toBe("meadow");
+
+    for (const p of ROUTINE_PALETTES) {
+      expect(contrastRatio(p.textLight, p.surfaceLight)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.textDark, p.surfaceDark)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio("#FFFDF7", p.buttonFillLight)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio("#14161F", p.buttonFillDark)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(THEME_TOKENS.daylight.ink, p.surfaceLight)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(THEME_TOKENS["bedtime-dark"].ink, p.surfaceDark)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });

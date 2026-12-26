@@ -36,6 +36,102 @@
   --color-tree-star: #9e6400;
   --color-destructive-text: #a62920;
   --color-card-border: #8b5e3c;
+  --color-holly-red: #b52b2b;
+  --color-holly-wash: #fde2e2;
+  --color-star-gold-fill: #fff1c7;
+  --color-star-gold-border: #9e6400;
+
+  /* PencilBox swatch tokens (light themes) */
+  --pencil-coral-surface: #fde8e5;
+  --pencil-coral-border: #b84237;
+  --pencil-coral-text: #a62920;
+  --pencil-coral-fill: #e86a5d;
+  --pencil-coral-on-fill: #2d1210;
+
+  --pencil-tangerine-surface: #fff0e0;
+  --pencil-tangerine-border: #b05712;
+  --pencil-tangerine-text: #9c450a;
+  --pencil-tangerine-fill: #f2994a;
+  --pencil-tangerine-on-fill: #2d2118;
+
+  --pencil-gold-surface: #fff7d9;
+  --pencil-gold-border: #966a08;
+  --pencil-gold-text: #825500;
+  --pencil-gold-fill: #f2c94c;
+  --pencil-gold-on-fill: #2e2510;
+
+  --pencil-mint-surface: #e3f7e7;
+  --pencil-mint-border: #2b7a3d;
+  --pencil-mint-text: #1d6b30;
+  --pencil-mint-fill: #57b86b;
+  --pencil-mint-on-fill: #0d2b14;
+
+  --pencil-sky-surface: #e2f3fc;
+  --pencil-sky-border: #226f9e;
+  --pencil-sky-text: #145f8c;
+  --pencil-sky-fill: #4ea8de;
+  --pencil-sky-on-fill: #0b2433;
+
+  --pencil-periwinkle-surface: #e9ecfc;
+  --pencil-periwinkle-border: #4251b8;
+  --pencil-periwinkle-text: #3846a8;
+  --pencil-periwinkle-fill: #6c7ce7;
+  --pencil-periwinkle-on-fill: #121530;
+
+  --pencil-berry-surface: #fce8f1;
+  --pencil-berry-border: #b54575;
+  --pencil-berry-text: #9e245a;
+  --pencil-berry-fill: #e874a4;
+  --pencil-berry-on-fill: #2e0e1d;
+
+  --pencil-lavender-surface: #f2ebfc;
+  --pencil-lavender-border: #7450b8;
+  --pencil-lavender-text: #653ea8;
+  --pencil-lavender-fill: #a682e8;
+  --pencil-lavender-on-fill: #1f1236;
+
+  /* RoutinePalettes tokens (light themes) */
+  --routine-sunrise-surface: #fff2e6;
+  --routine-sunrise-border: #bf5a28;
+  --routine-sunrise-text: #9e4012;
+  --routine-sunrise-accent: #ec844b;
+  --routine-sunrise-btn: #b34c18;
+  --routine-sunrise-on-btn: #fffdf7;
+
+  --routine-twilight-surface: #eceeff;
+  --routine-twilight-border: #4b53b5;
+  --routine-twilight-text: #3b43a3;
+  --routine-twilight-accent: #727ae2;
+  --routine-twilight-btn: #444cb0;
+  --routine-twilight-on-btn: #fffdf7;
+
+  --routine-meadow-surface: #e6f6e9;
+  --routine-meadow-border: #2e7e41;
+  --routine-meadow-text: #1d612d;
+  --routine-meadow-accent: #52b066;
+  --routine-meadow-btn: #266d36;
+  --routine-meadow-on-btn: #fffdf7;
+
+  --routine-ocean-surface: #e4f4fc;
+  --routine-ocean-border: #2474a1;
+  --routine-ocean-text: #155980;
+  --routine-ocean-accent: #48a6d9;
+  --routine-ocean-btn: #1c6691;
+  --routine-ocean-on-btn: #fffdf7;
+
+  --routine-berry-surface: #fceaf2;
+  --routine-berry-border: #b04271;
+  --routine-berry-text: #942153;
+  --routine-berry-accent: #e26f9e;
+  --routine-berry-btn: #a32d60;
+  --routine-berry-on-btn: #fffdf7;
+
+  --routine-sunshine-surface: #fff7de;
+  --routine-sunshine-border: #966a08;
+  --routine-sunshine-text: #7d5400;
+  --routine-sunshine-accent: #e8b42d;
+  --routine-sunshine-btn: #8a5e00;
+  --routine-sunshine-on-btn: #fffdf7;
 
   /* Theme-aware tinted emoji tokens (>= 4.5:1 on --color-card & --color-paper-warm) */
   --emoji-tint-coral: #c43831;
@@ -82,6 +178,102 @@
   --color-tree-star: #f6cb58;
   --color-destructive-text: #ff9b94;
   --color-card-border: #8e95b0;
+  --color-holly-red: #ff8e8e;
+  --color-holly-wash: #4a2225;
+  --color-star-gold-fill: #3e351b;
+  --color-star-gold-border: #f6cb58;
+
+  /* PencilBox swatch tokens (dark themes) */
+  --pencil-coral-surface: #3b2427;
+  --pencil-coral-border: #f28b82;
+  --pencil-coral-text: #ff9b94;
+  --pencil-coral-fill: #e86a5d;
+  --pencil-coral-on-fill: #2d1210;
+
+  --pencil-tangerine-surface: #3d2d1e;
+  --pencil-tangerine-border: #f5a862;
+  --pencil-tangerine-text: #ffb375;
+  --pencil-tangerine-fill: #f2994a;
+  --pencil-tangerine-on-fill: #2d2118;
+
+  --pencil-gold-surface: #3a341c;
+  --pencil-gold-border: #f2c94c;
+  --pencil-gold-text: #f7d36a;
+  --pencil-gold-fill: #f2c94c;
+  --pencil-gold-on-fill: #2e2510;
+
+  --pencil-mint-surface: #1f3628;
+  --pencil-mint-border: #6cd481;
+  --pencil-mint-text: #7fe092;
+  --pencil-mint-fill: #57b86b;
+  --pencil-mint-on-fill: #0d2b14;
+
+  --pencil-sky-surface: #1e3240;
+  --pencil-sky-border: #66b9eb;
+  --pencil-sky-text: #7bcbff;
+  --pencil-sky-fill: #4ea8de;
+  --pencil-sky-on-fill: #0b2433;
+
+  --pencil-periwinkle-surface: #252942;
+  --pencil-periwinkle-border: #94a3fa;
+  --pencil-periwinkle-text: #a6b3ff;
+  --pencil-periwinkle-fill: #6c7ce7;
+  --pencil-periwinkle-on-fill: #121530;
+
+  --pencil-berry-surface: #3b2331;
+  --pencil-berry-border: #f082b2;
+  --pencil-berry-text: #ff96c4;
+  --pencil-berry-fill: #e874a4;
+  --pencil-berry-on-fill: #2e0e1d;
+
+  --pencil-lavender-surface: #2e2642;
+  --pencil-lavender-border: #ba9af2;
+  --pencil-lavender-text: #cfafff;
+  --pencil-lavender-fill: #a682e8;
+  --pencil-lavender-on-fill: #1f1236;
+
+  /* RoutinePalettes tokens (dark themes) */
+  --routine-sunrise-surface: #332622;
+  --routine-sunrise-border: #f59c68;
+  --routine-sunrise-text: #ffb082;
+  --routine-sunrise-accent: #f59c68;
+  --routine-sunrise-btn: #f59c68;
+  --routine-sunrise-on-btn: #14161f;
+
+  --routine-twilight-surface: #252842;
+  --routine-twilight-border: #9da4fa;
+  --routine-twilight-text: #b0b6ff;
+  --routine-twilight-accent: #9da4fa;
+  --routine-twilight-btn: #9da4fa;
+  --routine-twilight-on-btn: #14161f;
+
+  --routine-meadow-surface: #1f3326;
+  --routine-meadow-border: #74d186;
+  --routine-meadow-text: #87e399;
+  --routine-meadow-accent: #74d186;
+  --routine-meadow-btn: #74d186;
+  --routine-meadow-on-btn: #14161f;
+
+  --routine-ocean-surface: #1e303d;
+  --routine-ocean-border: #70c1f0;
+  --routine-ocean-text: #85d0fa;
+  --routine-ocean-accent: #70c1f0;
+  --routine-ocean-btn: #70c1f0;
+  --routine-ocean-on-btn: #14161f;
+
+  --routine-berry-surface: #382330;
+  --routine-berry-border: #f28cb6;
+  --routine-berry-text: #ff9ec6;
+  --routine-berry-accent: #f28cb6;
+  --routine-berry-btn: #f28cb6;
+  --routine-berry-on-btn: #14161f;
+
+  --routine-sunshine-surface: #38321c;
+  --routine-sunshine-border: #f2c752;
+  --routine-sunshine-text: #f7d46f;
+  --routine-sunshine-accent: #f2c752;
+  --routine-sunshine-btn: #f2c752;
+  --routine-sunshine-on-btn: #14161f;
 
   --emoji-tint-coral: #ff8f88;
   --emoji-tint-tangerine: #ffab6b;
@@ -164,6 +356,102 @@
   --color-tree-star: #f7cf5b;
   --color-destructive-text: #ff9b96;
   --color-card-border: #8aa39a;
+  --color-holly-red: #ff8e8e;
+  --color-holly-wash: #4a2225;
+  --color-star-gold-fill: #433617;
+  --color-star-gold-border: #f7cf5b;
+
+  /* PencilBox swatch tokens (christmas dark) */
+  --pencil-coral-surface: #3b2427;
+  --pencil-coral-border: #f28b82;
+  --pencil-coral-text: #ff9b94;
+  --pencil-coral-fill: #e86a5d;
+  --pencil-coral-on-fill: #2d1210;
+
+  --pencil-tangerine-surface: #3d2d1e;
+  --pencil-tangerine-border: #f5a862;
+  --pencil-tangerine-text: #ffb375;
+  --pencil-tangerine-fill: #f2994a;
+  --pencil-tangerine-on-fill: #2d2118;
+
+  --pencil-gold-surface: #3a341c;
+  --pencil-gold-border: #f2c94c;
+  --pencil-gold-text: #f7d36a;
+  --pencil-gold-fill: #f2c94c;
+  --pencil-gold-on-fill: #2e2510;
+
+  --pencil-mint-surface: #1f3628;
+  --pencil-mint-border: #6cd481;
+  --pencil-mint-text: #7fe092;
+  --pencil-mint-fill: #57b86b;
+  --pencil-mint-on-fill: #0d2b14;
+
+  --pencil-sky-surface: #1e3240;
+  --pencil-sky-border: #66b9eb;
+  --pencil-sky-text: #7bcbff;
+  --pencil-sky-fill: #4ea8de;
+  --pencil-sky-on-fill: #0b2433;
+
+  --pencil-periwinkle-surface: #252942;
+  --pencil-periwinkle-border: #94a3fa;
+  --pencil-periwinkle-text: #a6b3ff;
+  --pencil-periwinkle-fill: #6c7ce7;
+  --pencil-periwinkle-on-fill: #121530;
+
+  --pencil-berry-surface: #3b2331;
+  --pencil-berry-border: #f082b2;
+  --pencil-berry-text: #ff96c4;
+  --pencil-berry-fill: #e874a4;
+  --pencil-berry-on-fill: #2e0e1d;
+
+  --pencil-lavender-surface: #2e2642;
+  --pencil-lavender-border: #ba9af2;
+  --pencil-lavender-text: #cfafff;
+  --pencil-lavender-fill: #a682e8;
+  --pencil-lavender-on-fill: #1f1236;
+
+  /* RoutinePalettes tokens (christmas dark) */
+  --routine-sunrise-surface: #332622;
+  --routine-sunrise-border: #f59c68;
+  --routine-sunrise-text: #ffb082;
+  --routine-sunrise-accent: #f59c68;
+  --routine-sunrise-btn: #f59c68;
+  --routine-sunrise-on-btn: #14161f;
+
+  --routine-twilight-surface: #252842;
+  --routine-twilight-border: #9da4fa;
+  --routine-twilight-text: #b0b6ff;
+  --routine-twilight-accent: #9da4fa;
+  --routine-twilight-btn: #9da4fa;
+  --routine-twilight-on-btn: #14161f;
+
+  --routine-meadow-surface: #1f3326;
+  --routine-meadow-border: #74d186;
+  --routine-meadow-text: #87e399;
+  --routine-meadow-accent: #74d186;
+  --routine-meadow-btn: #74d186;
+  --routine-meadow-on-btn: #14161f;
+
+  --routine-ocean-surface: #1e303d;
+  --routine-ocean-border: #70c1f0;
+  --routine-ocean-text: #85d0fa;
+  --routine-ocean-accent: #70c1f0;
+  --routine-ocean-btn: #70c1f0;
+  --routine-ocean-on-btn: #14161f;
+
+  --routine-berry-surface: #382330;
+  --routine-berry-border: #f28cb6;
+  --routine-berry-text: #ff9ec6;
+  --routine-berry-accent: #f28cb6;
+  --routine-berry-btn: #f28cb6;
+  --routine-berry-on-btn: #14161f;
+
+  --routine-sunshine-surface: #38321c;
+  --routine-sunshine-border: #f2c752;
+  --routine-sunshine-text: #f7d46f;
+  --routine-sunshine-accent: #f2c752;
+  --routine-sunshine-btn: #f2c752;
+  --routine-sunshine-on-btn: #14161f;
 
   --emoji-tint-coral: #ff8f88;
   --emoji-tint-tangerine: #ffab6b;
@@ -243,8 +531,8 @@ body {
 .app-header {
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.5rem 0.25rem;
+  gap: 0.25rem;
+  padding: 0.25rem 0;
 }
 
 .app-title-row {
@@ -252,13 +540,41 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem;
+}
+
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.app-brand-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: var(--pencil-mint-surface);
+  border: 2.5px solid var(--pencil-mint-border);
+  color: var(--pencil-mint-text);
+  box-shadow: 2px 2px 0 var(--sketch-shadow-sm);
+}
+
+.app-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 .app-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.625rem, 4.4vw, 2.125rem);
+  font-size: clamp(1.375rem, 4vw, 1.75rem);
   font-weight: 700;
   line-height: 1.18;
   letter-spacing: -0.01em;

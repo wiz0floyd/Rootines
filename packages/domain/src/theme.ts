@@ -178,3 +178,243 @@ export function contrastRatio(foregroundHex: string, backgroundHex: string): num
   const darker = Math.min(l1, l2);
   return (lighter + 0.05) / (darker + 0.05);
 }
+
+/**
+ * Colored-Pencil Box Segment Swatches ported from Android `Color.kt` (`PencilBox`),
+ * extended with WCAG 2.1 AA text/border tokens for both light and dark themes.
+ */
+export interface PencilSwatch {
+  readonly key: string;
+  readonly label: string;
+  readonly fill: string;
+  readonly stroke: string;
+  readonly tintLight: string;
+  readonly tintDark: string;
+  readonly onFill: string;
+  /** >= 4.5:1 on tintLight & light paper/card */
+  readonly textLight: string;
+  /** >= 4.5:1 on tintDark & dark paper/card */
+  readonly textDark: string;
+  /** >= 3.0:1 on tintLight & light paper/card */
+  readonly borderLight: string;
+  /** >= 3.0:1 on tintDark & dark paper/card */
+  readonly borderDark: string;
+}
+
+export const PENCIL_BOX: readonly PencilSwatch[] = [
+  {
+    key: "coral",
+    label: "Strawberry",
+    fill: "#E86A5D",
+    stroke: "#B84237",
+    tintLight: "#FDE8E5",
+    tintDark: "#3B2427",
+    onFill: "#2D1210",
+    textLight: "#A62920",
+    textDark: "#FF9B94",
+    borderLight: "#B84237",
+    borderDark: "#F28B82"
+  },
+  {
+    key: "tangerine",
+    label: "Apricot",
+    fill: "#F2994A",
+    stroke: "#C26B1F",
+    tintLight: "#FFF0E0",
+    tintDark: "#3D2D1E",
+    onFill: "#2D2118",
+    textLight: "#9C450A",
+    textDark: "#FFB375",
+    borderLight: "#B05712",
+    borderDark: "#F5A862"
+  },
+  {
+    key: "gold",
+    label: "Dandelion",
+    fill: "#F2C94C",
+    stroke: "#C2951B",
+    tintLight: "#FFF7D9",
+    tintDark: "#3A341C",
+    onFill: "#2E2510",
+    textLight: "#825500",
+    textDark: "#F7D36A",
+    borderLight: "#966A08",
+    borderDark: "#F2C94C"
+  },
+  {
+    key: "mint",
+    label: "Meadow",
+    fill: "#57B86B",
+    stroke: "#318443",
+    tintLight: "#E3F7E7",
+    tintDark: "#1F3628",
+    onFill: "#0D2B14",
+    textLight: "#1D6B30",
+    textDark: "#7FE092",
+    borderLight: "#2B7A3D",
+    borderDark: "#6CD481"
+  },
+  {
+    key: "sky",
+    label: "Sky Blue",
+    fill: "#4EA8DE",
+    stroke: "#2878A8",
+    tintLight: "#E2F3FC",
+    tintDark: "#1E3240",
+    onFill: "#0B2433",
+    textLight: "#145F8C",
+    textDark: "#7BCBFF",
+    borderLight: "#226F9E",
+    borderDark: "#66B9EB"
+  },
+  {
+    key: "periwinkle",
+    label: "Periwinkle",
+    fill: "#6C7CE7",
+    stroke: "#4251B8",
+    tintLight: "#E9ECFC",
+    tintDark: "#252942",
+    onFill: "#121530",
+    textLight: "#3846A8",
+    textDark: "#A6B3FF",
+    borderLight: "#4251B8",
+    borderDark: "#94A3FA"
+  },
+  {
+    key: "berry",
+    label: "Wildberry",
+    fill: "#E874A4",
+    stroke: "#B54575",
+    tintLight: "#FCE8F1",
+    tintDark: "#3B2331",
+    onFill: "#2E0E1D",
+    textLight: "#9E245A",
+    textDark: "#FF96C4",
+    borderLight: "#B54575",
+    borderDark: "#F082B2"
+  },
+  {
+    key: "lavender",
+    label: "Soft Lilac",
+    fill: "#A682E8",
+    stroke: "#7450B8",
+    tintLight: "#F2EBFC",
+    tintDark: "#2E2642",
+    onFill: "#1F1236",
+    textLight: "#653EA8",
+    textDark: "#CFAFFF",
+    borderLight: "#7450B8",
+    borderDark: "#BA9AF2"
+  }
+] as const;
+
+export function getPencilSwatch(key: string): PencilSwatch {
+  return PENCIL_BOX.find((swatch) => swatch.key === key) ?? PENCIL_BOX[3]!;
+}
+
+/**
+ * Routine Card Theme Palettes ported from Android `Color.kt` (`RoutinePalettes`),
+ * with WCAG 2.1 AA primary button, text, and border tokens across light & dark themes.
+ */
+export interface RoutineThemePalette {
+  readonly key: string;
+  readonly label: string;
+  readonly accent: string;
+  readonly stroke: string;
+  readonly surfaceLight: string;
+  readonly surfaceDark: string;
+  readonly defaultSegmentColorKey: string;
+  /** High-contrast Start CTA fill on light theme (>= 4.5:1 with #FFFDF7) */
+  readonly buttonFillLight: string;
+  /** High-contrast Start CTA fill on dark theme (>= 4.5:1 with #14161F) */
+  readonly buttonFillDark: string;
+  /** >= 4.5:1 accent text on surfaceLight */
+  readonly textLight: string;
+  /** >= 4.5:1 accent text on surfaceDark */
+  readonly textDark: string;
+}
+
+export const ROUTINE_PALETTES: readonly RoutineThemePalette[] = [
+  {
+    key: "sunrise",
+    label: "Sunrise Peach",
+    accent: "#EC844B",
+    stroke: "#BF5A28",
+    surfaceLight: "#FFF2E6",
+    surfaceDark: "#332622",
+    defaultSegmentColorKey: "tangerine",
+    buttonFillLight: "#B34C18",
+    buttonFillDark: "#F59C68",
+    textLight: "#9E4012",
+    textDark: "#FFB082"
+  },
+  {
+    key: "twilight",
+    label: "Starry Twilight",
+    accent: "#727AE2",
+    stroke: "#4B53B5",
+    surfaceLight: "#ECEEFF",
+    surfaceDark: "#252842",
+    defaultSegmentColorKey: "periwinkle",
+    buttonFillLight: "#444CB0",
+    buttonFillDark: "#9DA4FA",
+    textLight: "#3B43A3",
+    textDark: "#B0B6FF"
+  },
+  {
+    key: "meadow",
+    label: "Meadow Leaf",
+    accent: "#52B066",
+    stroke: "#2E7E41",
+    surfaceLight: "#E6F6E9",
+    surfaceDark: "#1F3326",
+    defaultSegmentColorKey: "mint",
+    buttonFillLight: "#266D36",
+    buttonFillDark: "#74D186",
+    textLight: "#1D612D",
+    textDark: "#87E399"
+  },
+  {
+    key: "ocean",
+    label: "Ocean Breeze",
+    accent: "#48A6D9",
+    stroke: "#2474A1",
+    surfaceLight: "#E4F4FC",
+    surfaceDark: "#1E303D",
+    defaultSegmentColorKey: "sky",
+    buttonFillLight: "#1C6691",
+    buttonFillDark: "#70C1F0",
+    textLight: "#155980",
+    textDark: "#85D0FA"
+  },
+  {
+    key: "berry",
+    label: "Berry Jam",
+    accent: "#E26F9E",
+    stroke: "#B04271",
+    surfaceLight: "#FCEAF2",
+    surfaceDark: "#382330",
+    defaultSegmentColorKey: "berry",
+    buttonFillLight: "#A32D60",
+    buttonFillDark: "#F28CB6",
+    textLight: "#942153",
+    textDark: "#FF9EC6"
+  },
+  {
+    key: "sunshine",
+    label: "Dandelion Sun",
+    accent: "#E8B42D",
+    stroke: "#B88712",
+    surfaceLight: "#FFF7DE",
+    surfaceDark: "#38321C",
+    defaultSegmentColorKey: "gold",
+    buttonFillLight: "#8A5E00",
+    buttonFillDark: "#F2C752",
+    textLight: "#7D5400",
+    textDark: "#F7D46F"
+  }
+] as const;
+
+export function getRoutinePalette(key: string): RoutineThemePalette {
+  return ROUTINE_PALETTES.find((palette) => palette.key === key) ?? ROUTINE_PALETTES[2]!;
+}

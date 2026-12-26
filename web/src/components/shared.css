@@ -180,9 +180,191 @@
 .primary-button:active:not(:disabled),
 .secondary-button:active:not(:disabled),
 .danger-button:active:not(:disabled),
-.icon-button:active:not(:disabled) {
-  transform: translate(1px, 2px) scale(0.98);
+.icon-button:active:not(:disabled),
+.sketch-icon-button:active:not(:disabled) {
+  transform: translate(1px, 2px) scale(0.95);
   box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
+}
+
+/* Circular Android-parity SketchIconButton (48x48px touch target, pastel ring wash) */
+.sketch-icon-button {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2.5px solid var(--sketch-btn-ring, var(--color-card-border));
+  background-color: var(--sketch-btn-wash, var(--color-card));
+  background-image:
+    radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.22), transparent 62%),
+    repeating-linear-gradient(-35deg, transparent 0 7px, var(--sketch-hatch) 7px 9px);
+  color: var(--sketch-btn-tint, var(--color-ink));
+  box-shadow:
+    inset 0 0 0 1px var(--sketch-echo),
+    2px 2.5px 0 var(--sketch-shadow-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 120ms ease-out;
+}
+
+.sketch-icon-button:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.sketch-icon-button--christmas[aria-pressed="true"] {
+  --sketch-btn-wash: var(--color-holly-wash);
+  --sketch-btn-ring: var(--color-holly-red);
+  --sketch-btn-tint: var(--color-holly-red);
+  border-width: 3px;
+}
+
+.sketch-icon-button--dark[aria-pressed="true"] {
+  --sketch-btn-wash: var(--color-star-gold-fill);
+  --sketch-btn-ring: var(--color-star-gold-border);
+  --sketch-btn-tint: var(--color-star-gold-border);
+  border-width: 3px;
+}
+
+.sketch-icon-button--mint {
+  --sketch-btn-wash: var(--pencil-mint-surface);
+  --sketch-btn-ring: var(--pencil-mint-border);
+  --sketch-btn-tint: var(--pencil-mint-text);
+}
+
+.sketch-icon-button--sky {
+  --sketch-btn-wash: var(--pencil-sky-surface);
+  --sketch-btn-ring: var(--pencil-sky-border);
+  --sketch-btn-tint: var(--pencil-sky-text);
+}
+
+.sketch-icon-button--tangerine {
+  --sketch-btn-wash: var(--pencil-tangerine-surface);
+  --sketch-btn-ring: var(--pencil-tangerine-border);
+  --sketch-btn-tint: var(--pencil-tangerine-text);
+}
+
+.sketch-icon-button--coral {
+  --sketch-btn-wash: var(--pencil-coral-surface);
+  --sketch-btn-ring: var(--pencil-coral-border);
+  --sketch-btn-tint: var(--pencil-coral-text);
+}
+
+.sketch-icon-button--lavender {
+  --sketch-btn-wash: var(--pencil-lavender-surface);
+  --sketch-btn-ring: var(--pencil-lavender-border);
+  --sketch-btn-tint: var(--pencil-lavender-text);
+}
+
+/* Data-attribute driven PencilBox & RoutinePalettes surface theming */
+[data-pencil-color="coral"] {
+  --swatch-surface: var(--pencil-coral-surface);
+  --swatch-border: var(--pencil-coral-border);
+  --swatch-text: var(--pencil-coral-text);
+  --swatch-fill: var(--pencil-coral-fill);
+  --swatch-on-fill: var(--pencil-coral-on-fill);
+}
+[data-pencil-color="tangerine"] {
+  --swatch-surface: var(--pencil-tangerine-surface);
+  --swatch-border: var(--pencil-tangerine-border);
+  --swatch-text: var(--pencil-tangerine-text);
+  --swatch-fill: var(--pencil-tangerine-fill);
+  --swatch-on-fill: var(--pencil-tangerine-on-fill);
+}
+[data-pencil-color="gold"] {
+  --swatch-surface: var(--pencil-gold-surface);
+  --swatch-border: var(--pencil-gold-border);
+  --swatch-text: var(--pencil-gold-text);
+  --swatch-fill: var(--pencil-gold-fill);
+  --swatch-on-fill: var(--pencil-gold-on-fill);
+}
+[data-pencil-color="mint"] {
+  --swatch-surface: var(--pencil-mint-surface);
+  --swatch-border: var(--pencil-mint-border);
+  --swatch-text: var(--pencil-mint-text);
+  --swatch-fill: var(--pencil-mint-fill);
+  --swatch-on-fill: var(--pencil-mint-on-fill);
+}
+[data-pencil-color="sky"] {
+  --swatch-surface: var(--pencil-sky-surface);
+  --swatch-border: var(--pencil-sky-border);
+  --swatch-text: var(--pencil-sky-text);
+  --swatch-fill: var(--pencil-sky-fill);
+  --swatch-on-fill: var(--pencil-sky-on-fill);
+}
+[data-pencil-color="periwinkle"] {
+  --swatch-surface: var(--pencil-periwinkle-surface);
+  --swatch-border: var(--pencil-periwinkle-border);
+  --swatch-text: var(--pencil-periwinkle-text);
+  --swatch-fill: var(--pencil-periwinkle-fill);
+  --swatch-on-fill: var(--pencil-periwinkle-on-fill);
+}
+[data-pencil-color="berry"] {
+  --swatch-surface: var(--pencil-berry-surface);
+  --swatch-border: var(--pencil-berry-border);
+  --swatch-text: var(--pencil-berry-text);
+  --swatch-fill: var(--pencil-berry-fill);
+  --swatch-on-fill: var(--pencil-berry-on-fill);
+}
+[data-pencil-color="lavender"] {
+  --swatch-surface: var(--pencil-lavender-surface);
+  --swatch-border: var(--pencil-lavender-border);
+  --swatch-text: var(--pencil-lavender-text);
+  --swatch-fill: var(--pencil-lavender-fill);
+  --swatch-on-fill: var(--pencil-lavender-on-fill);
+}
+
+[data-routine-theme="sunrise"] {
+  --routine-surface: var(--routine-sunrise-surface);
+  --routine-border: var(--routine-sunrise-border);
+  --routine-text: var(--routine-sunrise-text);
+  --routine-accent: var(--routine-sunrise-accent);
+  --routine-btn: var(--routine-sunrise-btn);
+  --routine-on-btn: var(--routine-sunrise-on-btn);
+}
+[data-routine-theme="twilight"] {
+  --routine-surface: var(--routine-twilight-surface);
+  --routine-border: var(--routine-twilight-border);
+  --routine-text: var(--routine-twilight-text);
+  --routine-accent: var(--routine-twilight-accent);
+  --routine-btn: var(--routine-twilight-btn);
+  --routine-on-btn: var(--routine-twilight-on-btn);
+}
+[data-routine-theme="meadow"] {
+  --routine-surface: var(--routine-meadow-surface);
+  --routine-border: var(--routine-meadow-border);
+  --routine-text: var(--routine-meadow-text);
+  --routine-accent: var(--routine-meadow-accent);
+  --routine-btn: var(--routine-meadow-btn);
+  --routine-on-btn: var(--routine-meadow-on-btn);
+}
+[data-routine-theme="ocean"] {
+  --routine-surface: var(--routine-ocean-surface);
+  --routine-border: var(--routine-ocean-border);
+  --routine-text: var(--routine-ocean-text);
+  --routine-accent: var(--routine-ocean-accent);
+  --routine-btn: var(--routine-ocean-btn);
+  --routine-on-btn: var(--routine-ocean-on-btn);
+}
+[data-routine-theme="berry"] {
+  --routine-surface: var(--routine-berry-surface);
+  --routine-border: var(--routine-berry-border);
+  --routine-text: var(--routine-berry-text);
+  --routine-accent: var(--routine-berry-accent);
+  --routine-btn: var(--routine-berry-btn);
+  --routine-on-btn: var(--routine-berry-on-btn);
+}
+[data-routine-theme="sunshine"] {
+  --routine-surface: var(--routine-sunshine-surface);
+  --routine-border: var(--routine-sunshine-border);
+  --routine-text: var(--routine-sunshine-text);
+  --routine-accent: var(--routine-sunshine-accent);
+  --routine-btn: var(--routine-sunshine-btn);
+  --routine-on-btn: var(--routine-sunshine-on-btn);
 }
 
 .primary-button {
@@ -414,9 +596,19 @@ select:focus-visible,
   inset: 0;
   background-image:
     radial-gradient(var(--sketch-grain) 1px, transparent 1px),
-    radial-gradient(var(--sketch-grain) 0.85px, transparent 0.85px);
-  background-size: 38px 38px, 54px 54px;
-  background-position: 0 0, 17px 23px;
+    radial-gradient(var(--sketch-grain) 0.85px, transparent 0.85px),
+    repeating-linear-gradient(
+      -28deg,
+      transparent 0 28px,
+      var(--sketch-hatch) 28px 29px
+    ),
+    repeating-linear-gradient(
+      64deg,
+      transparent 0 46px,
+      var(--sketch-hatch) 46px 47px
+    );
+  background-size: 38px 38px, 54px 54px, 100% 100%, 100% 100%;
+  background-position: 0 0, 17px 23px, 0 0, 0 0;
 }
 
 .sketchbook-doodle {
@@ -443,15 +635,19 @@ select:focus-visible,
 
 .sketchbook-snowflake {
   position: absolute;
-  top: -12px;
+  top: -16px;
   border-radius: 50%;
   background-color: var(--sketch-snow);
   animation: sketchbook-snow-fall linear infinite;
 }
 
 .sketchbook-snowflake--star {
-  border-radius: 2px;
-  transform: rotate(45deg);
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--sketch-snow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @keyframes sketchbook-snow-fall {
@@ -531,7 +727,7 @@ select:focus-visible,
 .growing-tree-twinkle-star {
   transform-box: fill-box;
   transform-origin: center;
-  animation: tree-star-twinkle 3s ease-in-out infinite;
+  animation: tree-star-twinkle 1.4s ease-in-out infinite alternate;
 }
 
 @keyframes tree-star-twinkle {

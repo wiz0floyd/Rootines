@@ -8,6 +8,8 @@ import { HomeScreen } from "./features/home";
 import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
 import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
+import { AccessibleSwitchRow } from "./components/AccessibleSwitchRow";
+import { ModalSheet } from "./components/ModalSheet";
 import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
 import {
@@ -81,6 +83,7 @@ function RootinesAppContent() {
   const {
     isReady,
     householdId,
+    household,
     authUser,
     children,
     customIcons,
@@ -89,11 +92,16 @@ function RootinesAppContent() {
     serverClockOffsetMillis,
     serverClockCalibrated,
     parentSettings,
+    syncStatus,
+    updateParentSettings,
+    syncNow,
     publishLiveSession,
     saveCustomIcon
   } = useRoutineStore();
 
   const [view, setView] = useState<AppView>("home");
+  const [showQuickNotifications, setShowQuickNotifications] = useState(false);
+  const [showQuickSyncBackup, setShowQuickSyncBackup] = useState(false);
   const [installDismissed, setInstallDismissed] = useState<boolean>(() =>
     readInstallDismissed()
   );
@@ -380,6 +388,25 @@ function RootinesAppContent() {
       : null;
 
   const isHome = view === "home";
+  const isCloudMode = authUser !== null;
+  const syncToneClass = !isCloudMode
+    ? "sketch-icon-button--sky"
+    : syncStatus.state === "synced"
+      ? "sketch-icon-button--mint"
+      : syncStatus.state === "syncing"
+        ? "sketch-icon-button--sky"
+        : syncStatus.state === "offline"
+          ? "sketch-icon-button--tangerine"
+          : "sketch-icon-button--coral";
+  const syncButtonLabel = !isCloudMode
+    ? "Sync and backup"
+    : syncStatus.state === "synced"
+      ? "Sync and backup — Synced"
+      : syncStatus.state === "syncing"
+        ? "Sync and backup — Syncing"
+        : syncStatus.state === "offline"
+          ? "Sync and backup — Waiting for connection"
+          : "Sync and backup — Needs attention";
 
   return (
     <>
@@ -392,19 +419,160 @@ function RootinesAppContent() {
       {isHome && (
         <header className="app-header">
           <div className="app-title-row">
-            <h1 className="app-title">{APP_IDENTITY.appName}</h1>
-            <button
-              type="button"
-              className="choice-pill"
-              aria-pressed={tokens.isDark}
-              aria-label="Bedtime Dark mode"
-              onClick={toggleDark}
-            >
-              <span aria-hidden="true">{tokens.isDark ? "✓" : "🌙"}</span>
-              <span>Bedtime Dark</span>
-            </button>
+            <div className="app-brand">
+              <span className="app-brand-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <path d="M12 2L6.5 10h2.4L5 16h5.5v4.5a1.5 1.5 0 0 0 3 0V16H19l-3.9-6h2.4L12 2z" />
+                </svg>
+              </span>
+              <h1 className="app-title">{APP_IDENTITY.appName}</h1>
+            </div>
+            <div className="app-header-actions">
+              <button
+                type="button"
+                className="sketch-icon-button sketch-icon-button--christmas"
+                data-testid="toggle-christmas-theme-button"
+                aria-pressed={tokens.isChristmas}
+                aria-label="Christmas mode"
+                onClick={toggleChristmas}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="21"
+                  height="21"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" />
+                  <path d="M9.5 5.5L12 8l2.5-2.5M9.5 18.5L12 16l2.5 2.5M5.5 9.5L8 12l-2.5 2.5M18.5 9.5L16 12l2.5 2.5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="sketch-icon-button sketch-icon-button--dark"
+                data-testid="toggle-theme-button"
+                aria-pressed={tokens.isDark}
+                aria-label="Bedtime Dark mode"
+                onClick={toggleDark}
+              >
+                {tokens.isDark ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="4.5" fill="currentColor" />
+                    <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M19.5 14.8A7.8 7.8 0 0 1 9.2 4.5a.8.8 0 0 0-1-1A9.2 9.2 0 1 0 20.5 15.8a.8.8 0 0 0-1-1z" />
+                  </svg>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`sketch-icon-button ${parentSettings.chimesEnabled ? "sketch-icon-button--lavender" : ""}`}
+                data-testid="notification-settings-button"
+                aria-label={
+                  parentSettings.chimesEnabled
+                    ? "Notification settings"
+                    : "Notification settings (muted)"
+                }
+                onClick={() => setShowQuickNotifications(true)}
+              >
+                {parentSettings.chimesEnabled ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+                    <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+                    <path d="M18 8a6 6 0 0 0-9.33-5" />
+                    <path d="M2 2l20 20" />
+                  </svg>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`sketch-icon-button ${syncToneClass}`}
+                data-testid="sync-backup-button"
+                aria-label={syncButtonLabel}
+                onClick={() => setShowQuickSyncBackup(true)}
+              >
+                {isCloudMode ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+                    {syncStatus.state === "synced" && <path d="M9.5 14.5l2 2 4-4" />}
+                    {syncStatus.state === "error" && <path d="M12 11v3M12 17h.01" />}
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
-          <p className="app-tagline">{APP_IDENTITY.tagline}</p>
         </header>
       )}
 
@@ -469,6 +637,95 @@ function RootinesAppContent() {
         onClose={() => setShowParentGate(false)}
         onPassed={handleParentGatePassed}
       />
+
+      <ModalSheet
+        isOpen={showQuickNotifications}
+        onClose={() => setShowQuickNotifications(false)}
+        title="Notification & Chime Settings"
+        testId="quick-notification-settings-sheet"
+        footer={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => setShowQuickNotifications(false)}
+          >
+            Done
+          </button>
+        }
+      >
+        <div className="form-stack">
+          <AccessibleSwitchRow
+            title="Play Gentle Chimes"
+            description="Play marimba chimes for step transitions, 30s warnings, and celebrations while Rootines is open."
+            checked={parentSettings.chimesEnabled}
+            onToggle={() => void updateParentSettings({ chimesEnabled: !parentSettings.chimesEnabled })}
+          />
+          <div className="form-field">
+            <span className="form-label">Default Reminder Lead Time</span>
+            <div className="choice-grid">
+              {[5, 10, 15, 30].map((minutes) => (
+                <button
+                  key={minutes}
+                  type="button"
+                  className="choice-pill"
+                  aria-pressed={parentSettings.defaultReminderLeadMinutes === minutes}
+                  onClick={() => void updateParentSettings({ defaultReminderLeadMinutes: minutes })}
+                >
+                  {parentSettings.defaultReminderLeadMinutes === minutes ? "✓ " : ""}
+                  {minutes} min early
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </ModalSheet>
+
+      <ModalSheet
+        isOpen={showQuickSyncBackup}
+        onClose={() => setShowQuickSyncBackup(false)}
+        title="Family Sync & Backups"
+        testId="quick-sync-backup-sheet"
+        footer={
+          <div className="action-row">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setShowQuickSyncBackup(false);
+                handleOpenParentsCorner();
+              }}
+            >
+              Open Full Sync & Backup Tools
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => setShowQuickSyncBackup(false)}
+            >
+              Done
+            </button>
+          </div>
+        }
+      >
+        <div className="form-stack">
+          <div className="inline-alert">
+            <span>
+              {isCloudMode
+                ? `Signed in as ${authUser.email ?? authUser.displayName}${household ? ` · Household: ${household.name}` : ""}`
+                : "Local-only mode — your routines and drawings are saved safely on this device."}
+            </span>
+          </div>
+          {isCloudMode && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void syncNow()}
+            >
+              Sync Now
+            </button>
+          )}
+        </div>
+      </ModalSheet>
 
       <SketchCanvasModal
         key={pickerEditIconId ?? "closed-picker"}

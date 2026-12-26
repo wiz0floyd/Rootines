@@ -13,6 +13,7 @@ export interface GrowingTreeIllustrationProps {
   isChristmas?: boolean;
   size?: number | "hero" | "thumb";
   label?: string;
+  showStarBadge?: boolean;
 }
 
 const CANOPY_STARS: readonly {
@@ -22,11 +23,17 @@ const CANOPY_STARS: readonly {
   readonly delaySec: number;
 }[] = [
   { cx: 58, cy: 52, r: 7.5, delaySec: 0 },
-  { cx: 146, cy: 48, r: 7, delaySec: 0.6 },
-  { cx: 100, cy: 34, r: 8.5, delaySec: 1.2 },
-  { cx: 42, cy: 96, r: 6.5, delaySec: 1.8 },
-  { cx: 160, cy: 92, r: 6.5, delaySec: 2.4 },
-  { cx: 104, cy: 76, r: 6, delaySec: 0.9 }
+  { cx: 146, cy: 48, r: 7, delaySec: 0.35 },
+  { cx: 100, cy: 34, r: 8.5, delaySec: 0.7 },
+  { cx: 42, cy: 96, r: 6.5, delaySec: 1.05 },
+  { cx: 160, cy: 92, r: 6.5, delaySec: 0.2 },
+  { cx: 104, cy: 76, r: 6, delaySec: 0.55 },
+  { cx: 74, cy: 84, r: 6, delaySec: 0.9 },
+  { cx: 128, cy: 74, r: 6.5, delaySec: 0.15 },
+  { cx: 82, cy: 54, r: 5.5, delaySec: 0.5 },
+  { cx: 122, cy: 46, r: 5.8, delaySec: 0.85 },
+  { cx: 56, cy: 118, r: 5.5, delaySec: 0.3 },
+  { cx: 144, cy: 114, r: 5.5, delaySec: 0.65 }
 ];
 
 function resolveTreeArtworkUrl(stageId: TreeStageId, isChristmas: boolean): string {
@@ -187,7 +194,8 @@ export function GrowingTreeIllustration({
   totalCompletions,
   isChristmas = false,
   size = "hero",
-  label
+  label,
+  showStarBadge = true
 }: GrowingTreeIllustrationProps) {
   const safeTotal = totalCompletions ?? onTimeCompletions;
   const state = TreeGrowthEngine.evaluate(onTimeCompletions, safeTotal);
@@ -244,16 +252,26 @@ export function GrowingTreeIllustration({
           {canopyStarCount > 0 && (
             <g data-testid="tree-canopy-stars">
               {CANOPY_STARS.slice(0, canopyStarCount).map((star, idx) => (
-                <path
+                <g
                   key={idx}
-                  d={starPath(star.cx, star.cy, star.r, star.r * 0.45)}
-                  fill={PAPER_STAR_GOLD}
-                  stroke={PAPER_OUTLINE_INK}
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
                   className="growing-tree-twinkle-star"
                   style={{ animationDelay: `${star.delaySec}s` }}
-                />
+                >
+                  <circle
+                    cx={star.cx}
+                    cy={star.cy}
+                    r={star.r * 1.45}
+                    fill="#f6cb58"
+                    opacity="0.32"
+                  />
+                  <path
+                    d={starPath(star.cx, star.cy, star.r, star.r * 0.45)}
+                    fill={PAPER_STAR_GOLD}
+                    stroke={PAPER_OUTLINE_INK}
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </g>
               ))}
             </g>
           )}
@@ -315,29 +333,31 @@ export function GrowingTreeIllustration({
           />
         </svg>
 
-        {/* High-contrast hand-outlined star count pill */}
-        <span
-          data-testid="tree-star-badge"
-          aria-hidden="true"
-          className={[
-            "growing-tree-star-badge",
-            isThumb ? "growing-tree-star-badge--thumb" : "",
-            isWideBadge ? "growing-tree-star-badge--wide" : ""
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <svg viewBox="0 0 20 20" width="14" height="14" className="growing-tree-star-badge-icon">
-            <path
-              d={starPath(10, 10, 8.5, 3.8)}
-              fill="var(--color-tree-star)"
-              stroke="var(--color-ink)"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>{state.totalOnTimeCompletions}</span>
-        </span>
+        {/* Optional high-contrast hand-outlined star count pill */}
+        {showStarBadge && (
+          <span
+            data-testid="tree-star-badge"
+            aria-hidden="true"
+            className={[
+              "growing-tree-star-badge",
+              isThumb ? "growing-tree-star-badge--thumb" : "",
+              isWideBadge ? "growing-tree-star-badge--wide" : ""
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" className="growing-tree-star-badge-icon">
+              <path
+                d={starPath(10, 10, 8.5, 3.8)}
+                fill="var(--color-tree-star)"
+                stroke="var(--color-ink)"
+                strokeWidth="1.2"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{state.totalOnTimeCompletions}</span>
+          </span>
+        )}
       </div>
     </div>
   );

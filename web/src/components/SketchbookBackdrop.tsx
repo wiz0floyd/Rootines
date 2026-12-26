@@ -12,18 +12,24 @@ const SNOWFLAKES: readonly {
   readonly isStar: boolean;
   readonly opacity: number;
 }[] = [
-  { leftPercent: 5, delaySec: -2, durationSec: 15, sizePx: 6, isStar: true, opacity: 0.5 },
-  { leftPercent: 12, delaySec: -9, durationSec: 19, sizePx: 4, isStar: false, opacity: 0.42 },
-  { leftPercent: 21, delaySec: -5, durationSec: 17, sizePx: 5, isStar: false, opacity: 0.46 },
-  { leftPercent: 29, delaySec: -12, durationSec: 14, sizePx: 7, isStar: true, opacity: 0.48 },
-  { leftPercent: 38, delaySec: -3, durationSec: 20, sizePx: 4, isStar: false, opacity: 0.38 },
-  { leftPercent: 47, delaySec: -8, durationSec: 16, sizePx: 5, isStar: false, opacity: 0.44 },
-  { leftPercent: 56, delaySec: -14, durationSec: 18, sizePx: 6, isStar: true, opacity: 0.48 },
-  { leftPercent: 64, delaySec: -1, durationSec: 15, sizePx: 4, isStar: false, opacity: 0.42 },
-  { leftPercent: 73, delaySec: -10, durationSec: 19, sizePx: 5, isStar: false, opacity: 0.45 },
-  { leftPercent: 81, delaySec: -6, durationSec: 16, sizePx: 7, isStar: true, opacity: 0.5 },
-  { leftPercent: 89, delaySec: -11, durationSec: 21, sizePx: 4, isStar: false, opacity: 0.4 },
-  { leftPercent: 95, delaySec: -4, durationSec: 17, sizePx: 5, isStar: false, opacity: 0.44 }
+  { leftPercent: 3, delaySec: -2, durationSec: 15, sizePx: 10, isStar: true, opacity: 0.54 },
+  { leftPercent: 8, delaySec: -9, durationSec: 19, sizePx: 4, isStar: false, opacity: 0.42 },
+  { leftPercent: 14, delaySec: -5, durationSec: 17, sizePx: 5, isStar: false, opacity: 0.46 },
+  { leftPercent: 19, delaySec: -12, durationSec: 14, sizePx: 11, isStar: true, opacity: 0.5 },
+  { leftPercent: 25, delaySec: -3, durationSec: 20, sizePx: 4, isStar: false, opacity: 0.38 },
+  { leftPercent: 31, delaySec: -8, durationSec: 16, sizePx: 5, isStar: false, opacity: 0.44 },
+  { leftPercent: 36, delaySec: -14, durationSec: 18, sizePx: 10, isStar: true, opacity: 0.5 },
+  { leftPercent: 42, delaySec: -1, durationSec: 15, sizePx: 4, isStar: false, opacity: 0.42 },
+  { leftPercent: 48, delaySec: -10, durationSec: 19, sizePx: 5, isStar: false, opacity: 0.45 },
+  { leftPercent: 53, delaySec: -6, durationSec: 16, sizePx: 12, isStar: true, opacity: 0.52 },
+  { leftPercent: 59, delaySec: -11, durationSec: 21, sizePx: 4, isStar: false, opacity: 0.4 },
+  { leftPercent: 65, delaySec: -4, durationSec: 17, sizePx: 5, isStar: false, opacity: 0.44 },
+  { leftPercent: 71, delaySec: -7, durationSec: 15, sizePx: 10, isStar: true, opacity: 0.5 },
+  { leftPercent: 76, delaySec: -13, durationSec: 18, sizePx: 4, isStar: false, opacity: 0.42 },
+  { leftPercent: 82, delaySec: -2.5, durationSec: 16, sizePx: 11, isStar: true, opacity: 0.52 },
+  { leftPercent: 87, delaySec: -9.5, durationSec: 20, sizePx: 4, isStar: false, opacity: 0.4 },
+  { leftPercent: 92, delaySec: -5.5, durationSec: 17, sizePx: 5, isStar: false, opacity: 0.45 },
+  { leftPercent: 96, delaySec: -12.5, durationSec: 15, sizePx: 10, isStar: true, opacity: 0.48 }
 ];
 
 /**
@@ -111,7 +117,18 @@ export function SketchbookBackdrop({ isChristmas }: SketchbookBackdropProps) {
                 animationDelay: `${flake.delaySec}s`,
                 animationDuration: `${flake.durationSec}s`
               }}
-            />
+            >
+              {flake.isStar && (
+                <svg viewBox="0 0 16 16" width={flake.sizePx} height={flake.sizePx} aria-hidden="true">
+                  <path
+                    d="M8 1v14M1 8h14M3.05 3.05l9.9 9.9M12.95 3.05l-9.9 9.9"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </span>
           ))}
         </div>
       )}

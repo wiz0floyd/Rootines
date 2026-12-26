@@ -133,12 +133,16 @@ describe("GrowingTreeIllustration", () => {
     expect(sharedCss).toContain("filter: brightness(0.84) contrast(1.04) saturate(0.92);");
   });
 
-  it("uses a div wrapper (valid inside button) and widens the star pill for 4-digit counts", () => {
-    const { container } = render(<GrowingTreeIllustration onTimeCompletions={1234} />);
+  it("uses a div wrapper (valid inside button), renders up to 12 glowing canopy stars, supports hiding star badge, and widens the star pill for 4-digit counts", () => {
+    const { container, rerender } = render(<GrowingTreeIllustration onTimeCompletions={1234} />);
     expect(container.querySelector("figure")).toBeNull();
     expect(container.querySelector("div.growing-tree-figure")).not.toBeNull();
     const badge = container.querySelector("[data-testid='tree-star-badge']");
     expect(badge).toHaveTextContent("1234");
     expect(badge?.classList.contains("growing-tree-star-badge--wide")).toBe(true);
+    expect(container.querySelectorAll(".growing-tree-twinkle-star")).toHaveLength(12);
+
+    rerender(<GrowingTreeIllustration onTimeCompletions={12} showStarBadge={false} />);
+    expect(container.querySelector("[data-testid='tree-star-badge']")).toBeNull();
   });
 });
