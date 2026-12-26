@@ -32,11 +32,15 @@ Before writing tests or production code for any feature:
 
 ## 2. UI/UX Architecture & Mandatory WCAG 2.1 AA Gate
 
+Before modifying any visual layout, component structure, or interaction flow in Rootines:
+- **Mock-Up & UI/UX Expert Review First (Mandatory Gate)**: Always create an interactive `360px` HTML visual mock-up artifact (using `generative_ui`, with theme and state toggles) and run a critical UI/UX & WCAG 2.1 AA expert review (checking `360px` fit, vertical density, touch targets, and `200%` text scaling) — then wait for explicit user approval **before** editing production UI code.
+- **Zero Default Clutter (Opt-In Accessibility Controls)**: Keep default surfaces calm and uncluttered (e.g., direct drag grips with built-in keyboard `ArrowUp`/`ArrowDown` reordering rather than always-on `↑`/`↓` button rows; gate explicit single-tap move buttons behind `ParentSettings.showReorderButtons`, default `false`).
+
 Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/accessibility-wcag-aa.md`):
 - **Minimize taps & crowding**: Avoid unnecessary intermediate sheets/modals, avoid redundant controls for the same action, and verify horizontal fit on compact `360px`/`360dp`-wide phones (prefer wrapping grids / `FlowRow` over cramming narrow buttons into one row; use progressive disclosure for secondary options).
 - **Contrast (WCAG 1.4.3 & 1.4.11)**: Use centralized accessible theme tokens (`@rootines/domain` themes/CSS custom properties in the PWA; `AccessibleContrast.rememberUiColors()` in the Android POC). Normal text must achieve `>= 4.5:1` and large text / icons / interactive borders must achieve `>= 3.0:1` across **all 4 themes** (*Daylight*, *Bedtime Dark*, *Christmas Daylight*, *Christmas Dark*). Never use dark-mode `PencilBox.*.stroke` for text or low-contrast outlines for interactive control boundaries.
 - **Touch targets (WCAG 2.5.8)**: All interactive controls must be `>= 48px × 48px` (`48dp × 48dp`) with zero sibling overlap.
-- **Screen reader semantics (WCAG 1.3.1 & 4.1.2)**: Use full-row toggle switches (`role="switch"` + `aria-checked` in PWA; merged `Modifier.toggleable(..., role = Role.Switch)` in Android), full descriptive accessible names (`aria-label` / `contentDescription`) on icon-only buttons and abbreviated labels (e.g., `"Monday"` for `"Mon"`), and semantic headings (`h1`–`h3` / `heading()`).
+- **Screen reader semantics (WCAG 1.3.1, 2.5.3 & 4.1.2)**: Use full-row toggle switches (`role="switch"` + `aria-checked`), full descriptive accessible names (`aria-label`) on icon-only buttons and abbreviated labels (e.g., `"Monday"` for `"Mon"`), and semantic headings (`h1`–`h3`). Never override visible text on a text-bearing button with a mismatched `aria-label` (SC 2.5.3 `label-content-name-mismatch`) — append a `.visually-hidden` span inside the button for extra screen-reader context instead.
 - **Non-color state cues (WCAG 1.4.1)**: Pair color with checkmarks, border weight, shape, or explicit text labels.
 - **200% font scaling (WCAG 1.4.4 & 1.4.10)**: Use `min-height` / `defaultMinSize(minHeight = ...)` instead of fixed heights on text-bearing controls and verify zero horizontal overflow/clipping at `200%` text scale on `360px`/`360dp` width.
 
