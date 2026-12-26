@@ -579,7 +579,7 @@ export function RoutineEditorSheet({
       });
 
       let savedRoutine: Routine;
-      if (routine) {
+      if (routine && routine.id.trim().length > 0) {
         const latestRoutine = routines.find((r) => r.id === routine.id) ?? routine;
         savedRoutine = {
           ...latestRoutine,

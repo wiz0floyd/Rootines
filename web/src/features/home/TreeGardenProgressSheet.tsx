@@ -26,7 +26,6 @@ export function TreeGardenProgressSheet({
   onOpenParentsCorner
 }: TreeGardenProgressSheetProps) {
   const treeState = TreeGrowthEngine.evaluate(child.onTimeCompletions, child.totalCompletions);
-  const progressPercent = Math.round(treeState.progressToNextStage * 100);
   const currentStageIndex = TREE_STAGES.findIndex((stage) => stage.id === treeState.stage.id);
   const nextStage = currentStageIndex >= 0 ? TREE_STAGES[currentStageIndex + 1] : undefined;
   const runWord = treeState.totalCompletions === 1 ? "run" : "runs";
@@ -37,8 +36,7 @@ export function TreeGardenProgressSheet({
       const onTime = r.childOnTimeCounts[child.id] ?? r.onTimeCompletions;
       const total = Math.max(r.childTotalCounts[child.id] ?? r.totalCompletions, onTime);
       return { id: r.id, title: r.title, onTime, total };
-    })
-    .filter((item) => item.total > 0);
+    });
 
   return (
     <ModalSheet
@@ -53,7 +51,23 @@ export function TreeGardenProgressSheet({
             className="secondary-button tree-parents-button"
             onClick={onOpenParentsCorner}
           >
-            Parents: Adjust Stars &amp; Tools
+            <span className="tree-parents-button-inner">
+              <span aria-hidden="true">🛡️</span>
+              <span className="tree-parents-button-text">
+                <span>Parents: Adjust Stars &amp; Tools</span>
+                <span className="tree-parents-button-sub">
+                  Adjust stars, manage kids, sync &amp; backups
+                </span>
+              </span>
+              <span aria-hidden="true">›</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="primary-button tree-keep-growing-button"
+            onClick={onClose}
+          >
+            Keep Growing!
           </button>
         </div>
       }
@@ -63,31 +77,21 @@ export function TreeGardenProgressSheet({
           onTimeCompletions={child.onTimeCompletions}
           totalCompletions={child.totalCompletions}
           isChristmas={isChristmas}
-          size="hero"
+          size={110}
+          showStarBadge={false}
         />
-        <h3 className="home-tree-hero-title">{treeState.stage.title}</h3>
-        <p className="tree-sheet-stats">
-          {treeState.totalOnTimeCompletions} ★ earned · {treeState.totalCompletions} {runWord}
-        </p>
-        <p className="card-copy">{treeState.stage.subtitle}</p>
-        <div
-          className="tree-progress-track"
-          role="progressbar"
-          aria-label="Progress toward next tree stage"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progressPercent}
-        >
-          <div
-            className="tree-progress-fill"
-            style={{ width: `${Math.max(progressPercent, treeState.totalOnTimeCompletions > 0 ? 8 : 4)}%` }}
-          />
+        <div className="tree-sheet-hero-body">
+          <h3 className="home-tree-hero-title">{treeState.stage.title}</h3>
+          <p className="tree-sheet-stats">
+            {treeState.totalOnTimeCompletions} ★ earned · {treeState.totalCompletions} {runWord}
+          </p>
+          <p className="card-copy">{treeState.stage.subtitle}</p>
+          <p className="tree-sheet-progress-caption">
+            {nextStage
+              ? `${treeState.remainingToNextStage} more ★ to reach ${nextStage.title}`
+              : "Top tree stage reached!"}
+          </p>
         </div>
-        <p className="tree-sheet-progress-caption">
-          {nextStage
-            ? `${treeState.remainingToNextStage} more ★ to reach ${nextStage.title}`
-            : "Top tree stage reached!"}
-        </p>
       </div>
 
       {routineBreakdown.length > 0 ? (

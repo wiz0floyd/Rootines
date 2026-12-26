@@ -78,7 +78,8 @@ export function StartDeadlinePromptSheet({
         {options.hasFlexible && (
           <button
             type="button"
-            className="secondary-button"
+            className="secondary-button start-deadline-late-button"
+            data-pencil-color="tangerine"
             onClick={() => onStartWithDeadline(routine, options.lateTrimMillis)}
           >
             Running 5m Late (Goal {options.lateTrimLabel})
@@ -87,7 +88,7 @@ export function StartDeadlinePromptSheet({
 
         <button
           type="button"
-          className="secondary-button"
+          className="secondary-button start-deadline-neutral-button"
           onClick={() => onStartWithDeadline(routine, null)}
         >
           Run Without Clock Goal

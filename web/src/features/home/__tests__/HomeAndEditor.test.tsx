@@ -183,13 +183,13 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     const treeHero = await screen.findByRole("button", { name: /Happy Sapling/i });
     expect(treeHero).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Parents/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/4 ★ earned/i)).toBeInTheDocument();
+    expect(screen.getByText(/4 stars/i)).toBeInTheDocument();
     expect(screen.getByText(/Local only/i)).toBeInTheDocument();
 
     await user.click(treeHero);
 
     const sheet = await screen.findByTestId("tree-garden-progress-sheet");
-    expect(within(sheet).getByRole("progressbar", { name: /Progress toward next tree stage/i })).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: /Keep Growing!/i })).toBeInTheDocument();
     expect(within(sheet).getByText(/4 ★ earned · 5 runs/i)).toBeInTheDocument();
     expect(within(sheet).getByText("Tiny Sprout")).toBeInTheDocument();
     expect(within(sheet).getByText("Mighty Starlight Tree")).toBeInTheDocument();
@@ -959,16 +959,59 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(treeFrame).not.toBeNull();
     expect(treeFrame.style.width).toBe("112px");
 
-    // Drawing Space comes AFTER both Daily Routines and One-Time Adventures in DOM order
+    // Drawing Space comes AFTER Growing Tree hero and BEFORE Daily Routines (Android POC parity)
     expect(
-      dailySection.compareDocumentPosition(drawingCard) & Node.DOCUMENT_POSITION_FOLLOWING
+      treeHero.compareDocumentPosition(drawingCard) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      oneTimeSection.compareDocumentPosition(drawingCard) & Node.DOCUMENT_POSITION_FOLLOWING
+      drawingCard.compareDocumentPosition(dailySection) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+
+    // Always-visible Child Switcher with + Add Child & One-Time Starter Sheet
+    expect(screen.getByTestId("child-profile-switcher")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Add Child/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /One-Time/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Duplicate Morning Preschool/i })).toBeInTheDocument();
 
     // Reorder toggle is hidden when there is only 1 daily routine
     expect(screen.queryByRole("button", { name: /^Reorder$/i })).not.toBeInTheDocument();
+  });
+
+  it("Loop 2 parity: supports inline ChildProfileSheet, OneTimeStarterSheet templates, and card Duplicate", async () => {
+    const user = userEvent.setup();
+    await seedVault({
+      children: [{ ...createDefaultChild("local_household"), id: "child_maya", name: "Maya" }],
+      routines: [DefaultRoutines.morningPreschool("local_household", "local_user")]
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    // Add a new child directly from the always-visible switcher
+    await user.click(await screen.findByRole("button", { name: /Add Child/i }));
+    const childSheet = await screen.findByTestId("child-profile-sheet");
+    await user.type(within(childSheet).getByLabelText(/Child Name/i), "Leo");
+    await user.click(within(childSheet).getByRole("button", { name: /Add Child/i }));
+    expect(await screen.findByRole("button", { name: /Leo, selected/i })).toBeInTheDocument();
+
+    // Duplicate a routine from its card
+    await user.click(screen.getByRole("button", { name: /Duplicate Morning Preschool/i }));
+    expect(await screen.findByRole("heading", { name: /Morning Preschool \(Copy\)/i })).toBeInTheDocument();
+
+    // Launch a One-Time Adventure from the One-Time Starter Sheet
+    await user.click(screen.getByRole("button", { name: /One-Time/i }));
+    const starterSheet = await screen.findByTestId("one-time-starter-sheet");
+    await user.click(within(starterSheet).getByRole("button", { name: /Baking Cookies/i }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+    expect(within(editor).getByLabelText(/Routine Title/i)).toHaveValue("Baking Cookies");
   });
 
   it("#14: shows top-of-Home ActiveRoutineResumeBanner for activeChild's own minimized session as well as siblings", async () => {
