@@ -9,6 +9,7 @@ import {
 } from "@rootines/domain";
 import {
   ALL_SOCIAL_AUTH_PROVIDERS,
+  DEFAULT_SOCIAL_AUTH_PROVIDERS,
   JOIN_CODE_ALPHABET,
   childToRow,
   createSupabaseAdapter,
@@ -411,8 +412,9 @@ describe("supabaseAdapter", () => {
 
   it("parses configured social OAuth providers with safe defaults and deduplication (AC-P1SYNC7)", () => {
     expect(ALL_SOCIAL_AUTH_PROVIDERS).toEqual(["google", "apple", "facebook"]);
-    expect(parseConfiguredOAuthProviders(undefined)).toEqual(["google", "apple", "facebook"]);
-    expect(parseConfiguredOAuthProviders("")).toEqual(["google", "apple", "facebook"]);
+    expect(DEFAULT_SOCIAL_AUTH_PROVIDERS).toEqual(["google", "facebook"]);
+    expect(parseConfiguredOAuthProviders(undefined)).toEqual(["google", "facebook"]);
+    expect(parseConfiguredOAuthProviders("")).toEqual(["google", "facebook"]);
     expect(parseConfiguredOAuthProviders(" Google, apple, google, twitter ")).toEqual([
       "google",
       "apple"
@@ -465,5 +467,44 @@ describe("supabaseAdapter", () => {
 
     const session = await adapter.getSession();
     expect(session?.user.displayName).toBe("Jordan Rivera");
+  });
+
+  it("passes subpath-preserving emailRedirectTo on signUpWithPassword with and without displayName", async () => {
+    const signUp = vi.fn().mockResolvedValue({
+      data: { user: { id: "u_signup_1", email: "parent@example.com" }, session: null },
+      error: null
+    });
+
+    const mockClient = {
+      auth: { signUp }
+    } as unknown as SupabaseClient;
+
+    const adapter = createSupabaseAdapter("https://example.supabase.co", "anon-key", {
+      client: mockClient
+    });
+
+    const pendingWithName = await adapter.signUpWithPassword(
+      " parent@example.com ",
+      "SuperSecret123!",
+      "  Jordan  "
+    );
+    expect(pendingWithName).toBeNull();
+    expect(signUp).toHaveBeenNthCalledWith(1, {
+      email: "parent@example.com",
+      password: "SuperSecret123!",
+      options: {
+        emailRedirectTo: expect.stringMatching(/^https?:\/\//),
+        data: { display_name: "Jordan" }
+      }
+    });
+
+    await adapter.signUpWithPassword("parent2@example.com", "SuperSecret123!");
+    expect(signUp).toHaveBeenNthCalledWith(2, {
+      email: "parent2@example.com",
+      password: "SuperSecret123!",
+      options: {
+        emailRedirectTo: expect.stringMatching(/^https?:\/\//)
+      }
+    });
   });
 });

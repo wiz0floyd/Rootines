@@ -22,6 +22,10 @@ export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export const ALL_SOCIAL_AUTH_PROVIDERS = ["google", "apple", "facebook"] as const;
 export type SocialAuthProvider = (typeof ALL_SOCIAL_AUTH_PROVIDERS)[number];
+export const DEFAULT_SOCIAL_AUTH_PROVIDERS: readonly SocialAuthProvider[] = [
+  "google",
+  "facebook"
+] as const;
 
 export const SOCIAL_AUTH_PROVIDER_LABELS: Record<SocialAuthProvider, string> = {
   google: "Google",
@@ -34,7 +38,7 @@ const VALID_SOCIAL_PROVIDERS: ReadonlySet<string> = new Set(ALL_SOCIAL_AUTH_PROV
 export function parseConfiguredOAuthProviders(raw: string | undefined): SocialAuthProvider[] {
   const trimmed = (raw ?? "").trim();
   if (trimmed.length === 0) {
-    return [...ALL_SOCIAL_AUTH_PROVIDERS];
+    return [...DEFAULT_SOCIAL_AUTH_PROVIDERS];
   }
   if (trimmed.toLowerCase() === "none") {
     return [];
@@ -735,12 +739,22 @@ export function createSupabaseAdapter(
 
     async signUpWithPassword(email, password, displayName) {
       const c = requireClient();
+      const redirectTo = getSubpathRedirectUrl();
+      const trimmedDisplayName = displayName?.trim().slice(0, 40);
+      const signUpOptions: {
+        emailRedirectTo?: string;
+        data?: { display_name: string };
+      } = {};
+      if (redirectTo) {
+        signUpOptions.emailRedirectTo = redirectTo;
+      }
+      if (trimmedDisplayName) {
+        signUpOptions.data = { display_name: trimmedDisplayName };
+      }
       const { data, error } = await c.auth.signUp({
         email: email.trim(),
         password,
-        options: displayName
-          ? { data: { display_name: displayName.trim().slice(0, 40) } }
-          : undefined
+        options: Object.keys(signUpOptions).length > 0 ? signUpOptions : undefined
       });
       if (error) throw new Error(error.message);
       // When email confirmation is required, Supabase returns data.user with data.session === null.

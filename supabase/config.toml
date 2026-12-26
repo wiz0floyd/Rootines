@@ -22,7 +22,7 @@ port = 54323
 [auth]
 enabled = true
 site_url = "http://localhost:5173"
-additional_redirect_urls = ["https://rootines.wiz0floyd.do", "http://127.0.0.1:5173"]
+additional_redirect_urls = ["https://rootines.wiz0floyd.do", "https://wiz0floyd.github.io/Rootines/", "http://127.0.0.1:5173"]
 jwt_expiry = 3600
 enable_signup = true
 
