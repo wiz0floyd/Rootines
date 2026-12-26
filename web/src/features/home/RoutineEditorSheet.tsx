@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  PENCIL_BOX,
   ROUTINE_PALETTES,
   RoutineReminderCalculator,
   ScheduleDays,
@@ -11,13 +10,14 @@ import {
   type RoutineSegment,
   type RoutineThemeKey
 } from "@rootines/domain";
-import { SOUND_CUE_OPTIONS, playCue } from "../../audio/chimeAudioEngine";
+import { SOUND_CUE_OPTIONS } from "../../audio/chimeAudioEngine";
 import { AccessibleSwitchRow } from "../../components/AccessibleSwitchRow";
 import { IconPickerModal } from "../../components/IconPickerModal";
 import { IconPreview } from "../../components/IconPreview";
 import { ModalSheet } from "../../components/ModalSheet";
 import { SortableList } from "../../components/SortableList";
 import { useRoutineStore } from "../../data/routineStore";
+import { SegmentEditorSheet } from "./SegmentEditorSheet";
 import "../../components/shared.css";
 import "./home.css";
 
@@ -56,16 +56,6 @@ const REMINDER_LEAD_OPTIONS: readonly { readonly minutes: number; readonly label
   { minutes: 15, label: "15m" },
   { minutes: 30, label: "30m" }
 ] as const;
-
-const FLEX_UNIT_SECONDS_OPTIONS: readonly { readonly seconds: number; readonly label: string }[] = [
-  { seconds: 60, label: "1m" },
-  { seconds: 120, label: "2m" },
-  { seconds: 180, label: "3m" },
-  { seconds: 300, label: "5m" },
-  { seconds: 600, label: "10m" }
-] as const;
-
-const QUICK_DURATION_MINUTES: readonly number[] = [1, 2, 3, 5, 10, 15, 20];
 
 const EDITOR_SOUND_CUES: readonly { readonly key: string; readonly label: string }[] = SOUND_CUE_OPTIONS;
 
@@ -138,36 +128,6 @@ function resolveCueLabel(cueKey: string): string {
   return EDITOR_SOUND_CUES.find((option) => option.key === cueKey)?.label ?? "Marimba Chime";
 }
 
-function draftFromSeconds(seconds: number): { mins: string; secs: string } {
-  const safe = Math.max(0, Math.trunc(seconds));
-  return {
-    mins: String(Math.floor(safe / 60)),
-    secs: String(safe % 60)
-  };
-}
-
-function buildDurationDrafts(
-  segments: readonly RoutineSegment[]
-): Record<string, { mins: string; secs: string }> {
-  const drafts: Record<string, { mins: string; secs: string }> = {};
-  for (const seg of segments) {
-    drafts[seg.segmentId] = draftFromSeconds(effectivePlannedSeconds(seg));
-  }
-  return drafts;
-}
-
-function parseDurationDraft(draft: { mins: string; secs: string }): number | null {
-  const trimmedMins = draft.mins.trim();
-  const trimmedSecs = draft.secs.trim();
-  if (trimmedMins === "" && trimmedSecs === "") return null;
-  const parsedMins = trimmedMins === "" ? 0 : Number.parseInt(trimmedMins, 10);
-  const parsedSecs = trimmedSecs === "" ? 0 : Number.parseInt(trimmedSecs, 10);
-  if (Number.isNaN(parsedMins) || Number.isNaN(parsedSecs)) return null;
-  const safeMins = Math.max(0, parsedMins);
-  const safeSecs = Math.max(0, Math.min(parsedSecs, 59));
-  return safeMins * 60 + safeSecs;
-}
-
 /**
  * Full-featured accessible Routine Editor modal sheet supporting:
  * - Create & edit routines, icons (with inline custom sketch Edit), card themes, and child assignment
@@ -217,21 +177,20 @@ export function RoutineEditorSheet({
     USE_DEFAULT_REMINDER_MINUTES
   );
   const [segments, setSegments] = useState<RoutineSegment[]>([createNewSegment(1)]);
-  const [durationDrafts, setDurationDrafts] = useState<
-    Record<string, { mins: string; secs: string }>
-  >({});
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<IconPickerTarget>(null);
-  const [expandedStepIds, setExpandedStepIds] = useState<Set<string>>(() => new Set());
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [overflowStepId, setOverflowStepId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       lastInitKeyRef.current = null;
       setPickerTarget(null);
       setConfirmingDelete(false);
-      setExpandedStepIds(new Set());
+      setEditingStepId(null);
+      setOverflowStepId(null);
       return;
     }
 
@@ -256,7 +215,6 @@ export function RoutineEditorSheet({
       setStartReminderEnabled(routine.startReminderEnabled);
       setStartReminderMinutesBefore(routine.startReminderMinutesBefore);
       setSegments(nextSegments);
-      setDurationDrafts(buildDurationDrafts(nextSegments));
     } else {
       const initialSegments = [createNewSegment(1)];
       setTitle("");
@@ -271,12 +229,12 @@ export function RoutineEditorSheet({
       setStartReminderEnabled(false);
       setStartReminderMinutesBefore(USE_DEFAULT_REMINDER_MINUTES);
       setSegments(initialSegments);
-      setDurationDrafts(buildDurationDrafts(initialSegments));
     }
     setValidationError(null);
     setConfirmingDelete(false);
     setIsSaving(false);
-    setExpandedStepIds(new Set());
+    setEditingStepId(null);
+    setOverflowStepId(null);
   }, [isOpen, routine]);
 
   const normalizedDays = useMemo(() => ScheduleDays.normalize(targetDays), [targetDays]);
@@ -379,15 +337,14 @@ export function RoutineEditorSheet({
   };
 
   const handleAddStep = () => {
+    if (segments.length >= MAX_STEPS) return;
     const newSeg = createNewSegment(segments.length + 1);
     setSegments((prev) => {
       if (prev.length >= MAX_STEPS) return prev;
       return [...prev, newSeg];
     });
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [newSeg.segmentId]: draftFromSeconds(effectivePlannedSeconds(newSeg))
-    }));
+    setOverflowStepId(null);
+    setEditingStepId(newSeg.segmentId);
   };
 
   const handleRemoveStep = (segmentId: string) => {
@@ -395,131 +352,8 @@ export function RoutineEditorSheet({
       if (prev.length <= 1) return prev;
       return prev.filter((seg) => seg.segmentId !== segmentId);
     });
-    setDurationDrafts((prev) => {
-      const next = { ...prev };
-      delete next[segmentId];
-      return next;
-    });
-    setExpandedStepIds((prev) => {
-      if (!prev.has(segmentId)) return prev;
-      const next = new Set(prev);
-      next.delete(segmentId);
-      return next;
-    });
-  };
-
-  const toggleStepExpanded = (segmentId: string) => {
-    setExpandedStepIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(segmentId)) {
-        next.delete(segmentId);
-      } else {
-        next.add(segmentId);
-      }
-      return next;
-    });
-  };
-
-  const handleFlexToggle = (seg: RoutineSegment) => {
-    const nextSeconds = effectivePlannedSeconds(seg);
-    updateSegment(seg.segmentId, (prev) => {
-      if (prev.flexible) {
-        return {
-          ...prev,
-          flexible: false,
-          durationSeconds: effectivePlannedSeconds(prev),
-          flexUnitCount: 1,
-          flexUnitSeconds: 0
-        };
-      }
-      return {
-        ...prev,
-        flexible: true,
-        flexUnitCount: prev.flexUnitCount >= 1 ? Math.min(prev.flexUnitCount, 12) : 1
-      };
-    });
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: draftFromSeconds(nextSeconds)
-    }));
-  };
-
-  const handleFlexCountChange = (seg: RoutineSegment, nextCount: number) => {
-    const clampedCount = Math.min(Math.max(Math.trunc(nextCount), 1), 12);
-    const nextDuration =
-      clampedCount === 1
-        ? effectivePlannedSeconds(seg)
-        : clampDurationSeconds(
-            clampedCount * (seg.flexUnitSeconds >= MIN_STEP_SECONDS ? seg.flexUnitSeconds : 120)
-          );
-    updateSegment(seg.segmentId, (prev) => {
-      if (clampedCount === 1) {
-        return {
-          ...prev,
-          flexUnitCount: 1,
-          flexUnitSeconds: 0,
-          durationSeconds: effectivePlannedSeconds(prev)
-        };
-      }
-      const nextUnitSeconds = prev.flexUnitSeconds >= MIN_STEP_SECONDS ? prev.flexUnitSeconds : 120;
-      return {
-        ...prev,
-        flexUnitCount: clampedCount,
-        flexUnitSeconds: nextUnitSeconds,
-        durationSeconds: clampDurationSeconds(clampedCount * nextUnitSeconds)
-      };
-    });
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: draftFromSeconds(nextDuration)
-    }));
-  };
-
-  const handleFlexUnitSecondsSelect = (seg: RoutineSegment, unitSeconds: number) => {
-    const count = Math.max(seg.flexUnitCount, 2);
-    const nextDuration = clampDurationSeconds(count * unitSeconds);
-    updateSegment(seg.segmentId, (prev) => {
-      const prevCount = Math.max(prev.flexUnitCount, 2);
-      return {
-        ...prev,
-        flexUnitCount: prevCount,
-        flexUnitSeconds: unitSeconds,
-        durationSeconds: clampDurationSeconds(prevCount * unitSeconds)
-      };
-    });
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: draftFromSeconds(nextDuration)
-    }));
-  };
-
-  const handleDurationChange = (seg: RoutineSegment, minutesRaw: string, secondsRaw: string) => {
-    const nextDraft = { mins: minutesRaw, secs: secondsRaw };
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: nextDraft
-    }));
-    const parsedTotal = parseDurationDraft(nextDraft);
-    if (parsedTotal !== null && parsedTotal >= MIN_STEP_SECONDS && parsedTotal <= MAX_STEP_SECONDS) {
-      updateSegment(seg.segmentId, (prev) => ({
-        ...prev,
-        durationSeconds: parsedTotal
-      }));
-    }
-  };
-
-  const handleDurationBlur = (seg: RoutineSegment) => {
-    const currentDraft = durationDrafts[seg.segmentId] ?? draftFromSeconds(effectivePlannedSeconds(seg));
-    const parsedTotal = parseDurationDraft(currentDraft);
-    const clamped = clampDurationSeconds(parsedTotal ?? effectivePlannedSeconds(seg));
-    updateSegment(seg.segmentId, (prev) => ({
-      ...prev,
-      durationSeconds: clamped
-    }));
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: draftFromSeconds(clamped)
-    }));
+    setOverflowStepId((prev) => (prev === segmentId ? null : prev));
+    setEditingStepId((prev) => (prev === segmentId ? null : prev));
   };
 
   const handleSave = async (startImmediately = false) => {
@@ -540,11 +374,9 @@ export function RoutineEditorSheet({
 
     const preparedSegments: RoutineSegment[] = segments.map((seg) => {
       const counted = isCountedFlexSegment(seg);
-      const draft = durationDrafts[seg.segmentId];
-      const parsedDraftTotal = !counted && draft ? parseDurationDraft(draft) : null;
       const resolvedDuration = counted
         ? effectivePlannedSeconds(seg)
-        : clampDurationSeconds(parsedDraftTotal ?? effectivePlannedSeconds(seg));
+        : clampDurationSeconds(effectivePlannedSeconds(seg));
       return {
         ...seg,
         title: seg.title.trim().slice(0, 40),
@@ -692,20 +524,13 @@ export function RoutineEditorSheet({
       next.splice(idx + 1, 0, copy);
       return next;
     });
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [copy.segmentId]: draftFromSeconds(effectivePlannedSeconds(copy))
-    }));
+    setOverflowStepId(null);
   };
 
-  const handleQuickMinutePick = (seg: RoutineSegment, minutes: number) => {
-    const secs = minutes * 60;
-    updateSegment(seg.segmentId, (prev) => ({ ...prev, durationSeconds: secs }));
-    setDurationDrafts((prev) => ({
-      ...prev,
-      [seg.segmentId]: { mins: String(minutes), secs: "0" }
-    }));
-  };
+  const editingSegment = useMemo(
+    () => (editingStepId ? segments.find((seg) => seg.segmentId === editingStepId) ?? null : null),
+    [editingStepId, segments]
+  );
 
   return (
     <>
@@ -1042,33 +867,42 @@ export function RoutineEditorSheet({
               renderItem={(seg, idx, controls) => {
                 const stepLabel = seg.title.trim() || `Step ${idx + 1}`;
                 const plannedSeconds = effectivePlannedSeconds(seg);
-                const fallbackDraft = draftFromSeconds(plannedSeconds);
-                const draft = durationDrafts[seg.segmentId] ?? fallbackDraft;
-                const draftMins = draft.mins;
-                const draftSecs = draft.secs;
                 const countedFlex = isCountedFlexSegment(seg);
-                const stepTitleId = `${baseId}-step-title-${seg.segmentId}`;
-                const stepMinId = `${baseId}-step-min-${seg.segmentId}`;
-                const stepSecId = `${baseId}-step-sec-${seg.segmentId}`;
-                const stepCueId = `${baseId}-step-cue-${seg.segmentId}`;
-                const stepOptionsId = `${baseId}-step-options-${seg.segmentId}`;
-                const isExpanded = expandedStepIds.has(seg.segmentId);
+                const overflowOpen = overflowStepId === seg.segmentId;
+                const overflowDrawerId = `${baseId}-step-overflow-${seg.segmentId}`;
+
+                const metaParts: string[] = [];
+                if (countedFlex) {
+                  const eachMin = Math.max(1, Math.round(seg.flexUnitSeconds / 60));
+                  const totalMin = Math.max(1, Math.round(plannedSeconds / 60));
+                  metaParts.push(`${seg.flexUnitCount} × ${eachMin}m (${totalMin}m)`);
+                } else {
+                  metaParts.push(formatTotalSecondsSummary(plannedSeconds));
+                }
+                if (seg.flexible) {
+                  metaParts.push("Flex");
+                }
+                if (seg.soundCue !== "chime") {
+                  metaParts.push(resolveCueLabel(seg.soundCue));
+                }
 
                 return (
                   <div
-                    className="editor-step-card"
+                    className={`editor-step-summary-card ${seg.flexible ? "editor-step-summary-card--flex" : ""}`.trim()}
                     data-pencil-color={seg.colorKey || "mint"}
                   >
-                    <div className="editor-step-top">
-                      <div className="editor-step-meta-row">
-                        <span className="badge-pill badge-pill--muted">Step {idx + 1}</span>
-                        <button
-                          type="button"
-                          className="icon-button"
-                          aria-label={`Choose icon for ${stepLabel}`}
-                          onClick={() =>
-                            setPickerTarget({ kind: "step", segmentId: seg.segmentId })
-                          }
+                    <div className="editor-step-summary-row">
+                      <button
+                        type="button"
+                        className="editor-step-summary-main"
+                        onClick={() => {
+                          setOverflowStepId(null);
+                          setEditingStepId(seg.segmentId);
+                        }}
+                      >
+                        <span
+                          className={`editor-step-summary-medallion ${seg.flexible ? "editor-step-summary-medallion--flex" : ""}`.trim()}
+                          aria-hidden="true"
                         >
                           <IconPreview
                             iconKey={seg.iconKey}
@@ -1076,277 +910,55 @@ export function RoutineEditorSheet({
                             size={28}
                             decorative
                           />
-                        </button>
-                      </div>
-                      <div className="editor-step-meta-row">
-                        {controls.renderControls()}
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          aria-label={`Duplicate ${stepLabel}`}
-                          disabled={segments.length >= MAX_STEPS}
-                          onClick={() => handleDuplicateStep(seg)}
-                        >
-                          Copy
-                        </button>
-                        <button
-                          type="button"
-                          className="danger-button"
-                          aria-label={`Remove ${stepLabel}`}
-                          disabled={segments.length <= 1}
-                          onClick={() => handleRemoveStep(seg.segmentId)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="form-field">
-                      <label htmlFor={stepTitleId} className="form-label">
-                        Step Title
-                      </label>
-                      <input
-                        id={stepTitleId}
-                        type="text"
-                        className="text-input"
-                        maxLength={40}
-                        value={seg.title}
-                        placeholder="e.g., Brush Teeth"
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          updateSegment(seg.segmentId, (prev) => ({ ...prev, title: value }));
-                          if (validationError) setValidationError(null);
-                        }}
-                      />
-                    </div>
-
-                    {!countedFlex && (
-                      <>
-                        <div className="editor-duration-grid">
-                          <div className="form-field editor-duration-field">
-                            <label htmlFor={stepMinId} className="form-label">
-                              Minutes
-                            </label>
-                            <input
-                              id={stepMinId}
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              max={120}
-                              className="text-input"
-                              value={draftMins}
-                              onChange={(event) =>
-                                handleDurationChange(seg, event.target.value, draftSecs)
-                              }
-                              onBlur={() => handleDurationBlur(seg)}
-                            />
-                          </div>
-                          <div className="form-field editor-duration-field">
-                            <label htmlFor={stepSecId} className="form-label">
-                              Seconds
-                            </label>
-                            <input
-                              id={stepSecId}
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              max={59}
-                              className="text-input"
-                              value={draftSecs}
-                              onChange={(event) =>
-                                handleDurationChange(seg, draftMins, event.target.value)
-                              }
-                              onBlur={() => handleDurationBlur(seg)}
-                            />
-                          </div>
-                        </div>
-                        <div className="choice-grid" role="group" aria-label={`Quick duration for ${stepLabel}`}>
-                          {QUICK_DURATION_MINUTES.map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              className="choice-pill editor-quick-min-pill"
-                              aria-pressed={plannedSeconds === m * 60}
-                              onClick={() => handleQuickMinutePick(seg, m)}
-                            >
-                              {m}m
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-
-                    <div className="editor-step-disclosure-row">
-                      <div className="editor-step-summary-badges">
-                        {seg.flexible && (
-                          <span className="badge-pill">
-                            {countedFlex
-                              ? `Flexible · ${seg.flexUnitCount} × ${Math.round(seg.flexUnitSeconds / 60)}m`
-                              : "Flexible"}
+                        </span>
+                        <span className="editor-step-summary-text">
+                          <span className="visually-hidden">Edit step: </span>
+                          <span className="editor-step-summary-title">{stepLabel}</span>
+                          <span className="editor-step-summary-meta">
+                            {metaParts.join(" · ")}
                           </span>
-                        )}
-                        {!isExpanded && seg.soundCue !== "chime" && (
-                          <span className="badge-pill badge-pill--muted">
-                            {resolveCueLabel(seg.soundCue)}
-                          </span>
-                        )}
-                      </div>
+                        </span>
+                      </button>
+
                       <button
                         type="button"
-                        className="secondary-button editor-step-more-button"
-                        aria-expanded={isExpanded}
-                        aria-controls={stepOptionsId}
-                        aria-label={`${isExpanded ? "Hide" : "More"} options for ${stepLabel}`}
-                        onClick={() => toggleStepExpanded(seg.segmentId)}
+                        className="sketch-icon-button editor-step-overflow-btn"
+                        aria-label={`More actions for ${stepLabel}`}
+                        aria-expanded={overflowOpen}
+                        aria-controls={overflowDrawerId}
+                        onClick={() =>
+                          setOverflowStepId((prev) =>
+                            prev === seg.segmentId ? null : seg.segmentId
+                          )
+                        }
                       >
-                        {isExpanded ? "Hide options" : "More options"}
+                        <span aria-hidden="true">⋮</span>
                       </button>
                     </div>
 
-                    {isExpanded && (
-                      <div id={stepOptionsId} className="editor-step-options">
-                        <div className="form-field">
-                          <span className="form-label">Step Card Color</span>
-                          <div
-                            className="pencil-swatch-row"
-                            role="group"
-                            aria-label={`Card color for ${stepLabel}`}
-                          >
-                            {PENCIL_BOX.map((swatch) => {
-                              const selected = (seg.colorKey || "mint") === swatch.key;
-                              return (
-                                <button
-                                  key={swatch.key}
-                                  type="button"
-                                  className="pencil-swatch-circle"
-                                  data-pencil-color={swatch.key}
-                                  aria-pressed={selected}
-                                  aria-label={`${swatch.label} for ${stepLabel}`}
-                                  onClick={() =>
-                                    updateSegment(seg.segmentId, (prev) => ({
-                                      ...prev,
-                                      colorKey: swatch.key
-                                    }))
-                                  }
-                                >
-                                  {selected ? (
-                                    <span className="pencil-swatch-check" aria-hidden="true">
-                                      ✓
-                                    </span>
-                                  ) : null}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="editor-audio-row">
-                          <div className="form-field editor-audio-select-wrap">
-                            <label htmlFor={stepCueId} className="form-label">
-                              Sound Cue
-                            </label>
-                            <select
-                              id={stepCueId}
-                              className="text-input"
-                              value={seg.soundCue}
-                              onChange={(event) => {
-                                const cue = event.target.value;
-                                updateSegment(seg.segmentId, (prev) => ({
-                                  ...prev,
-                                  soundCue: cue
-                                }));
-                              }}
-                            >
-                              {EDITOR_SOUND_CUES.map((cueOption) => (
-                                <option key={cueOption.key} value={cueOption.key}>
-                                  {cueOption.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                    {overflowOpen && (
+                      <div id={overflowDrawerId} className="editor-step-overflow-drawer">
+                        <div className="editor-step-meta-row">{controls.renderControls()}</div>
+                        <div className="editor-step-meta-row">
                           <button
                             type="button"
                             className="secondary-button"
-                            aria-label={`Preview Chime (${resolveCueLabel(seg.soundCue)}) for ${stepLabel}`}
-                            onClick={() => {
-                              void playCue(seg.soundCue, {
-                                isChristmas,
-                                enabled: true
-                              });
-                            }}
+                            aria-label={`Duplicate ${stepLabel}`}
+                            disabled={segments.length >= MAX_STEPS}
+                            onClick={() => handleDuplicateStep(seg)}
                           >
-                            Preview Chime
+                            Copy
+                          </button>
+                          <button
+                            type="button"
+                            className="danger-button"
+                            aria-label={`Remove ${stepLabel}`}
+                            disabled={segments.length <= 1}
+                            onClick={() => handleRemoveStep(seg.segmentId)}
+                          >
+                            Remove
                           </button>
                         </div>
-
-                        <AccessibleSwitchRow
-                          title="Flexible Step"
-                          description="Can shrink or trim extra items if running behind schedule."
-                          checked={seg.flexible}
-                          onToggle={() => handleFlexToggle(seg)}
-                        />
-
-                        {seg.flexible && (
-                          <div className="form-field">
-                            <span className="form-label">Counted Items (1–12)</span>
-                            <p className="form-hint">
-                              Set 2 or more (for example, 3 books) to drop whole items before trimming.
-                            </p>
-                            <div className="editor-stepper-row">
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                aria-label={`Decrease counted items for ${stepLabel}`}
-                                disabled={seg.flexUnitCount <= 1}
-                                onClick={() => handleFlexCountChange(seg, seg.flexUnitCount - 1)}
-                              >
-                                −
-                              </button>
-                              <span className="editor-stepper-value" aria-live="polite">
-                                {seg.flexUnitCount}
-                              </span>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                aria-label={`Increase counted items for ${stepLabel}`}
-                                disabled={seg.flexUnitCount >= 12}
-                                onClick={() => handleFlexCountChange(seg, seg.flexUnitCount + 1)}
-                              >
-                                +
-                              </button>
-                            </div>
-
-                            {seg.flexUnitCount > 1 && (
-                              <div className="form-field">
-                                <span className="form-label">Time Per Item</span>
-                                <div className="choice-grid" role="group" aria-label="Time per item">
-                                  {FLEX_UNIT_SECONDS_OPTIONS.map((option) => {
-                                    const selected = seg.flexUnitSeconds === option.seconds;
-                                    return (
-                                      <button
-                                        key={option.seconds}
-                                        type="button"
-                                        className="choice-pill"
-                                        aria-pressed={selected}
-                                        onClick={() =>
-                                          handleFlexUnitSecondsSelect(seg, option.seconds)
-                                        }
-                                      >
-                                        {selected && <span aria-hidden="true">✓</span>}
-                                        <span>{option.label}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                <p className="form-hint">
-                                  Planned total: {seg.flexUnitCount} ×{" "}
-                                  {Math.round(seg.flexUnitSeconds / 60)}m ={" "}
-                                  {formatTotalSecondsSummary(effectivePlannedSeconds(seg))}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -1406,6 +1018,23 @@ export function RoutineEditorSheet({
           )}
         </form>
       </ModalSheet>
+
+      <SegmentEditorSheet
+        isOpen={editingSegment !== null}
+        segment={editingSegment}
+        customIcons={customIcons}
+        isChristmas={isChristmas}
+        onClose={() => setEditingStepId(null)}
+        onChange={(updater) => {
+          if (!editingSegment) return;
+          updateSegment(editingSegment.segmentId, updater);
+          if (validationError) setValidationError(null);
+        }}
+        onOpenIconPicker={() => {
+          if (!editingSegment) return;
+          setPickerTarget({ kind: "step", segmentId: editingSegment.segmentId });
+        }}
+      />
 
       <IconPickerModal
         isOpen={pickerTarget !== null}

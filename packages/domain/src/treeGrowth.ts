@@ -146,7 +146,7 @@ function tryAllocateFlexBudget(
     const cnt = isCountedFlexSegment(seg)
       ? eff === 0
         ? 0
-        : Math.min(Math.max(Math.ceil(eff / Math.max(seg.flexUnitSeconds, 1)), 1), seg.flexUnitCount)
+        : Math.min(Math.max(Math.floor(eff / Math.max(seg.flexUnitSeconds, 1)), 0), seg.flexUnitCount)
       : 1;
     return new Map([[seg.segmentId, [eff, cnt]]]);
   }
@@ -256,7 +256,7 @@ function tryAllocateFlexBudget(
         ? sec === 0
           ? 0
           : Math.min(
-              Math.max(Math.ceil(sec / Math.max(seg.flexUnitSeconds, 1)), 1),
+              Math.max(Math.floor(sec / Math.max(seg.flexUnitSeconds, 1)), 0),
               seg.flexUnitCount
             )
         : (allocatedCount.get(seg.segmentId) ?? 1);
@@ -341,10 +341,20 @@ export const TreeGrowthEngine = {
       const effectiveDurations: Record<string, number> = {};
       const effectiveItemCounts: Record<string, number> = {};
       for (const seg of upcomingFlex) {
-        effectiveDurations[seg.segmentId] =
-          savedRemainingSecondsById[seg.segmentId] ?? effectivePlannedSeconds(seg);
+        const saved = savedRemainingSecondsById[seg.segmentId];
+        const effSec =
+          saved !== undefined ? Math.max(0, saved) : effectivePlannedSeconds(seg);
+        effectiveDurations[seg.segmentId] = effSec;
         if (isCountedFlexSegment(seg)) {
-          effectiveItemCounts[seg.segmentId] = seg.flexUnitCount;
+          effectiveItemCounts[seg.segmentId] =
+            saved !== undefined
+              ? effSec === 0
+                ? 0
+                : Math.min(
+                    Math.max(Math.floor(effSec / Math.max(seg.flexUnitSeconds, 1)), 0),
+                    seg.flexUnitCount
+                  )
+              : seg.flexUnitCount;
         }
       }
       return {

@@ -685,7 +685,7 @@ function advanceCurrentStep(
     nextOvertimeMs = restored.overtimeMillis;
     nextItemCount = isCountedFlexSegment(nextSeg)
       ? Math.max(
-          Math.ceil(restored.remainingMillis / (Math.max(nextSeg.flexUnitSeconds, 1) * 1000)),
+          Math.floor(restored.remainingMillis / (Math.max(nextSeg.flexUnitSeconds, 1) * 1000)),
           1
         )
       : 1;
@@ -813,7 +813,7 @@ export function jumpToStep(
     nextOvertimeMs = restoredTarget.overtimeMillis;
     nextItemCount = isCountedFlexSegment(targetSeg)
       ? Math.max(
-          Math.ceil(
+          Math.floor(
             restoredTarget.remainingMillis / (Math.max(targetSeg.flexUnitSeconds, 1) * 1000)
           ),
           1

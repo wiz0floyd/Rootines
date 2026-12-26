@@ -116,6 +116,28 @@ describe("AC-P1S1 & AC-P1S3: Identity and Core Domain Parity", () => {
       expect(shrunkPlan.shrunkSegmentIds.has("books")).toBe(true);
       expect(shrunkPlan.trimmedSegmentIds.has("books")).toBe(false);
 
+      // 6 minutes (360s) remaining for 5-min (300s) books -> floors to 1 book, NOT 2
+      const sixMinPlan = TreeGrowthEngine.computeFlexSchedule({
+        segments,
+        currentIndex: 0,
+        remainingCurrentSegmentSeconds: 120,
+        completedIds: new Set(),
+        secondsUntilTargetDeadline: 480
+      });
+      expect(sixMinPlan.effectiveItemCounts.books).toBe(1);
+      expect(sixMinPlan.effectiveDurations.books).toBe(300);
+
+      // Saved progress of 6m (360s) on a 5m/book counted-flex step also floors to 1 book (not 2)
+      const savedSixMinPlan = TreeGrowthEngine.computeFlexSchedule({
+        segments,
+        currentIndex: 0,
+        remainingCurrentSegmentSeconds: 120,
+        completedIds: new Set(),
+        savedRemainingSecondsById: { books: 360 },
+        secondsUntilTargetDeadline: 600
+      });
+      expect(savedSixMinPlan.effectiveItemCounts.books).toBe(1);
+
       // Only 200s spare (< 300s min 1 book) -> dropped
       const droppedPlan = TreeGrowthEngine.computeFlexSchedule({
         segments,

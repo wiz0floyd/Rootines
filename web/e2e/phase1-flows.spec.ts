@@ -158,12 +158,19 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await editor.getByRole("button", { name: "Weekdays", exact: true }).click();
     await editor.getByRole("switch", { name: /remind when to start/i }).click();
 
-    // Configure step 1 as a flexible counted step (expand per-step More options disclosure #17)
-    await editor.getByLabel(/step title/i).first().fill("Read Books");
-    await editor.getByRole("button", { name: /more options/i }).first().click();
-    await editor.getByRole("switch", { name: /flexible step/i }).first().click();
-    await editor.getByRole("button", { name: /increase counted items for read books/i }).click();
-    await editor.getByRole("button", { name: "2m", exact: true }).click();
+    // Configure step 1 as a flexible counted step inside SegmentEditorSheet
+    await editor.getByRole("button", { name: /^Edit step: First Step/i }).click();
+    const stepSheet = page.getByTestId("segment-editor-sheet");
+    await expect(stepSheet).toBeVisible();
+    await assertWcagAndTargets(page, "375px / daylight / SegmentEditorSheet");
+    await stepSheet.getByLabel(/step title/i).fill("Read Books");
+    await stepSheet.getByRole("switch", { name: /flexible step/i }).click();
+    await stepSheet.getByRole("switch", { name: /combine repeats/i }).click();
+    await stepSheet.getByRole("button", { name: /increase counted items for read books/i }).click();
+    await stepSheet.getByRole("button", { name: "2m", exact: true }).click();
+    await stepSheet.getByRole("button", { name: /^Done$/i }).click();
+    await expect(stepSheet).toBeHidden();
+    await expect(editor.getByText(/3 × 2m \(6m\) · Flex/i)).toBeVisible();
 
     await editor.getByRole("button", { name: /save routine/i }).click();
     await expect(editor).toBeHidden();
@@ -224,9 +231,13 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await editor.getByLabel(/routine title/i).fill("Quick Late Check");
     await editor.getByRole("switch", { name: /target finish time/i }).click();
     await editor.getByLabel(/finish by/i).fill(outOfWindowTarget);
-    await editor.getByLabel(/step title/i).first().fill("Put On Shoes");
-    await editor.getByLabel("Minutes").first().fill("1");
-    await editor.getByLabel("Seconds").first().fill("0");
+    await editor.getByRole("button", { name: /^Edit step: First Step/i }).click();
+    const stepSheet = page.getByTestId("segment-editor-sheet");
+    await expect(stepSheet).toBeVisible();
+    await stepSheet.getByLabel(/step title/i).fill("Put On Shoes");
+    await stepSheet.getByRole("button", { name: "1m", exact: true }).click();
+    await stepSheet.getByRole("button", { name: /^Done$/i }).click();
+    await expect(stepSheet).toBeHidden();
     await editor.getByRole("button", { name: /save routine/i }).click();
     await expect(editor).toBeHidden();
 
@@ -867,8 +878,12 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(editor).toBeVisible();
 
     const addStepBtn = editor.getByRole("button", { name: /\+ add step/i });
+    const stepSheet = page.getByTestId("segment-editor-sheet");
     for (let i = 0; i < 4; i++) {
       await addStepBtn.click();
+      await expect(stepSheet).toBeVisible();
+      await stepSheet.getByRole("button", { name: /^Done$/i }).click();
+      await expect(stepSheet).toBeHidden();
     }
 
     // Scroll modal body back to very top and confirm Save Routine is STILL visible inside viewport without scrolling

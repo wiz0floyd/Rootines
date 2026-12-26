@@ -451,42 +451,45 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       "false"
     );
 
-    // Single step cannot be removed and enforces 40-char maxLength aligned with save truncation (#17)
+    // Single step cannot be removed from overflow actions
+    await user.click(within(editor).getByRole("button", { name: /More actions for First Step/i }));
     expect(within(editor).getByRole("button", { name: /Remove First Step/i })).toBeDisabled();
-    const stepTitleInput = within(editor).getByLabelText("Step Title");
-    expect(stepTitleInput).toHaveAttribute("maxLength", "40");
 
-    // Per-step secondary controls start collapsed behind More options (#17)
-    expect(within(editor).queryByRole("button", { name: /Preview Chime/i })).not.toBeInTheDocument();
-    expect(within(editor).queryByRole("switch", { name: /Flexible Step/i })).not.toBeInTheDocument();
-    const moreOptionsBtn = within(editor).getByRole("button", { name: /More options/i });
-    expect(moreOptionsBtn).toHaveAttribute("aria-expanded", "false");
-    await user.click(moreOptionsBtn);
-    expect(
-      within(editor).getByRole("button", { name: /Hide options/i })
-    ).toHaveAttribute("aria-expanded", "true");
+    // Tap compact step summary row to open SegmentEditorSheet
+    await user.click(within(editor).getByRole("button", { name: /Edit step: First Step/i }));
+    const stepSheet = await screen.findByTestId("segment-editor-sheet");
+    const stepTitleInput = within(stepSheet).getByLabelText("Step Title");
+    expect(stepTitleInput).toHaveAttribute("maxLength", "40");
+    // No Seconds field in SegmentEditorSheet (1-minute stepper + quick picks only)
+    expect(within(stepSheet).queryByLabelText("Seconds")).not.toBeInTheDocument();
 
     // Preview Chime plays cue through audio engine
     const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
-    await user.click(within(editor).getByRole("button", { name: /Preview Chime/i }));
+    await user.click(within(stepSheet).getByRole("button", { name: /Preview Chime/i }));
     expect(playCueSpy).toHaveBeenCalledWith("chime", { isChristmas: false, enabled: true });
 
-    // Enable Flexible Step and configure counted items (3 × 2m = 6 min -> Start by 7:54 AM)
-    const flexSwitch = within(editor).getByRole("switch", { name: /Flexible Step/i });
+    // Enable Flexible Step -> Combine Repeats and configure counted items (3 × 2m = 6 min -> Start by 7:54 AM)
+    const flexSwitch = within(stepSheet).getByRole("switch", { name: /Flexible Step/i });
     await user.click(flexSwitch);
+    const combineSwitch = within(stepSheet).getByRole("switch", { name: /Combine Repeats/i });
+    await user.click(combineSwitch);
 
-    const plusItemsBtn = within(editor).getByRole("button", { name: /Increase counted items/i });
-    await user.click(plusItemsBtn); // 2
-    await user.click(plusItemsBtn); // 3
-    await user.click(within(editor).getByRole("button", { name: "2m" }));
+    const plusItemsBtn = within(stepSheet).getByRole("button", { name: /Increase counted items/i });
+    await user.click(plusItemsBtn); // 2 -> 3
+    await user.click(within(stepSheet).getByRole("button", { name: "2m" }));
+    expect(within(stepSheet).getByText(/Planned total: 3 × 2m = 6 min/i)).toBeInTheDocument();
+
+    await user.click(within(stepSheet).getByRole("button", { name: /^Done$/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("segment-editor-sheet")).not.toBeInTheDocument();
+    });
 
     expect(
       within(editor).getByText(/Start by 7:54 AM to finish by 8:00 AM/i)
     ).toBeInTheDocument();
 
-    // Collapsing More options keeps a compact Flexible summary pill visible
-    await user.click(within(editor).getByRole("button", { name: /Hide options/i }));
-    expect(within(editor).getByText(/Flexible/i)).toBeInTheDocument();
+    // Compact summary row displays counted-flex metadata & Flex indicator (and no "Step 1" pill)
+    expect(within(editor).getByText(/3 × 2m \(6m\) · Flex/i)).toBeInTheDocument();
 
     // Enable Remind When to Start & choose 15m lead time
     const reminderSwitch = within(editor).getByRole("switch", { name: /Remind When to Start/i });
@@ -596,10 +599,12 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     await user.click(await screen.findByRole("button", { name: "Edit Bedtime Routine" }));
     const editor = await screen.findByTestId("routine-editor-sheet");
 
-    // Bedtime routine retains lullaby cue option inside step options disclosure
-    const firstMoreBtn = within(editor).getAllByRole("button", { name: /More options/i })[0]!;
-    await user.click(firstMoreBtn);
-    expect(within(editor).getAllByRole("option", { name: /Lullaby/i }).length).toBeGreaterThan(0);
+    // Bedtime routine retains lullaby cue option inside SegmentEditorSheet
+    const firstStepRow = within(editor).getAllByRole("button", { name: /^Edit step:/i })[0]!;
+    await user.click(firstStepRow);
+    const stepSheet = await screen.findByTestId("segment-editor-sheet");
+    expect(within(stepSheet).getAllByRole("option", { name: /Lullaby/i }).length).toBeGreaterThan(0);
+    await user.click(within(stepSheet).getByRole("button", { name: /^Done$/i }));
 
     await user.click(within(editor).getByRole("button", { name: /^Delete Routine$/i }));
     expect(within(editor).queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -695,7 +700,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(onResumeLiveSession).toHaveBeenCalledWith(expect.objectContaining({ runId: "run_resume" }));
   });
 
-  it("lets Minutes be cleared/retyped cleanly without snapping Seconds to 30 and plays Preview Chime even when muted", async () => {
+  it("uses 1-minute +/- stepper and quick picks (no Seconds input) in SegmentEditorSheet and plays Preview Chime even when muted", async () => {
     const user = userEvent.setup();
     const playCueSpy = vi.spyOn(chimeAudioEngine, "playCue").mockResolvedValue(true);
     await seedVault();
@@ -720,18 +725,18 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     await user.click(await screen.findByRole("button", { name: "Edit Morning Preschool" }));
     const editor = await screen.findByTestId("routine-editor-sheet");
 
-    const minInput = within(editor).getAllByLabelText("Minutes")[0] as HTMLInputElement;
-    const secInput = within(editor).getAllByLabelText("Seconds")[0] as HTMLInputElement;
-    await user.clear(minInput);
-    expect(minInput).toHaveValue(null);
-    expect(secInput).toHaveValue(0);
-    await user.type(minInput, "4");
-    expect(minInput).toHaveValue(4);
-    expect(secInput).toHaveValue(0);
+    // Tap first compact summary row to open SegmentEditorSheet
+    const firstStepRow = within(editor).getAllByRole("button", { name: /^Edit step:/i })[0]!;
+    await user.click(firstStepRow);
+    const stepSheet = await screen.findByTestId("segment-editor-sheet");
 
-    const firstMoreBtn = within(editor).getAllByRole("button", { name: /More options/i })[0]!;
-    await user.click(firstMoreBtn);
-    const previewBtn = within(editor).getAllByRole("button", { name: /preview chime/i })[0]!;
+    expect(within(stepSheet).queryByLabelText("Seconds")).not.toBeInTheDocument();
+    await user.click(within(stepSheet).getByRole("button", { name: "5m" }));
+    expect(within(stepSheet).getByText("5 min")).toBeInTheDocument();
+    await user.click(within(stepSheet).getByRole("button", { name: "Subtract 1 minute" }));
+    expect(within(stepSheet).getByText("4 min")).toBeInTheDocument();
+
+    const previewBtn = within(stepSheet).getByRole("button", { name: /preview chime/i });
     await user.click(previewBtn);
     expect(playCueSpy).toHaveBeenCalledWith(
       expect.any(String),
