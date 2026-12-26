@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { resetVaultForTests } from "../data/indexedDbVault";
 import { App } from "../App";
@@ -150,6 +150,25 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(tokensCss).not.toMatch(/^\.secondary-button\s*\{/m);
     expect(sharedCss).toMatch(/\.choice-pill\s*\{[\s\S]*border-radius:\s*var\(--sketch-radius-pill\);[\s\S]*font-weight:\s*700;/);
     expect(sharedCss).toMatch(/\.badge-pill--active-row\s*\{[\s\S]*background-color:\s*var\(--color-primary-fill\);[\s\S]*color:\s*var\(--color-on-primary\);/);
+  });
+
+  it("AC-DS3/AC-DS6: installs app-wide crayon tap wiggle and stacks routine cards by step count", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: /morning preschool/i });
+
+    const cards = Array.from(document.querySelectorAll<HTMLElement>("article.home-routine-card"));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      const meta = card.querySelector(".home-routine-meta")?.textContent ?? "";
+      const steps = Number(/(\d+)\s+steps?/.exec(meta)?.[1] ?? NaN);
+      expect(Number.isFinite(steps)).toBe(true);
+      const expected = steps >= 8 ? "3" : steps >= 4 ? "2" : "1";
+      expect(card).toHaveAttribute("data-paper-stack", expected);
+    }
+
+    const startBtn = screen.getByRole("button", { name: /start morning preschool/i });
+    fireEvent.pointerDown(startBtn);
+    expect(startBtn).toHaveAttribute("data-crayon-tap");
   });
 
   it("navigates Home -> Tree Progress -> Parent Gate -> Parents Corner, toggles all 4 WCAG themes via direct theme pills, and persists rootines.theme", async () => {

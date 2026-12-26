@@ -10,6 +10,7 @@ import {
 } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
+import { paperStackDepth } from "../../components/paperStack";
 import { SortableList, type SortableItemControls } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
@@ -267,6 +268,7 @@ export function HomeScreen({
           .filter(Boolean)
           .join(" ")}
         data-routine-theme={routine.themeKey || "meadow"}
+        data-paper-stack={paperStackDepth(routine.segments.length)}
       >
         <div className="home-routine-top">
           <div className="home-routine-info">

@@ -287,6 +287,124 @@ test.describe("Phase 1 PWA Manifest & Offline Build (AC-P1S1, AC-P1S6)", () => {
   });
 });
 
+test.describe("Storybook Drawn Style: flat crayon buttons, tap wiggle & paper-stack cards (AC-DS1..DS7)", () => {
+  for (const theme of ALL_THEME_KEYS) {
+    test(`${theme}: buttons are flat, cards are paper stacks sized by step count, taps wiggle`, async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto("/");
+      await selectTheme(page, theme, 100);
+
+      const report = await page.evaluate(() => {
+        const splitLayers = (value: string) => {
+          if (!value || value === "none") return [] as string[];
+          const layers: string[] = [];
+          let depth = 0;
+          let current = "";
+          for (const ch of value) {
+            if (ch === "(") depth++;
+            if (ch === ")") depth--;
+            if (ch === "," && depth === 0) {
+              layers.push(current.trim());
+              current = "";
+            } else {
+              current += ch;
+            }
+          }
+          if (current.trim()) layers.push(current.trim());
+          return layers;
+        };
+        const blurOf = (layer: string) => {
+          const lengths = layer.replace(/rgba?\([^)]*\)/g, "").match(/-?[\d.]+px/g) ?? [];
+          return lengths.length >= 3 ? parseFloat(lengths[2]!) : 0;
+        };
+
+        const controls = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".primary-button, .secondary-button, .danger-button, .icon-button, .sketch-icon-button, .choice-pill, .switch-row"
+          )
+        ).filter((el) => el.getBoundingClientRect().width > 0);
+        const raisedControls = controls
+          .map((el) => {
+            const cs = getComputedStyle(el);
+            return {
+              label: el.getAttribute("aria-label") || el.textContent?.trim().slice(0, 32) || el.className,
+              boxShadow: cs.boxShadow,
+              backgroundImage: cs.backgroundImage
+            };
+          })
+          .filter(
+            (c) =>
+              c.boxShadow !== "none" ||
+              /radial-gradient|linear-gradient\(rgba\(255, 255, 255/.test(c.backgroundImage)
+          );
+
+        const routineCards = Array.from(document.querySelectorAll<HTMLElement>("article.home-routine-card")).map(
+          (card) => {
+            const meta = card.querySelector(".home-routine-meta")?.textContent ?? "";
+            const steps = Number(/(\d+)\s+steps?/.exec(meta)?.[1] ?? NaN);
+            const outer = splitLayers(getComputedStyle(card).boxShadow).filter((l) => !l.includes("inset"));
+            return {
+              steps,
+              attr: card.getAttribute("data-paper-stack"),
+              sheets: outer.length / 2,
+              maxBlur: Math.max(0, ...outer.map(blurOf))
+            };
+          }
+        );
+
+        const cardSurfaces = Array.from(
+          document.querySelectorAll<HTMLElement>(".story-card, .home-tree-hero, .home-drawing-card")
+        ).map((el) => {
+          const outer = splitLayers(getComputedStyle(el).boxShadow).filter((l) => !l.includes("inset"));
+          return { cls: el.className, sheets: outer.length / 2, maxBlur: Math.max(0, ...outer.map(blurOf)) };
+        });
+
+        return { controlCount: controls.length, raisedControls, routineCards, cardSurfaces };
+      });
+
+      expect(report.controlCount).toBeGreaterThan(3);
+      expect(report.raisedControls, "AC-DS1: controls must be flat crayon shapes").toEqual([]);
+      expect(report.routineCards.length).toBeGreaterThan(0);
+      for (const card of report.routineCards) {
+        const expected = card.steps >= 8 ? 3 : card.steps >= 4 ? 2 : 1;
+        expect(card.attr, "AC-DS6 data-paper-stack").toBe(String(expected));
+        expect(card.sheets, "AC-DS6 drawn sheet count").toBe(expected);
+        expect(card.maxBlur, "AC-DS7 zero-blur paper sheets").toBe(0);
+      }
+      for (const surface of report.cardSurfaces) {
+        expect(surface.sheets, `AC-DS7 ${surface.cls} sits on a paper sheet`).toBeGreaterThanOrEqual(1);
+        expect(surface.maxBlur, `AC-DS7 ${surface.cls} zero blur`).toBe(0);
+      }
+
+      // AC-DS3: pointerdown triggers the crayon wiggle (without activating the button)
+      const startBtn = page.getByRole("button", { name: /start morning preschool/i });
+      await startBtn.dispatchEvent("pointerdown");
+      await expect(startBtn).toHaveAttribute("data-crayon-tap", "small");
+      expect(await startBtn.evaluate((el) => getComputedStyle(el).animationName)).toBe("crayon-wiggle");
+      const treeHero = page.getByRole("button", { name: /tiny sprout/i });
+      await treeHero.dispatchEvent("pointerdown");
+      await expect(treeHero).toHaveAttribute("data-crayon-tap", "big");
+      expect(await treeHero.evaluate((el) => getComputedStyle(el).animationName)).toBe("crayon-wiggle-soft");
+    });
+  }
+
+  test("AC-DS5: Reduce Motion replaces the wiggle with a motionless halo", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+    const startBtn = page.getByRole("button", { name: /start morning preschool/i });
+    await startBtn.dispatchEvent("pointerdown");
+    await expect(startBtn).toHaveAttribute("data-crayon-tap", "small");
+    const style = await startBtn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { animationName: cs.animationName, boxShadow: cs.boxShadow };
+    });
+    expect(style.animationName).toBe("none");
+    expect(style.boxShadow).not.toBe("none");
+  });
+});
+
 test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", () => {
   const viewports = [
     { name: "compact-360px", width: 360, height: 800, fontScalePercent: 100 },

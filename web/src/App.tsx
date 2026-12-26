@@ -18,6 +18,7 @@ import { useTheme } from "./theme/useTheme";
 import { AccessibleSwitchRow } from "./components/AccessibleSwitchRow";
 import { ModalSheet } from "./components/ModalSheet";
 import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
+import { useCrayonTapFeedback } from "./components/crayonTapFeedback";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
 import {
   adoptRemoteLiveSession,
@@ -87,6 +88,7 @@ function replaceAppViewHistory(nextView: AppView): void {
 
 function RootinesAppContent() {
   const { themeKey, tokens, setThemeKey, toggleDark, toggleChristmas } = useTheme();
+  useCrayonTapFeedback();
   const {
     isReady,
     householdId,

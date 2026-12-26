@@ -83,7 +83,7 @@
   border: 2px solid var(--color-card-border);
   border-left-width: 5px;
   background-color: var(--color-paper-warm);
-  box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
+  box-shadow: var(--paper-stack-1);
   color: var(--color-ink);
   display: flex;
   flex-wrap: wrap;
@@ -150,7 +150,7 @@
   border-color: var(--color-primary-fill);
 }
 
-/* Tactile colored-pencil buttons (>= 48px x 48px targets) */
+/* Flat hand-drawn crayon buttons (>= 48px x 48px targets, AC-DS1..DS5) */
 .primary-button,
 .secondary-button,
 .danger-button,
@@ -159,7 +159,7 @@
   min-width: 48px;
   max-width: 100%;
   padding: 0.625rem 1.0625rem;
-  border-radius: var(--sketch-radius-btn);
+  border-radius: var(--crayon-radius-btn);
   font-family: var(--font-display);
   font-size: 1rem;
   font-weight: 600;
@@ -173,42 +173,41 @@
   cursor: pointer;
   overflow-wrap: anywhere;
   text-decoration: none;
-  box-shadow: 2px 3.5px 0 var(--sketch-shadow);
-  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+  background-image: none;
+  box-shadow: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.primary-button:active:not(:disabled),
-.secondary-button:active:not(:disabled),
-.danger-button:active:not(:disabled),
-.icon-button:active:not(:disabled),
-.sketch-icon-button:active:not(:disabled) {
-  transform: translate(1px, 2px) scale(0.95);
-  box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
+.primary-button:nth-child(2n),
+.secondary-button:nth-child(2n),
+.danger-button:nth-child(2n),
+.icon-button:nth-child(2n) {
+  border-radius: var(--crayon-radius-btn-alt);
 }
 
-/* Circular Android-parity SketchIconButton (48x48px touch target, pastel ring wash) */
+/* Hand-drawn circular SketchIconButton (48x48px touch target, flat crayon wash) */
 .sketch-icon-button {
   width: 48px;
   height: 48px;
   min-width: 48px;
   min-height: 48px;
   padding: 0;
-  border-radius: 50%;
-  border: 2.5px solid var(--sketch-btn-ring, var(--color-card-border));
+  border-radius: var(--crayon-radius-circle);
+  border: var(--crayon-border-width) solid var(--sketch-btn-ring, var(--color-card-border));
   background-color: var(--sketch-btn-wash, var(--color-card));
-  background-image:
-    radial-gradient(circle at 30% 25%, rgb(255 255 255 / 0.22), transparent 62%),
-    repeating-linear-gradient(-35deg, transparent 0 7px, var(--sketch-hatch) 7px 9px);
+  background-image: none;
   color: var(--sketch-btn-tint, var(--color-ink));
-  box-shadow:
-    inset 0 0 0 1px var(--sketch-echo),
-    2px 2.5px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
-  transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 120ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sketch-icon-button:nth-child(2n) {
+  border-radius: 46% 54% 44% 56% / 56% 44% 54% 46%;
 }
 
 .sketch-icon-button:focus-visible {
@@ -220,14 +219,14 @@
   --sketch-btn-wash: var(--color-holly-wash);
   --sketch-btn-ring: var(--color-holly-red);
   --sketch-btn-tint: var(--color-holly-red);
-  border-width: 3px;
+  border-width: 3.5px;
 }
 
 .sketch-icon-button--dark[aria-pressed="true"] {
   --sketch-btn-wash: var(--color-star-gold-fill);
   --sketch-btn-ring: var(--color-star-gold-border);
   --sketch-btn-tint: var(--color-star-gold-border);
-  border-width: 3px;
+  border-width: 3.5px;
 }
 
 .sketch-icon-button--mint {
@@ -368,62 +367,40 @@
 }
 
 .primary-button {
-  border: 2.5px solid var(--color-primary-fill);
+  border: var(--crayon-border-width) solid var(--color-primary-fill);
   background-color: var(--color-primary-fill);
-  background-image:
-    linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.16) 0%,
-      rgb(255 255 255 / 0) 26%
-    ),
-    repeating-linear-gradient(
-      -35deg,
-      rgb(255 255 255 / 0.1) 0 3px,
-      transparent 3px 10px
-    );
-  box-shadow:
-    inset 0 2px 0 rgb(255 255 255 / 0.24),
-    2.5px 4px 0 var(--sketch-shadow);
+  background-image: none;
+  box-shadow: none;
   color: var(--color-on-primary);
 }
 
 .secondary-button {
-  border: 2.5px solid var(--color-chip-border-selected);
+  border: var(--crayon-border-width) solid var(--color-chip-border-selected);
   background-color: var(--color-card);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 10px,
-    var(--sketch-hatch-accent) 10px 12px
-  );
+  background-image: none;
+  box-shadow: none;
   color: var(--color-accent-text);
 }
 
 .danger-button {
-  border: 2.5px solid var(--color-destructive-text);
+  border: var(--crayon-border-width) solid var(--color-destructive-text);
   background-color: var(--color-card);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 10px,
-    var(--sketch-hatch) 10px 12px
-  );
+  background-image: none;
+  box-shadow: none;
   color: var(--color-destructive-text);
 }
 
 .icon-button {
   padding: 0.5rem;
-  border: 2px solid var(--color-chip-border-unselected);
+  border: var(--crayon-border-width) solid var(--color-chip-border-unselected);
   background-color: var(--color-card);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 9px,
-    var(--sketch-hatch) 9px 11px
-  );
+  background-image: none;
   color: var(--color-ink);
-  box-shadow: 2px 2.5px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
 }
 
 .icon-button[aria-pressed="true"] {
-  border-width: 3px;
+  border-width: 3.5px;
   border-color: var(--color-chip-border-selected);
   background-color: var(--color-chip-fill);
   color: var(--color-on-chip);
@@ -516,14 +493,10 @@ select:focus-visible,
   max-width: 100%;
   padding: 0.625rem 0.875rem;
   border-radius: var(--sketch-radius-pill);
-  border: 2px solid var(--color-chip-border-unselected);
+  border: var(--crayon-border-width) solid var(--color-chip-border-unselected);
   background-color: var(--color-card);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 11px,
-    var(--sketch-hatch) 11px 13px
-  );
-  box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
+  background-image: none;
+  box-shadow: none;
   color: var(--color-ink);
   font: inherit;
   font-weight: 700;
@@ -534,24 +507,19 @@ select:focus-visible,
   gap: 0.5rem;
   cursor: pointer;
   overflow-wrap: anywhere;
-  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.choice-pill:active:not(:disabled) {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
+.choice-pill:nth-child(2n) {
+  border-radius: var(--crayon-radius-btn-alt);
 }
 
 .choice-pill[aria-pressed="true"] {
   background-color: var(--color-chip-fill);
-  background-image: repeating-linear-gradient(
-    -35deg,
-    transparent 0 10px,
-    var(--sketch-hatch-accent) 10px 12px
-  );
+  background-image: none;
   color: var(--color-on-chip);
   border-color: var(--color-chip-border-selected);
-  border-width: 3px;
+  border-width: 3.5px;
   font-weight: 700;
 }
 
@@ -681,7 +649,7 @@ select:focus-visible,
   aspect-ratio: 1 / 1;
   border-radius: 24px 28px 26px 22px / 26px 22px 28px 24px;
   background-color: var(--color-paper-warm);
-  box-shadow: 3px 5px 0 var(--sketch-shadow);
+  box-shadow: var(--paper-stack-1);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -695,7 +663,7 @@ select:focus-visible,
   width: 76px;
   max-width: 100%;
   border-radius: 16px 19px 17px 15px / 17px 15px 19px 16px;
-  box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
 }
 
 .growing-tree-artwork {
@@ -761,7 +729,7 @@ select:focus-visible,
   font-size: 0.875rem;
   font-weight: 700;
   line-height: 1.1;
-  box-shadow: 2px 2px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
   pointer-events: none;
 }
 
@@ -880,9 +848,7 @@ select:focus-visible,
     transparent 0 16px,
     var(--sketch-hatch) 16px 18px
   );
-  box-shadow:
-    inset 0 0 0 1.5px var(--sketch-echo),
-    4px 6px 0 var(--sketch-shadow);
+  box-shadow: var(--paper-card-shadow);
   color: var(--color-ink);
   overflow: hidden;
   min-width: 0;
@@ -1146,4 +1112,62 @@ select:focus-visible,
 .sortable-move-button {
   font-size: 1rem;
   padding: 0.5rem;
+}
+
+/* Playful crayon wiggle tap feedback (AC-DS3, AC-DS5) */
+@keyframes crayon-wiggle {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  15% {
+    transform: rotate(-6deg) scale(0.9, 0.86);
+  }
+  35% {
+    transform: rotate(5deg) scale(1.08);
+  }
+  55% {
+    transform: rotate(-3deg) scale(0.98);
+  }
+  75% {
+    transform: rotate(1.5deg) scale(1.02);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes crayon-wiggle-soft {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-1.5deg) scale(0.985, 0.975);
+  }
+  45% {
+    transform: rotate(1.25deg) scale(1.015);
+  }
+  72% {
+    transform: rotate(-0.6deg) scale(0.995);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+[data-crayon-tap="small"] {
+  animation: crayon-wiggle 460ms cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+[data-crayon-tap="big"] {
+  animation: crayon-wiggle-soft 420ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-crayon-tap],
+  button[data-crayon-tap],
+  [role="button"][data-crayon-tap],
+  [role="switch"][data-crayon-tap] {
+    animation: none;
+    box-shadow: 0 0 0 4px var(--sketch-echo);
+  }
 }

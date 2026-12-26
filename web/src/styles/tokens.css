@@ -148,15 +148,12 @@
   --sketch-wash-bottom: rgb(242 201 76 / 0.14);
   --sketch-doodle: rgb(67 142 78 / 0.16);
   --sketch-grain: rgb(139 94 60 / 0.08);
-  --sketch-shadow: rgb(139 94 60 / 0.18);
-  --sketch-shadow-sm: rgb(139 94 60 / 0.14);
+  --paper-sheet: #f3ead6;
+  --paper-sheet-line: rgb(139 94 60 / 0.42);
   --sketch-echo: rgb(139 94 60 / 0.18);
   --sketch-hatch: rgb(139 94 60 / 0.045);
   --sketch-hatch-accent: rgb(67 142 78 / 0.065);
   --sketch-snow: #8faec0;
-  --sketch-radius-card: 22px 26px 24px 20px / 24px 20px 26px 22px;
-  --sketch-radius-btn: 18px 22px 20px 16px / 20px 16px 22px 18px;
-  --sketch-radius-pill: 16px 20px 18px 15px / 18px 15px 20px 16px;
   color-scheme: light;
 }
 
@@ -288,8 +285,8 @@
   --sketch-wash-bottom: rgb(246 203 88 / 0.08);
   --sketch-doodle: rgb(246 203 88 / 0.16);
   --sketch-grain: rgb(247 242 231 / 0.06);
-  --sketch-shadow: rgb(6 8 14 / 0.55);
-  --sketch-shadow-sm: rgb(6 8 14 / 0.42);
+  --paper-sheet: #2c3044;
+  --paper-sheet-line: rgb(142 149 176 / 0.5);
   --sketch-echo: rgb(142 149 176 / 0.22);
   --sketch-hatch: rgb(247 242 231 / 0.035);
   --sketch-hatch-accent: rgb(114 201 125 / 0.07);
@@ -329,8 +326,8 @@
   --sketch-wash-bottom: rgb(198 58 58 / 0.1);
   --sketch-doodle: rgb(198 58 58 / 0.17);
   --sketch-grain: rgb(107 98 91 / 0.08);
-  --sketch-shadow: rgb(107 98 91 / 0.2);
-  --sketch-shadow-sm: rgb(107 98 91 / 0.15);
+  --paper-sheet: #f1ebdd;
+  --paper-sheet-line: rgb(107 98 91 / 0.42);
   --sketch-echo: rgb(30 107 67 / 0.2);
   --sketch-hatch: rgb(107 98 91 / 0.045);
   --sketch-hatch-accent: rgb(198 58 58 / 0.06);
@@ -466,13 +463,39 @@
   --sketch-wash-bottom: rgb(247 207 91 / 0.1);
   --sketch-doodle: rgb(240 110 110 / 0.22);
   --sketch-grain: rgb(248 245 236 / 0.06);
-  --sketch-shadow: rgb(4 10 8 / 0.58);
-  --sketch-shadow-sm: rgb(4 10 8 / 0.44);
+  --paper-sheet: #233731;
+  --paper-sheet-line: rgb(138 163 154 / 0.5);
   --sketch-echo: rgb(138 163 154 / 0.24);
   --sketch-hatch: rgb(248 245 236 / 0.035);
   --sketch-hatch-accent: rgb(95 208 139 / 0.07);
   --sketch-snow: #eef7f3;
   color-scheme: dark;
+}
+
+/* Storybook drawn style (AC-DS1..DS7): theme-independent hand-drawn shapes and
+   paper-stack layers. Sheets are zero-blur paper silhouettes with a pencil edge,
+   never translucent technical drop shadows. */
+:root {
+  --sketch-radius-card: 30px 12px 26px 14px / 14px 28px 12px 30px;
+  --crayon-radius-btn: 28px 10px 24px 8px / 8px 24px 10px 28px;
+  --crayon-radius-btn-alt: 9px 26px 10px 24px / 24px 9px 26px 10px;
+  --crayon-radius-pill: 26px 12px 22px 10px / 10px 22px 12px 26px;
+  --crayon-radius-circle: 58% 42% 55% 45% / 45% 55% 42% 58%;
+  --sketch-radius-btn: var(--crayon-radius-btn);
+  --sketch-radius-pill: var(--crayon-radius-pill);
+  --crayon-border-width: 3px;
+  --paper-stack-1:
+    4px 5px 0 -1.5px var(--paper-sheet),
+    4px 5px 0 0 var(--paper-sheet-line);
+  --paper-stack-2:
+    var(--paper-stack-1),
+    -3px 9px 0 -3px var(--paper-sheet),
+    -3px 9px 0 -1.5px var(--paper-sheet-line);
+  --paper-stack-3:
+    var(--paper-stack-2),
+    6px 13px 0 -4.5px var(--paper-sheet),
+    6px 13px 0 -3px var(--paper-sheet-line);
+  --paper-card-shadow: inset 0 0 0 1.5px var(--sketch-echo), var(--paper-stack-1);
 }
 
 *,
@@ -561,7 +584,7 @@ body {
   background-color: var(--pencil-mint-surface);
   border: 2.5px solid var(--pencil-mint-border);
   color: var(--pencil-mint-text);
-  box-shadow: 2px 2px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
 }
 
 .app-header-actions {
@@ -604,7 +627,7 @@ body {
   );
   color: var(--color-on-chip);
   border: 2px solid var(--color-chip-border-selected);
-  box-shadow: 2px 2px 0 var(--sketch-shadow-sm);
+  box-shadow: none;
   font-size: 0.875rem;
   font-weight: 700;
   max-width: 100%;
@@ -626,9 +649,7 @@ body {
   );
   border: 2.5px solid var(--color-card-border);
   border-radius: var(--sketch-radius-card);
-  box-shadow:
-    inset 0 0 0 1.5px var(--sketch-echo),
-    3px 4px 0 var(--sketch-shadow);
+  box-shadow: var(--paper-card-shadow);
   padding: 1.125rem;
   display: flex;
   flex-direction: column;
@@ -663,7 +684,7 @@ body {
   );
   border: 2px solid var(--color-chip-border-unselected);
   border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18);
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -690,15 +711,11 @@ body {
   min-height: 48px;
   min-width: 48px;
   padding: 0.75rem 1rem;
-  border-radius: var(--sketch-radius-btn);
-  border: 2px solid var(--color-chip-border-unselected);
+  border-radius: var(--crayon-radius-btn);
+  border: var(--crayon-border-width) solid var(--color-chip-border-unselected);
   background-color: var(--color-paper);
-  background-image: repeating-linear-gradient(
-    -32deg,
-    transparent 0 12px,
-    var(--sketch-hatch) 12px 14px
-  );
-  box-shadow: 2px 3px 0 var(--sketch-shadow-sm);
+  background-image: none;
+  box-shadow: none;
   color: var(--color-ink);
   display: flex;
   flex-wrap: wrap;
@@ -708,23 +725,19 @@ body {
   text-align: left;
   cursor: pointer;
   font: inherit;
-  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.switch-row:active {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--sketch-shadow-sm);
+.switch-row:nth-child(2n) {
+  border-radius: var(--crayon-radius-btn-alt);
 }
 
 .switch-row[aria-checked="true"] {
   background-color: var(--color-chip-fill);
-  background-image: repeating-linear-gradient(
-    -32deg,
-    transparent 0 12px,
-    var(--sketch-hatch-accent) 12px 14px
-  );
+  background-image: none;
   color: var(--color-on-chip);
   border-color: var(--color-chip-border-selected);
+  border-width: 3.5px;
 }
 
 .switch-row-text {
@@ -805,9 +818,7 @@ body {
   );
   border: 2.5px solid var(--color-card-border);
   border-radius: var(--sketch-radius-card);
-  box-shadow:
-    inset 0 0 0 1.5px var(--sketch-echo),
-    3px 4px 0 var(--sketch-shadow);
+  box-shadow: var(--paper-card-shadow);
   padding: 1rem;
   display: flex;
   flex-direction: column;
