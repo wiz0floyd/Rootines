@@ -953,11 +953,11 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(container.querySelector(".home-status-bar")).toBeNull();
     expect(within(dailySection).getByText(/Local only/i)).toBeInTheDocument();
 
-    // Compact horizontal tree frame (~112px) inside hero
+    // Compact horizontal tree frame (~104px) inside hero
     const treeHero = container.querySelector(".home-tree-hero")!;
     const treeFrame = treeHero.querySelector(".growing-tree-frame") as HTMLElement;
     expect(treeFrame).not.toBeNull();
-    expect(treeFrame.style.width).toBe("112px");
+    expect(treeFrame.style.width).toBe("104px");
 
     // Drawing Space comes AFTER Growing Tree hero and BEFORE Daily Routines (Android POC parity)
     expect(
@@ -1000,7 +1000,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     const childSheet = await screen.findByTestId("child-profile-sheet");
     await user.type(within(childSheet).getByLabelText(/Child Name/i), "Leo");
     await user.click(within(childSheet).getByRole("button", { name: /Add Child/i }));
-    expect(await screen.findByRole("button", { name: /Leo, selected/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Leo.*selected/i })).toBeInTheDocument();
 
     // Duplicate a routine from its card
     await user.click(screen.getByRole("button", { name: /Duplicate Morning Preschool/i }));

@@ -414,11 +414,6 @@ export function HomeScreen({
               className="choice-pill home-child-chip"
               data-pencil-color={child.colorKey || "mint"}
               aria-pressed={isSelected}
-              aria-label={
-                isSelected
-                  ? `${child.name}, selected — tap to edit profile`
-                  : `Switch to ${child.name}`
-              }
               onClick={() => {
                 if (isSelected) {
                   setEditingChild(child);
@@ -439,9 +434,12 @@ export function HomeScreen({
               </span>
               <span>{child.name}</span>
               {isSelected ? (
-                <span className="home-child-edit-cue" aria-hidden="true">
-                  ✎
-                </span>
+                <>
+                  <span className="home-child-edit-cue" aria-hidden="true">
+                    ✎
+                  </span>
+                  <span className="visually-hidden">, selected — tap to edit profile</span>
+                </>
               ) : (
                 <span className="home-child-stars">{child.onTimeCompletions} ★</span>
               )}
@@ -548,14 +546,13 @@ export function HomeScreen({
         <button
           type="button"
           className={`home-tree-hero ${isChristmas ? "home-tree-hero--christmas" : ""}`.trim()}
-          aria-label={`${activeChild.name} · ${treeState.stage.title}, ${treeState.totalOnTimeCompletions} stars earned. Tap to view progress and parent tools`}
           onClick={() => setProgressSheetOpen(true)}
         >
           <GrowingTreeIllustration
             onTimeCompletions={activeChild.onTimeCompletions}
             totalCompletions={activeChild.totalCompletions}
             isChristmas={isChristmas}
-            size={112}
+            size={104}
             showStarBadge={false}
           />
           <span className="home-tree-hero-body">
@@ -583,6 +580,7 @@ export function HomeScreen({
                 }}
               />
             </span>
+            <span className="visually-hidden">Tap to view progress and parent tools</span>
           </span>
         </button>
       )}

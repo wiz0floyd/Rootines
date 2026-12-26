@@ -113,8 +113,10 @@ async function assertWcagAndTargets(page: Page, scopeLabel: string) {
 }
 
 async function waitForHomeHydrated(page: Page) {
-  await expect(page.getByRole("button", { name: /tiny sprout|\d+ ★ earned/i })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: /daily routines/i })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /tiny sprout|little sprout|happy sapling|leafy tree|blooming orchard|starlight tree|\d+ stars?/i })
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: /daily routines|'s routines/i })).toBeVisible();
 }
 
 async function solveParentGate(page: Page) {
@@ -299,7 +301,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     // Return Home and confirm star count increased from 0 to 1
     await page.getByRole("button", { name: "Back to Home" }).click();
     await waitForHomeHydrated(page);
-    await expect(page.getByRole("button", { name: /1 ★ earned/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /1 star|1 ★ earned/i })).toBeVisible();
   });
 
   test("Flow 3 (Drawing Space Canvas & Paired Dock): draws real strokes, Undo/Redo/Clear/Undo, saves, edits copy, deletes, and WCAG audits SketchCanvasModal", async ({
@@ -591,7 +593,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(spaceRoutineCard.locator("svg.icon-preview-svg")).toBeVisible();
 
     // Verify Parent Gate stays bypassed after toggling it off
-    await page.getByRole("button", { name: /1 ★ earned|4 ★ earned/i }).click();
+    await page.getByRole("button", { name: /1 star|4 stars|1 ★ earned|4 ★ earned/i }).click();
     await expect(page.getByTestId("tree-garden-progress-sheet")).toBeVisible();
     await page.getByRole("button", { name: /parents: adjust stars & tools/i }).click();
     await expect(page.getByTestId("parent-gate-modal")).toHaveCount(0);
@@ -758,7 +760,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await vectorCard.getByRole("button", { name: "Start Rocket Dark Test" }).click();
     await expect(page.getByTestId("timer-clock")).toBeVisible();
     const timerHeroSvgMetrics = await page
-      .locator(".timer-step-identity svg.icon-preview-svg")
+      .locator(".timer-hero-medallion svg.icon-preview-svg")
       .evaluate((svg) => {
         const style = window.getComputedStyle(svg);
         const rect = svg.getBoundingClientRect();
@@ -779,7 +781,11 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await assertWcagAndTargets(page, "Active Timer Bedtime Dark with custom icon");
 
     // Return to Home -> Drawing Space and verify circular gallery previews AND matching circular drawing canvas
-    await page.getByRole("button", { name: /^minimize$/i }).click();
+    await page.getByRole("button", { name: /end early/i }).click();
+    await page
+      .getByTestId("timer-end-confirm-modal")
+      .getByRole("button", { name: /back to home \(keep running\)/i })
+      .click();
     await waitForHomeHydrated(page);
     await page.getByRole("button", { name: /drawing space/i }).click();
 
@@ -971,8 +977,12 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await endModal.getByRole("button", { name: /keep going/i }).click();
     await expect(endModal).toBeHidden();
 
-    // #14: Minimizing Active Timer shows top-of-Home ActiveRoutineResumeBanner for activeChild
-    await page.getByRole("button", { name: /^minimize$/i }).click();
+    // #14: Returning to Home (Keep Running) via 3-way exit dialog shows top-of-Home ActiveRoutineResumeBanner for activeChild
+    await page.getByRole("button", { name: /end early/i }).click();
+    await page
+      .getByTestId("timer-end-confirm-modal")
+      .getByRole("button", { name: /back to home \(keep running\)/i })
+      .click();
     await waitForHomeHydrated(page);
     const resumeBanner = page.getByTestId("active-routine-resume-banner");
     await expect(resumeBanner).toBeVisible();
@@ -982,5 +992,60 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     });
     expect(bannerRect.top).toBeGreaterThanOrEqual(0);
     expect(bannerRect.bottom).toBeLessThanOrEqual(bannerRect.viewportHeight);
+  });
+
+  test("Android POC UI/UX Parity Flows: Top bar controls, inline Add Child, One-Time Starter, Timer Step Action & Look sheets", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    // 1. Top bar Christmas toggle & Notification Settings quick sheet
+    const xmasBtn = page.getByTestId("toggle-christmas-theme-button");
+    await xmasBtn.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "christmas-daylight");
+    await expect(page.getByTestId("sketchbook-snowfall")).toBeVisible();
+    await xmasBtn.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "daylight");
+
+    await page.getByTestId("notification-settings-button").click();
+    const notifSheet = page.getByTestId("quick-notification-settings-sheet");
+    await expect(notifSheet).toBeVisible();
+    await assertWcagAndTargets(page, "Notification Settings quick sheet");
+    await notifSheet.getByRole("button", { name: /^done$/i }).click();
+
+    // 2. Always-visible Child Switcher -> + Add Child inline sheet
+    await page.getByRole("button", { name: /add child/i }).click();
+    const childSheet = page.getByTestId("child-profile-sheet");
+    await expect(childSheet).toBeVisible();
+    await childSheet.getByLabel(/child name/i).fill("Sam");
+    await childSheet.getByRole("button", { name: /sky blue/i }).click();
+    await childSheet.getByRole("button", { name: /^add child$/i }).click();
+    await expect(page.getByRole("button", { name: /sam.*selected/i })).toBeVisible();
+
+    // 3. One-Time Starter Sheet -> Baking Cookies -> Start Now
+    await page.getByRole("button", { name: /one-time/i }).click();
+    const starterSheet = page.getByTestId("one-time-starter-sheet");
+    await expect(starterSheet).toBeVisible();
+    await assertWcagAndTargets(page, "One-Time Starter Sheet");
+    await starterSheet.getByRole("button", { name: /baking cookies/i }).click();
+    const editor = page.getByTestId("routine-editor-sheet");
+    await expect(editor).toBeVisible();
+    await editor.getByRole("button", { name: /start now/i }).click();
+
+    // 4. Active Timer: Climbing Vine + Step Action Sheet + Live Look Customize Sheet
+    await expect(page.getByTestId("climbing-vine-progress")).toBeVisible();
+    await page.getByRole("button", { name: /mix dough/i }).click();
+    const stepActionSheet = page.getByTestId("timer-step-action-sheet");
+    await expect(stepActionSheet).toBeVisible();
+    await assertWcagAndTargets(page, "TimerStepActionSheet");
+    await stepActionSheet.getByRole("button", { name: /customize look/i }).click();
+
+    const lookSheet = page.getByTestId("live-card-customize-sheet");
+    await expect(lookSheet).toBeVisible();
+    await lookSheet.getByRole("button", { name: /wildberry/i }).click();
+    await lookSheet.getByRole("button", { name: /apply look/i }).click();
+    await expect(lookSheet).toBeHidden();
   });
 });
