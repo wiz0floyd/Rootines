@@ -36,6 +36,7 @@ export interface SketchCanvasModalProps {
 }
 
 const PALETTE_ORDER: ReadonlyArray<{ key: string; label: string; ariaLabel: string }> = [
+  { key: "ink", label: "Graphite", ariaLabel: "Ink color" },
   { key: "coral", label: "Coral", ariaLabel: "Coral color" },
   { key: "tangerine", label: "Tangerine", ariaLabel: "Tangerine color" },
   { key: "gold", label: "Gold", ariaLabel: "Gold color" },
@@ -44,7 +45,6 @@ const PALETTE_ORDER: ReadonlyArray<{ key: string; label: string; ariaLabel: stri
   { key: "periwinkle", label: "Periwinkle", ariaLabel: "Periwinkle color" },
   { key: "berry", label: "Berry", ariaLabel: "Berry color" },
   { key: "lavender", label: "Lavender", ariaLabel: "Lavender color" },
-  { key: "ink", label: "Ink", ariaLabel: "Ink color" },
   { key: "eraser", label: "Eraser", ariaLabel: "Eraser tool" }
 ];
 
@@ -135,6 +135,7 @@ export function SketchCanvasModal({
   const [redoStack, setRedoStack] = useState<CustomSketchStroke[][]>([]);
   const [selectedColor, setSelectedColor] = useState<string>("coral");
   const [selectedWidth, setSelectedWidth] = useState<SketchStrokeWidthCode>("m");
+  const [toolsCollapsed, setToolsCollapsed] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -184,34 +185,71 @@ export function SketchCanvasModal({
       ctx.fillStyle = SKETCH_PAPER_HEX;
       ctx.fillRect(0, 0, size, size);
 
+      const traceSmoothStroke = (pts: readonly SketchPoint[], offsetX = 0, offsetY = 0) => {
+        const start = pts[0];
+        if (!start) return;
+        ctx.beginPath();
+        ctx.moveTo(start.x * size + offsetX, start.y * size + offsetY);
+        if (pts.length === 2) {
+          const second = pts[1]!;
+          ctx.lineTo(second.x * size + offsetX, second.y * size + offsetY);
+        } else {
+          for (let i = 1; i < pts.length - 1; i++) {
+            const curr = pts[i]!;
+            const next = pts[i + 1]!;
+            const midX = ((curr.x + next.x) / 2) * size + offsetX;
+            const midY = ((curr.y + next.y) / 2) * size + offsetY;
+            if (typeof ctx.quadraticCurveTo === "function") {
+              ctx.quadraticCurveTo(curr.x * size + offsetX, curr.y * size + offsetY, midX, midY);
+            } else {
+              ctx.lineTo(midX, midY);
+            }
+          }
+          const last = pts[pts.length - 1]!;
+          ctx.lineTo(last.x * size + offsetX, last.y * size + offsetY);
+        }
+        ctx.stroke();
+      };
+
       const toRender = inProgress ? [...strokeList, inProgress] : strokeList;
       for (const stroke of toRender) {
         const first = stroke.points[0];
         if (!first) continue;
         const strokeColor = resolveStrokeColor(stroke.colorKey);
         const lineWidth = resolveLineWidthPx(stroke.widthCode, size, stroke.colorKey);
+        const isEraser = stroke.colorKey === "eraser";
 
         ctx.strokeStyle = strokeColor;
         ctx.fillStyle = strokeColor;
-        ctx.lineWidth = lineWidth;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
 
         if (stroke.points.length === 1) {
+          ctx.globalAlpha = 1;
           ctx.beginPath();
           ctx.arc(first.x * size, first.y * size, lineWidth / 2, 0, Math.PI * 2);
           ctx.fill();
+        } else if (isEraser) {
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = lineWidth;
+          traceSmoothStroke(stroke.points);
         } else {
-          ctx.beginPath();
-          ctx.moveTo(first.x * size, first.y * size);
-          for (let i = 1; i < stroke.points.length; i++) {
-            const pt = stroke.points[i];
-            if (!pt) continue;
-            ctx.lineTo(pt.x * size, pt.y * size);
-          }
-          ctx.stroke();
+          // Authentic 3-pass wax colored-pencil stroke matching Android CustomSketchIconCanvas
+          ctx.globalAlpha = 0.24;
+          ctx.lineWidth = lineWidth * 1.18;
+          traceSmoothStroke(stroke.points);
+
+          ctx.globalAlpha = 0.92;
+          ctx.lineWidth = lineWidth;
+          traceSmoothStroke(stroke.points);
+
+          ctx.globalAlpha = 0.16;
+          ctx.lineWidth = Math.max(1, lineWidth * 0.42);
+          traceSmoothStroke(stroke.points, 0.7, -0.7);
+          ctx.globalAlpha = 1;
         }
       }
+      ctx.globalAlpha = 1;
     },
     []
   );
@@ -569,11 +607,26 @@ export function SketchCanvasModal({
           onPointerUp={finishActiveStroke}
           onPointerCancel={handlePointerCancel}
         />
+        {strokes.length === 0 && (
+          <span className="sketch-empty-prompt" aria-hidden="true">
+            Draw here with your finger!
+          </span>
+        )}
       </div>
 
-      <p className="sketch-stroke-count">
-        Strokes: {strokes.length} / {SketchStrokeCodec.MAX_STROKES}
-      </p>
+      <div className="sketch-status-bar">
+        <p className="sketch-stroke-count">
+          Strokes: {strokes.length} / {SketchStrokeCodec.MAX_STROKES}
+        </p>
+        <button
+          type="button"
+          className="choice-pill sketch-tools-toggle"
+          aria-expanded={!toolsCollapsed}
+          onClick={() => setToolsCollapsed((prev) => !prev)}
+        >
+          {toolsCollapsed ? "Show Tools" : "Hide Tools"}
+        </button>
+      </div>
 
       <div className="sketch-actions" role="group" aria-label="Canvas actions">
         <button
@@ -602,84 +655,96 @@ export function SketchCanvasModal({
         </button>
       </div>
 
-      <div className="sketch-tool-section">
-        <h3 className="sketch-section-label">Colors and eraser</h3>
-        <div className="sketch-palette" role="group" aria-label="Color palette">
-          {PALETTE_ORDER.map((swatch) => {
-            const isSelected = selectedColor === swatch.key;
-            const dotStyle =
-              swatch.key === "eraser"
-                ? undefined
-                : {
-                    backgroundColor:
-                      swatch.key === "ink"
-                        ? SKETCH_INK_HEX
-                        : (SKETCH_COLOR_HEX[swatch.key] ?? SKETCH_INK_HEX)
-                  };
-            return (
-              <button
-                key={swatch.key}
-                type="button"
-                className="sketch-swatch"
-                aria-label={swatch.ariaLabel}
-                aria-pressed={isSelected}
-                title={swatch.label}
-                onClick={() => setSelectedColor(swatch.key)}
-              >
-                <span
-                  aria-hidden="true"
-                  className={
-                    swatch.key === "eraser"
-                      ? "sketch-swatch-dot sketch-swatch-dot--eraser"
-                      : "sketch-swatch-dot"
-                  }
-                  style={dotStyle}
-                />
-                <span className="visually-hidden">{swatch.label}</span>
-                {isSelected && (
-                  <>
-                    <span aria-hidden="true" className="sketch-swatch-check">
-                      ✓
-                    </span>
-                    <span className="visually-hidden"> (selected)</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {!toolsCollapsed && (
+        <>
+          <div className="sketch-tool-section">
+            <h3 className="sketch-section-label">
+              Colors and eraser ·{" "}
+              {PALETTE_ORDER.find((p) => p.key === selectedColor)?.label ?? "Coral"}
+            </h3>
+            <div className="sketch-palette" role="group" aria-label="Color palette">
+              {PALETTE_ORDER.map((swatch) => {
+                const isSelected = selectedColor === swatch.key;
+                const dotStyle =
+                  swatch.key === "eraser"
+                    ? undefined
+                    : {
+                        backgroundColor:
+                          swatch.key === "ink"
+                            ? SKETCH_INK_HEX
+                            : (SKETCH_COLOR_HEX[swatch.key] ?? SKETCH_INK_HEX)
+                      };
+                return (
+                  <button
+                    key={swatch.key}
+                    type="button"
+                    className="sketch-swatch"
+                    aria-label={swatch.ariaLabel}
+                    aria-pressed={isSelected}
+                    title={swatch.label}
+                    onClick={() => setSelectedColor(swatch.key)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={
+                        swatch.key === "eraser"
+                          ? "sketch-swatch-dot sketch-swatch-dot--eraser"
+                          : "sketch-swatch-dot"
+                      }
+                      style={dotStyle}
+                    />
+                    <span className="visually-hidden">{swatch.label}</span>
+                    {isSelected && (
+                      <>
+                        <span aria-hidden="true" className="sketch-swatch-check">
+                          ✓
+                        </span>
+                        <span className="visually-hidden"> (selected)</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-      <div className="sketch-tool-section">
-        <h3 className="sketch-section-label">Brush size</h3>
-        <div className="sketch-brush-row" role="group" aria-label="Brush sizes">
-          {BRUSH_SIZES.map((brush) => {
-            const isSelected = selectedWidth === brush.code;
-            return (
-              <button
-                key={brush.code}
-                type="button"
-                className="choice-pill sketch-brush-btn"
-                aria-label={brush.ariaLabel}
-                aria-pressed={isSelected}
-                onClick={() => setSelectedWidth(brush.code)}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`sketch-brush-dot sketch-brush-dot--${brush.code}`}
-                />
-                <span>{brush.label}</span>
-                {isSelected && (
-                  <>
-                    <span aria-hidden="true">✓</span>
-                    <span className="visually-hidden"> (selected)</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+          <div className="sketch-tool-section">
+            <h3 className="sketch-section-label">Brush size</h3>
+            <div className="sketch-brush-row" role="group" aria-label="Brush sizes">
+              {BRUSH_SIZES.map((brush) => {
+                const isSelected = selectedWidth === brush.code;
+                const activeDotColor =
+                  selectedColor === "eraser"
+                    ? undefined
+                    : resolveStrokeColor(selectedColor);
+                return (
+                  <button
+                    key={brush.code}
+                    type="button"
+                    className="choice-pill sketch-brush-btn"
+                    aria-label={brush.ariaLabel}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedWidth(brush.code)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`sketch-brush-dot sketch-brush-dot--${brush.code}`}
+                      style={activeDotColor ? { backgroundColor: activeDotColor } : undefined}
+                    />
+                    <span>{brush.label}</span>
+                    {isSelected && (
+                      <>
+                        <span aria-hidden="true">✓</span>
+                        <span className="visually-hidden"> (selected)</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       <div className="form-field">
         <label htmlFor={labelInputId} className="form-label">

@@ -99,12 +99,12 @@ export function PhotoDetailSheet({
         <IconPreview
           iconKey={formatCustomIconKey(icon.id)}
           customIcons={[icon]}
-          size={160}
+          size={180}
           label={icon.label}
         />
       </div>
 
-      <p className="card-copy">{formatUsageSummary(usageCount)}</p>
+      {usageCount > 0 && <p className="card-copy">{formatUsageSummary(usageCount)}</p>}
 
       <div className="form-field">
         <label htmlFor={inputId} className="form-label">

@@ -426,7 +426,7 @@ export function DrawingSpaceScreen({
         <h1 className="drawing-topbar-title">Drawing Space</h1>
         <button
           type="button"
-          className="icon-button"
+          className="sketch-icon-button"
           aria-label="More options"
           aria-expanded={topMenuOpen}
           aria-haspopup="menu"
@@ -504,7 +504,7 @@ export function DrawingSpaceScreen({
         </div>
       ) : (
         <>
-          <div className="story-card drawing-controls-card">
+          <div className="drawing-controls-bar">
             <div className="drawing-search-row">
               <div className="form-field drawing-search-field">
                 <label htmlFor={searchInputId} className="form-label visually-hidden">
@@ -630,19 +630,19 @@ export function DrawingSpaceScreen({
                         }
                       }}
                     >
-                      <IconPreview
-                        iconKey={formatCustomIconKey(icon.id)}
-                        customIcons={customIcons}
-                        size={72}
-                        decorative
-                      />
+                      <span className="drawing-card-canvas-wrap">
+                        <IconPreview
+                          iconKey={formatCustomIconKey(icon.id)}
+                          customIcons={customIcons}
+                          size={96}
+                          decorative
+                        />
+                      </span>
                       <span className="drawing-card-label">{icon.label}</span>
-                      <span className="drawing-card-meta">
-                        <span
-                          className={photo ? "badge-pill badge-pill--muted" : "badge-pill"}
-                        >
-                          {photo ? "Photo" : "Drawing"}
-                        </span>
+                      <span
+                        className={`drawing-card-type-pill ${photo ? "badge-pill badge-pill--muted" : "badge-pill"}`}
+                      >
+                        {photo ? "Photo" : "Drawing"}
                       </span>
                       <span className="drawing-card-usage">{formatUsageLabel(usageCount)}</span>
                     </button>
@@ -669,6 +669,16 @@ export function DrawingSpaceScreen({
                         role="menu"
                         aria-label={`Actions for ${icon.label}`}
                       >
+                        {!photo && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="secondary-button"
+                            onClick={() => openEditDrawing(icon)}
+                          >
+                            Edit Strokes
+                          </button>
+                        )}
                         <button
                           type="button"
                           role="menuitem"
