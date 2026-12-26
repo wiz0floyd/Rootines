@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { APP_IDENTITY, type LiveRoutineSession, type Routine } from "@rootines/domain";
+import {
+  APP_IDENTITY,
+  RoutineReminderCalculator,
+  USE_DEFAULT_REMINDER_MINUTES,
+  effectivePlannedSeconds,
+  type LiveRoutineSession,
+  type Routine
+} from "@rootines/domain";
 import { playCue, unlockAudioContext } from "./audio/chimeAudioEngine";
 import { vault } from "./data/indexedDbVault";
 import { RoutineStoreProvider, useRoutineStore } from "./data/routineStore";
@@ -86,6 +93,7 @@ function RootinesAppContent() {
     household,
     authUser,
     children,
+    routines,
     customIcons,
     selectedChild,
     deviceId,
@@ -678,6 +686,40 @@ function RootinesAppContent() {
               ))}
             </div>
           </div>
+          {(() => {
+            const scheduled = routines.filter((r) => r.targetTimeEnabled && r.startReminderEnabled);
+            if (scheduled.length === 0) return null;
+            return (
+              <div className="form-field">
+                <span className="form-label">Scheduled Start Reminders ({scheduled.length})</span>
+                <div className="stack-md">
+                  {scheduled.map((r) => {
+                    const totalMin = Math.ceil(
+                      r.segments.reduce((sum, s) => sum + effectivePlannedSeconds(s), 0) / 60
+                    );
+                    const lead =
+                      r.startReminderMinutesBefore === USE_DEFAULT_REMINDER_MINUTES
+                        ? parentSettings.defaultReminderLeadMinutes
+                        : r.startReminderMinutesBefore;
+                    const fireMin =
+                      ((r.targetHour * 60 + r.targetMinute - totalMin - lead) % 1440 + 1440) %
+                      1440;
+                    const fireClock = RoutineReminderCalculator.formatClockTime(
+                      Math.floor(fireMin / 60),
+                      fireMin % 60
+                    );
+                    return (
+                      <div key={r.id} className="inline-alert">
+                        <span>
+                          <strong>{r.title}</strong> · {fireClock} ({lead}m early)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </ModalSheet>
 
@@ -712,19 +754,31 @@ function RootinesAppContent() {
           <div className="inline-alert">
             <span>
               {isCloudMode
-                ? `Signed in as ${authUser.email ?? authUser.displayName}${household ? ` · Household: ${household.name}` : ""}`
+                ? `Signed in as ${authUser.email ?? authUser.displayName}${household ? ` · Household: ${household.name} (Code: ${household.joinCode})` : ""}`
                 : "Local-only mode — your routines and drawings are saved safely on this device."}
             </span>
           </div>
-          {isCloudMode && (
+          <div className="action-row">
+            {isCloudMode && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void syncNow()}
+              >
+                Sync Now
+              </button>
+            )}
             <button
               type="button"
               className="secondary-button"
-              onClick={() => void syncNow()}
+              onClick={() => {
+                setShowQuickSyncBackup(false);
+                handleOpenDrawingSpace();
+              }}
             >
-              Sync Now
+              Open Drawing Space ({customIcons.length})
             </button>
-          )}
+          </div>
         </div>
       </ModalSheet>
 

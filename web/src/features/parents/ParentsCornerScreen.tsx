@@ -770,8 +770,8 @@ export function ParentsCornerScreen({
         </p>
       </header>
 
-      {/* Child Switcher */}
-      {children.length > 0 ? (
+      {/* Child Switcher (hidden when only 1 child exists, matching Android POC) */}
+      {children.length > 1 ? (
         <section className="story-card" aria-labelledby={`${baseId}-switcher-heading`}>
           <h2 id={`${baseId}-switcher-heading`} className="card-heading">
             Active Child
@@ -784,6 +784,7 @@ export function ParentsCornerScreen({
                   key={child.id}
                   type="button"
                   className="choice-pill"
+                  data-pencil-color={child.colorKey || "mint"}
                   aria-pressed={isSelected}
                   onClick={() => handleSelectChild(child.id)}
                 >
@@ -813,9 +814,14 @@ export function ParentsCornerScreen({
               size="thumb"
             />
             <div className="parents-tree-meta">
-              <p className="parents-tree-stage">{previewTree.stage.title}</p>
+              <p className="parents-tree-stage">
+                {activeChild.name}&apos;s Tree · {previewTree.stage.title}
+              </p>
               <p className="parents-tree-counts">
                 {previewCounts.onTimeCompletions} ★ earned · {previewCounts.totalCompletions} runs
+                {previewTree.remainingToNextStage > 0
+                  ? ` · ${previewTree.remainingToNextStage} more ★ to next stage`
+                  : " · Top stage!"}
               </p>
               <div
                 className="tree-progress-track"
@@ -865,7 +871,7 @@ export function ParentsCornerScreen({
 
             <button
               type="button"
-              className="secondary-button parents-stepper-btn"
+              className="primary-button parents-stepper-btn"
               aria-label="Add 1 star"
               disabled={previewOnTime >= StarAdjustmentMath.MAX_STARS}
               onClick={() => handleStepStar(1)}
@@ -1656,9 +1662,29 @@ export function ParentsCornerScreen({
             {household ? (
               <div className="parents-household-box">
                 <span className="form-label">{household.name}</span>
+                {store.householdMembers.length > 0 ? (
+                  <div className="choice-grid" aria-label="Connected caregivers">
+                    {store.householdMembers.map((member) => (
+                      <span key={member.userId} className="badge-pill badge-pill--muted">
+                        <span aria-hidden="true">👤</span>
+                        <span>{member.displayName}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="parents-action-row">
                   <span className="form-hint">Join code:</span>
                   <span className="parents-join-code">{household.joinCode}</span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(household.joinCode);
+                      setAuthStatus(`Copied join code ${household.joinCode}.`);
+                    }}
+                  >
+                    Copy Code
+                  </button>
                   <button
                     type="button"
                     className="secondary-button"

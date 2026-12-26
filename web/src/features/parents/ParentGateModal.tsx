@@ -35,15 +35,15 @@ function ParentGateDialog({
       title="Parent Check"
       onClose={onClose}
       testId="parent-gate-modal"
-      footer={
-        <button type="button" className="secondary-button" onClick={onClose}>
-          Cancel
-        </button>
-      }
     >
-      <p className="card-copy">
-        Solve this quick math check to open Parents Corner.
-      </p>
+      <div className="parents-gate-intro">
+        <span className="parents-gate-shield" aria-hidden="true">
+          🛡️
+        </span>
+        <p className="card-copy">
+          Solve this quick math check to open Parents Corner.
+        </p>
+      </div>
 
       <p className="parents-gate-question" data-testid="parent-gate-question">
         {challenge.questionText}
@@ -68,6 +68,10 @@ function ParentGateDialog({
           </button>
         ))}
       </div>
+
+      <button type="button" className="secondary-button parents-gate-cancel" onClick={onClose}>
+        Cancel
+      </button>
     </ModalSheet>
   );
 }
