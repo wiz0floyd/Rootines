@@ -48,6 +48,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Notification Settings](docs/features/notification-settings.md)
 - [Drawing Space & Custom Icons](docs/features/drawing-space.md)
 - [Accessibility Standards (WCAG 2.1 AA)](docs/features/accessibility-wcag-aa.md)
+- [Storybook Drawn Style: Crayon Buttons & Paper-Stack Cards](docs/features/storybook-drawn-style.md) — flat hand-drawn crayon buttons with a playful tap wiggle (Reduce Motion safe) and paper-stack cards whose stack depth reflects routine length.
 - [Contributing & TDD Workflow](CONTRIBUTING.md)
 
 ---
