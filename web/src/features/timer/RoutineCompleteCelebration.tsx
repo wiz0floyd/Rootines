@@ -120,38 +120,57 @@ export function RoutineCompleteCelebration({
       aria-label={`${timerState.routineSnapshot.title} complete`}
     >
       <div className="story-card celebration-card">
-        <div className="timer-meta-pills">
-          <span className="badge-pill badge-pill--muted">{timerState.childName}</span>
-          <span className="badge-pill badge-pill--muted">
-            {timerState.routineSnapshot.title}
-          </span>
-        </div>
-
-        <h1 className="celebration-headline">{headline}</h1>
-
-        {leveledUp ? (
-          <div className="badge-pill" data-testid="celebration-level-up" role="status">
-            <span aria-hidden="true">★</span>
-            <span>Level up! {treeState.stage.title}!</span>
-          </div>
-        ) : null}
-
-        <p className="celebration-subtitle">
-          {timerState.routineSnapshot.oneTime && !oneTimeKeptAsDaily
-            ? "You finished this special adventure together."
-            : timerState.finishedOnTime
-              ? "Every step wrapped up right on time. Your Growing Tree loves it!"
-              : timerState.excusedStarAwarded
-                ? "Staying flexible counts. Your Growing Tree earned a Golden Star!"
-                : "You stuck with the routine all the way to the finish."}
-        </p>
-
+        {/* Android-parity Tree-First Hero */}
         <GrowingTreeIllustration
           onTimeCompletions={displayOnTime}
           totalCompletions={displayTotal}
           isChristmas={isChristmas}
           size="hero"
+          showStarBadge={false}
         />
+
+        {leveledUp ? (
+          <div className="badge-pill celebration-levelup-pill" data-testid="celebration-level-up" role="status">
+            <span aria-hidden="true">✨</span>
+            <span>Level up! {treeState.stage.title}!</span>
+          </div>
+        ) : null}
+
+        <h1 className="celebration-headline">{headline}</h1>
+
+        <p className="celebration-subtitle">
+          {timerState.routineSnapshot.oneTime && !oneTimeKeptAsDaily
+            ? `${timerState.childName} finished ${timerState.routineSnapshot.title}!`
+            : timerState.finishedOnTime
+              ? `${timerState.childName} wrapped up ${timerState.routineSnapshot.title} right on time. Your Growing Tree loves it!`
+              : timerState.excusedStarAwarded
+                ? `${timerState.childName} stayed flexible on ${timerState.routineSnapshot.title}. Golden Star earned!`
+                : `${timerState.childName} stuck with ${timerState.routineSnapshot.title} all the way to the finish.`}
+        </p>
+
+        {/* Android-parity 3-column metrics card */}
+        <div className="celebration-metrics-grid" role="region" aria-label="Routine completion stats">
+          <div className="celebration-metric">
+            <span className="celebration-metric-value">
+              {timerState.finishedOnTime || timerState.excusedStarAwarded ? "+1 ★" : "0 ★"}
+            </span>
+            <span className="celebration-metric-label">Stars Earned</span>
+          </div>
+          <div className="celebration-metric">
+            <span className="celebration-metric-value">
+              {timerState.finishedOnTime
+                ? "Yes ✓"
+                : timerState.excusedStarAwarded
+                  ? "Excused ★"
+                  : "Overtime"}
+            </span>
+            <span className="celebration-metric-label">Routine On-Time</span>
+          </div>
+          <div className="celebration-metric">
+            <span className="celebration-metric-value">{treeState.totalOnTimeCompletions} ★</span>
+            <span className="celebration-metric-label">Tree Stars</span>
+          </div>
+        </div>
 
         <div className="celebration-stage-box">
           <h2 className="celebration-stage-title">{treeState.stage.title}</h2>
@@ -191,7 +210,13 @@ export function RoutineCompleteCelebration({
               ms: timerState.segmentOvertimeMillisById[seg.segmentId] ?? 0
             }))
             .filter((item) => item.ms > 0);
-          if (overtimeEntries.length === 0) return null;
+          if (overtimeEntries.length === 0) {
+            return (
+              <div className="inline-alert inline-alert--success" role="region" aria-label="Overtime summary">
+                <span>✓ No overtime — right on schedule!</span>
+              </div>
+            );
+          }
           return (
             <div className="inline-alert" role="region" aria-label="Overtime summary">
               <p className="card-copy">
@@ -204,6 +229,7 @@ export function RoutineCompleteCelebration({
                       )})`
                   )
                   .join(", ")}
+                {timerState.finishedOnTime ? " · Caught up on time!" : ""}
               </p>
             </div>
           );
@@ -250,6 +276,9 @@ export function RoutineCompleteCelebration({
               <span className="excused-check-title">Save changes to routine</span>
               <span className="excused-check-desc">
                 Keep your live step edits for next time this routine runs.
+                {timerState.skippedSegmentIds.length > 0
+                  ? " Skipped steps are kept for next time."
+                  : ""}
               </span>
             </span>
             <span className="excused-check-status" aria-hidden="true">

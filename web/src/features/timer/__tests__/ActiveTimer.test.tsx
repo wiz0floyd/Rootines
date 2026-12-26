@@ -587,9 +587,39 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(screen.getByText(/Flexible steps adjusted/i)).toBeInTheDocument();
     expect(screen.getByText("Trimmed")).toBeInTheDocument();
 
-    // Jump to uncompleted step in queue
+    // Tapping a step in the strip opens TimerStepActionSheet with Jump / Mark Done / Customize Look
     fireEvent.click(screen.getByRole("button", { name: /Read Story/i }));
+    const actionSheet = screen.getByTestId("timer-step-action-sheet");
+    expect(within(actionSheet).getByRole("button", { name: /Mark Already Done/i })).toBeInTheDocument();
+    expect(within(actionSheet).getByRole("button", { name: /Customize Look/i })).toBeInTheDocument();
+    fireEvent.click(within(actionSheet).getByRole("button", { name: /Jump to This Step/i }));
     expect(screen.getByRole("heading", { level: 2, name: "Read Story" })).toBeInTheDocument();
+  });
+
+  it("Loop 4 parity: opens LiveCardCustomizeSheet from Look pill and renders 3-column metrics + No overtime banner on Celebration", () => {
+    const spies = createSpies();
+    const initialState = startRoutineRun({
+      routine: createRoutine(),
+      childId: "child_1",
+      childName: "Maya",
+      deviceId: "dev_1",
+      updatedByName: "Mom",
+      nowEpochMillis: Date.now()
+    });
+
+    render(<TimerHarness initialState={initialState} spies={spies} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Customize look for Brush Teeth/i }));
+    const lookSheet = screen.getByTestId("live-card-customize-sheet");
+    fireEvent.click(within(lookSheet).getByRole("button", { name: "Strawberry" }));
+    fireEvent.click(within(lookSheet).getByRole("button", { name: /Apply Look/i }));
+    expect(screen.queryByTestId("live-card-customize-sheet")).toBeNull();
+
+    // Complete all steps -> Celebration
+    fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Done Step/i }));
+    expect(screen.getByRole("region", { name: /Routine completion stats/i })).toBeInTheDocument();
+    expect(screen.getByText(/No overtime — right on schedule!/i)).toBeInTheDocument();
   });
 
   it("opens Live Edit sheet, reorders steps, adjusts duration, and adds a quick step without resetting clock", () => {

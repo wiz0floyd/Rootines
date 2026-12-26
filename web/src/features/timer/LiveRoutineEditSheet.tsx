@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import {
+  PENCIL_BOX,
   TreeGrowthEngine,
   effectivePlannedSeconds,
   type CustomSketchIcon,
@@ -60,6 +61,7 @@ export function LiveRoutineEditSheet({
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickTitle, setQuickTitle] = useState("");
   const [quickMinutes, setQuickMinutes] = useState("2");
+  const [quickColorKey, setQuickColorKey] = useState("mint");
   const [quickFlexible, setQuickFlexible] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -100,7 +102,7 @@ export function LiveRoutineEditSheet({
       title: trimmedTitle.slice(0, 40),
       iconKey: "star",
       durationSeconds: clampedSeconds,
-      colorKey: timerState.routineSnapshot.themeKey,
+      colorKey: quickColorKey,
       flexible: quickFlexible,
       soundCue: "chime",
       flexUnitCount: 1,
@@ -230,6 +232,29 @@ export function LiveRoutineEditSheet({
                 </div>
               </div>
 
+              <div className="form-field">
+                <span className="form-label">Card Color</span>
+                <div className="pencil-swatch-row" role="group" aria-label="Choose quick step color">
+                  {PENCIL_BOX.map((swatch) => (
+                    <button
+                      key={swatch.key}
+                      type="button"
+                      className="pencil-swatch-circle"
+                      data-pencil-color={swatch.key}
+                      aria-pressed={quickColorKey === swatch.key}
+                      aria-label={swatch.label}
+                      onClick={() => setQuickColorKey(swatch.key)}
+                    >
+                      {quickColorKey === swatch.key ? (
+                        <span className="pencil-swatch-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <AccessibleSwitchRow
                 title="Flexible step"
                 description="May shorten or trim gently if running behind target time."
@@ -256,6 +281,7 @@ export function LiveRoutineEditSheet({
             index === timerState.currentSegmentIndex && timerState.status !== "finished";
           const isCompleted = completedSet.has(seg.segmentId);
           const isSkipped = skippedSet.has(seg.segmentId);
+          const isTrimmed = trimmedSet.has(seg.segmentId);
           const currentSec = effectivePlannedSeconds(seg);
           const minReached = currentSec <= MIN_DURATION_SECONDS;
           const maxReached = currentSec >= MAX_DURATION_SECONDS;
@@ -266,23 +292,36 @@ export function LiveRoutineEditSheet({
 
           return (
             <div
-              className={`live-edit-row ${isCurrent ? "live-edit-row--current" : ""}`.trim()}
+              className={[
+                "live-edit-row",
+                isCurrent ? "live-edit-row--current" : "",
+                isSkipped || isTrimmed ? "live-edit-row--muted" : ""
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              data-pencil-color={seg.colorKey || "mint"}
             >
               <div className="live-edit-row-top">
                 <div className="live-edit-step-info">
-                  <IconPreview
-                    iconKey={seg.iconKey}
-                    customIcons={customIcons}
-                    size={32}
-                    decorative
-                  />
+                  <span className="live-edit-icon-badge" aria-hidden="true">
+                    {isCompleted ? (
+                      <span className="timer-strip-star">★</span>
+                    ) : (
+                      <IconPreview
+                        iconKey={seg.iconKey}
+                        customIcons={customIcons}
+                        size={28}
+                        decorative
+                      />
+                    )}
+                  </span>
                   <span className="live-edit-step-title">{seg.title}</span>
                   {renderStatusBadge(seg, index)}
                 </div>
                 {controls.renderControls()}
               </div>
 
-              {isCompleted ? (
+              {isCompleted || isSkipped || isTrimmed ? (
                 <div className="live-edit-duration-readonly">
                   <span className="badge-pill badge-pill--muted live-edit-duration-value">
                     {TreeGrowthEngine.formatDurationMinutesSeconds(currentSec)}

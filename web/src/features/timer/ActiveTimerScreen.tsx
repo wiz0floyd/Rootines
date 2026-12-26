@@ -33,8 +33,10 @@ import {
   type ActiveTimerState
 } from "../../timer/timerEngine";
 import { useWakeLock } from "../../timer/wakeLock";
+import { LiveCardCustomizeSheet } from "./LiveCardCustomizeSheet";
 import { LiveRoutineEditSheet } from "./LiveRoutineEditSheet";
 import { RoutineCompleteCelebration } from "./RoutineCompleteCelebration";
+import { TimerStepActionSheet } from "./TimerStepActionSheet";
 import "../../components/shared.css";
 import "./timer.css";
 
@@ -92,6 +94,8 @@ export function ActiveTimerScreen({
 
   const [isLiveEditOpen, setIsLiveEditOpen] = useState(false);
   const [isEndConfirmOpen, setIsEndConfirmOpen] = useState(false);
+  const [actionSheetStepIdx, setActionSheetStepIdx] = useState<number | null>(null);
+  const [customizingSegmentId, setCustomizingSegmentId] = useState<string | null>(null);
   const [saveChangesChecked, setSaveChangesChecked] = useState(false);
   const [oneTimeKeptAsDaily, setOneTimeKeptAsDaily] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -557,6 +561,72 @@ export function ActiveTimerScreen({
     commitState(next, true, now);
   };
 
+  const handleMarkAlreadyDone = (segmentId: string) => {
+    const current = stateRef.current;
+    if (current.completedSegmentIds.includes(segmentId)) return;
+    const now = Date.now();
+    const next: ActiveTimerState = {
+      ...current,
+      completedSegmentIds: [...current.completedSegmentIds, segmentId],
+      skippedSegmentIds: current.skippedSegmentIds.filter((id) => id !== segmentId),
+      hasLiveRoutineChanges: true
+    };
+    commitState(next, true, now);
+    showFeedbackToast("★ Marked done!");
+  };
+
+  const handleUndoDone = (segmentId: string, jumpToIt: boolean) => {
+    const current = stateRef.current;
+    const now = Date.now();
+    const reopened: ActiveTimerState = {
+      ...current,
+      completedSegmentIds: current.completedSegmentIds.filter((id) => id !== segmentId),
+      hasLiveRoutineChanges: true
+    };
+    if (jumpToIt) {
+      const idx = reopened.routineSnapshot.segments.findIndex((s) => s.segmentId === segmentId);
+      if (idx >= 0) {
+        const jumped = jumpToStep(reopened, idx, now);
+        commitState(jumped, true, now);
+        return;
+      }
+    }
+    commitState(reopened, true, now);
+  };
+
+  const handleApplyStepLook = (
+    segmentId: string,
+    patch: { iconKey: string; colorKey: string },
+    saveToRoutine: boolean
+  ) => {
+    const current = stateRef.current;
+    const now = Date.now();
+    const updatedSegments = current.routineSnapshot.segments.map((seg) =>
+      seg.segmentId === segmentId
+        ? { ...seg, iconKey: patch.iconKey, colorKey: patch.colorKey }
+        : seg
+    );
+    const updatedSnapshot = { ...current.routineSnapshot, segments: updatedSegments };
+    const next: ActiveTimerState = {
+      ...current,
+      routineSnapshot: updatedSnapshot,
+      hasLiveRoutineChanges: true
+    };
+    commitState(next, true, now);
+    if (saveToRoutine && !current.routineSnapshot.oneTime) {
+      const latestRoutine = routinesRef.current.find((r) => r.id === current.routineSnapshot.id);
+      if (latestRoutine) {
+        const syncedSegments = latestRoutine.segments.map((seg) =>
+          seg.segmentId === segmentId
+            ? { ...seg, iconKey: patch.iconKey, colorKey: patch.colorKey }
+            : seg
+        );
+        void updateRoutine({ ...latestRoutine, segments: syncedSegments });
+      }
+    }
+    showFeedbackToast("Look updated!");
+  };
+
   if (timerState.status === "finished") {
     return (
       <RoutineCompleteCelebration
@@ -911,23 +981,13 @@ export function ActiveTimerScreen({
                 );
               }
 
-              if (isDone) {
-                return (
-                  <li key={seg.segmentId} className="timer-strip-item">
-                    <div className={chipClasses} data-pencil-color={segColor}>
-                      {inner}
-                    </div>
-                  </li>
-                );
-              }
-
               return (
                 <li key={seg.segmentId} className="timer-strip-item">
                   <button
                     type="button"
                     className={chipClasses}
                     data-pencil-color={segColor}
-                    onClick={() => handleJumpToStep(idx)}
+                    onClick={() => setActionSheetStepIdx(idx)}
                   >
                     {inner}
                   </button>
@@ -965,6 +1025,15 @@ export function ActiveTimerScreen({
                         : "Flexible"}
                     </span>
                   ) : null}
+                  <button
+                    type="button"
+                    className="choice-pill timer-look-pill"
+                    aria-label={`Customize look for ${currentSeg.title}`}
+                    onClick={() => setCustomizingSegmentId(currentSeg.segmentId)}
+                  >
+                    <span aria-hidden="true">🎨</span>
+                    <span>Look</span>
+                  </button>
                 </div>
 
                 {/* Giant centered circular colored-pencil medallion */}
@@ -1112,6 +1181,33 @@ export function ActiveTimerScreen({
         onToggleFlexible={handleLiveToggleFlexible}
         onToggleSkip={handleLiveToggleSkip}
         onRemoveStep={handleLiveRemoveStep}
+      />
+
+      <TimerStepActionSheet
+        isOpen={actionSheetStepIdx !== null}
+        segment={actionSheetStepIdx !== null ? (segments[actionSheetStepIdx] ?? null) : null}
+        segmentIndex={actionSheetStepIdx ?? 0}
+        timerState={timerState}
+        customIcons={customIcons}
+        onClose={() => setActionSheetStepIdx(null)}
+        onJumpToStep={handleJumpToStep}
+        onMarkAlreadyDone={handleMarkAlreadyDone}
+        onUndoDone={handleUndoDone}
+        onToggleSkip={handleLiveToggleSkip}
+        onUpdateDuration={handleLiveUpdateDuration}
+        onCustomizeLook={(seg) => setCustomizingSegmentId(seg.segmentId)}
+      />
+
+      <LiveCardCustomizeSheet
+        isOpen={customizingSegmentId !== null}
+        segment={
+          customizingSegmentId !== null
+            ? (segments.find((s) => s.segmentId === customizingSegmentId) ?? null)
+            : null
+        }
+        customIcons={customIcons}
+        onClose={() => setCustomizingSegmentId(null)}
+        onApply={handleApplyStepLook}
       />
 
       {/* Android-parity 3-way Exit Dialog (Stop Routine / Back to Home / Keep Going) */}
