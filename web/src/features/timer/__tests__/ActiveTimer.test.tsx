@@ -293,7 +293,8 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Morning Magic" })).toBeInTheDocument();
     expect(screen.getByText("Maya")).toBeInTheDocument();
     expect(screen.getByTestId("timer-clock")).toHaveTextContent("02:00");
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /Overall routine progress/i })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /Progress for Brush Teeth/i })).toBeInTheDocument();
     expect(screen.getByText("Standard Screen")).toBeInTheDocument();
 
     // Pause toggles cleanly and publishes live session
@@ -582,7 +583,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
 
     render(<TimerHarness initialState={initialState} spies={spies} />);
 
-    expect(screen.getByText(/By 7:32/i)).toBeInTheDocument();
+    expect(screen.getByText(/Goal 7:32/i)).toBeInTheDocument();
     expect(screen.getByText(/Flexible steps adjusted/i)).toBeInTheDocument();
     expect(screen.getByText("Trimmed")).toBeInTheDocument();
 
@@ -667,9 +668,9 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     const modal = screen.getByTestId("timer-end-confirm-modal");
     expect(modal).toHaveAttribute("role", "dialog");
     expect(modal).toHaveAttribute("aria-modal", "true");
-    expect(within(modal).getByRole("heading", { name: "End this routine early?" })).toBeInTheDocument();
+    expect(within(modal).getByRole("heading", { name: "Leave Maya's routine?" })).toBeInTheDocument();
     expect(
-      within(modal).getByText(/You can jump back into any routine from Home whenever you're ready\./i)
+      within(modal).getByText(/return to Home while Maya's timer keeps running/i)
     ).toBeInTheDocument();
     expect(onExitToHome).not.toHaveBeenCalled();
 
@@ -1073,13 +1074,14 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       />
     );
 
-    const minimizeBtn = screen.getByRole("button", { name: /^Minimize$/i });
-    fireEvent.click(minimizeBtn);
+    // 3-way Exit Dialog allows returning to Home while keeping timer running
+    fireEvent.click(screen.getByRole("button", { name: /End Early/i }));
+    const exitModal = screen.getByTestId("timer-end-confirm-modal");
+    fireEvent.click(within(exitModal).getByRole("button", { name: /Back to Home \(Keep Running\)/i }));
     expect(onMinimizeToHome).toHaveBeenCalledTimes(1);
 
-    // Static accessible name "Sound chimes" containing visible text "Chimes" (SC 2.5.3)
+    // Circular icon-only Sound chimes toggle with consistent aria-pressed
     const chimesBtn = screen.getByRole("button", { name: "Sound chimes" });
-    expect(chimesBtn).toHaveTextContent("Chimes");
     expect(chimesBtn).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(chimesBtn);
@@ -1089,7 +1091,6 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
         "aria-pressed",
         "false"
       );
-      expect(screen.getByRole("button", { name: "Sound chimes" })).toHaveTextContent("Chimes");
     });
 
     // Previous Step only appears after advancing past step 0

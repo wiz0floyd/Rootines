@@ -590,6 +590,7 @@ function RootinesAppContent() {
             onStateChange={handleTimerStateChange}
             onExitToHome={handleExitTimerToHome}
             onMinimizeToHome={handleMinimizeTimerToHome}
+            onSwitchChildSession={handleResumeLiveSession}
           />
         ) : view === "drawing" ? (
           <DrawingSpaceScreen
