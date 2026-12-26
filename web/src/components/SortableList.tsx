@@ -21,6 +21,8 @@ export interface SortableItemControls {
   isFirst: boolean;
   isLast: boolean;
   isDragging: boolean;
+  renderDragHandle: () => ReactNode;
+  renderMoveButtons: () => ReactNode;
   renderControls: () => ReactNode;
 }
 
@@ -31,6 +33,7 @@ export interface SortableListProps<T> {
   onReorder: (orderedKeys: string[]) => void;
   renderItem: (item: T, index: number, controls: SortableItemControls) => ReactNode;
   disabled?: boolean;
+  showMoveButtons?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -103,6 +106,7 @@ export function SortableList<T>({
   onReorder,
   renderItem,
   disabled = false,
+  showMoveButtons = false,
   ariaLabel,
   className
 }: SortableListProps<T>) {
@@ -295,7 +299,7 @@ export function SortableList<T>({
     setDragOffsetY(currentOffset);
   };
 
-  const handleMove = (index: number, delta: -1 | 1, label: string) => {
+  const handleMove = (index: number, delta: -1 | 1, label: string, refocusKey?: string) => {
     if (disabled) return;
     const keys = items.map(getKey);
     const targetIndex = index + delta;
@@ -303,6 +307,11 @@ export function SortableList<T>({
     const nextKeys = moveItem(keys, index, targetIndex);
     onReorder(nextKeys);
     setAnnouncement(`Moved ${label} to position ${targetIndex + 1} of ${keys.length}.`);
+    if (refocusKey && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        handleRefs.current.get(refocusKey)?.focus();
+      });
+    }
   };
 
   const showReorderControls = orderedItems.length >= 2;
@@ -327,11 +336,21 @@ export function SortableList<T>({
 
           const dragHandleProps: SortableItemControls["dragHandleProps"] = {
             type: "button",
-            className: "icon-button sortable-handle",
+            className: "sortable-handle",
             disabled: disabled || !showReorderControls,
             "aria-label": `Drag ${label} to reorder`,
             style: { touchAction: "none" },
             onPointerDown: (event) => handlePointerDown(key, label, index, event),
+            onKeyDown: (event) => {
+              if (disabled || !showReorderControls) return;
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                handleMove(index, -1, label, key);
+              } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                handleMove(index, 1, label, key);
+              }
+            },
             ref: (el) => {
               if (el) {
                 handleRefs.current.set(key, el);
@@ -357,6 +376,38 @@ export function SortableList<T>({
             onClick: () => handleMove(index, 1, label)
           };
 
+          const renderDragHandle = () =>
+            showReorderControls ? (
+              <button {...dragHandleProps}>
+                <svg
+                  viewBox="0 0 24 24"
+                  width="22"
+                  height="22"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <circle cx="9" cy="6" r="1.8" />
+                  <circle cx="15" cy="6" r="1.8" />
+                  <circle cx="9" cy="12" r="1.8" />
+                  <circle cx="15" cy="12" r="1.8" />
+                  <circle cx="9" cy="18" r="1.8" />
+                  <circle cx="15" cy="18" r="1.8" />
+                </svg>
+              </button>
+            ) : null;
+
+          const renderMoveButtons = () =>
+            showReorderControls && showMoveButtons ? (
+              <div className="sortable-move-group">
+                <button {...moveUpProps}>
+                  <span aria-hidden="true">↑</span>
+                </button>
+                <button {...moveDownProps}>
+                  <span aria-hidden="true">↓</span>
+                </button>
+              </div>
+            ) : null;
+
           const controls: SortableItemControls = {
             dragHandleProps,
             moveUpProps,
@@ -364,18 +415,13 @@ export function SortableList<T>({
             isFirst,
             isLast,
             isDragging,
+            renderDragHandle,
+            renderMoveButtons,
             renderControls: () =>
               showReorderControls ? (
                 <div className="sortable-controls">
-                  <button {...dragHandleProps}>
-                    <span aria-hidden="true">⠿</span>
-                  </button>
-                  <button {...moveUpProps}>
-                    <span aria-hidden="true">↑</span>
-                  </button>
-                  <button {...moveDownProps}>
-                    <span aria-hidden="true">↓</span>
-                  </button>
+                  {renderDragHandle()}
+                  {renderMoveButtons()}
                 </div>
               ) : null
           };

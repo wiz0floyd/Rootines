@@ -458,7 +458,8 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
       requireParentGate: true,
       chimesEnabled: true,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: "child_maya"
+      selectedChildId: "child_maya",
+      showReorderButtons: false
     });
 
     render(<App />);

@@ -15,7 +15,7 @@ const ITEMS: TestItem[] = [
 ];
 
 describe("SortableList", () => {
-  it("reorders items via Move Up and Move Down buttons with boundary disablement and accessible labels", () => {
+  it("hides Move Up and Move Down buttons by default and supports keyboard ArrowUp/ArrowDown on the drag grip", () => {
     const onReorder = vi.fn();
     render(
       <SortableList
@@ -23,6 +23,38 @@ describe("SortableList", () => {
         getKey={(item) => item.id}
         getLabel={(item) => item.title}
         onReorder={onReorder}
+        ariaLabel="Morning steps"
+        renderItem={(item, _idx, controls) => (
+          <div>
+            <span>{item.title}</span>
+            {controls.renderControls()}
+          </div>
+        )}
+      />
+    );
+
+    const handleA = screen.getByRole("button", { name: "Drag Potty to reorder" });
+    expect(handleA.classList.contains("sortable-handle")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Move Potty up" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move Potty down" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(handleA, { key: "ArrowDown" });
+    expect(onReorder).toHaveBeenCalledWith(["b", "a", "c"]);
+
+    const handleB = screen.getByRole("button", { name: "Drag Brush Teeth to reorder" });
+    fireEvent.keyDown(handleB, { key: "ArrowUp" });
+    expect(onReorder).toHaveBeenCalledWith(["b", "a", "c"]);
+  });
+
+  it("reorders items via Move Up and Move Down buttons when showMoveButtons is enabled", () => {
+    const onReorder = vi.fn();
+    render(
+      <SortableList
+        items={ITEMS}
+        getKey={(item) => item.id}
+        getLabel={(item) => item.title}
+        onReorder={onReorder}
+        showMoveButtons
         ariaLabel="Morning steps"
         renderItem={(item, _idx, controls) => (
           <div>
@@ -59,6 +91,7 @@ describe("SortableList", () => {
         getLabel={(item) => item.title}
         onReorder={vi.fn()}
         disabled
+        showMoveButtons
         renderItem={(item, _idx, controls) => (
           <div>
             <span>{item.title}</span>

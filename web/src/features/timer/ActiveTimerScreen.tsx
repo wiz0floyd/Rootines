@@ -1174,6 +1174,7 @@ export function ActiveTimerScreen({
         isOpen={isLiveEditOpen}
         timerState={timerState}
         customIcons={customIcons}
+        showMoveButtons={parentSettings.showReorderButtons}
         onClose={() => setIsLiveEditOpen(false)}
         onReorder={handleLiveReorder}
         onUpdateDuration={handleLiveUpdateDuration}

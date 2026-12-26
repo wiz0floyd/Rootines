@@ -863,6 +863,7 @@ export function RoutineEditorSheet({
               getKey={(seg) => seg.segmentId}
               getLabel={(seg) => seg.title.trim() || "Untitled step"}
               onReorder={handleReorderSegments}
+              showMoveButtons={parentSettings.showReorderButtons}
               ariaLabel="Routine steps"
               renderItem={(seg, idx, controls) => {
                 const stepLabel = seg.title.trim() || `Step ${idx + 1}`;

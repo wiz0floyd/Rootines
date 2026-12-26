@@ -24,6 +24,7 @@ interface MockStoreState {
     chimesEnabled: boolean;
     defaultReminderLeadMinutes: number;
     selectedChildId: string | null;
+    showReorderButtons: boolean;
   };
   liveSessions: Record<string, LiveRoutineSession>;
   serverClockOffsetMillis: number;
@@ -159,7 +160,8 @@ function TimerHarness({
       requireParentGate: true,
       chimesEnabled,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: initialChild.id
+      selectedChildId: initialChild.id,
+      showReorderButtons: false
     },
     liveSessions: {},
     serverClockOffsetMillis: 0
@@ -644,8 +646,11 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     const dialog = screen.getByRole("dialog", { name: /Edit Steps/i });
     expect(dialog).toBeInTheDocument();
 
-    // Reorder Put On Shoes up
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move Put On Shoes up" }));
+    // Move Up/Down buttons are hidden by default; reorder Put On Shoes up via drag grip keyboard ArrowUp
+    expect(within(dialog).queryByRole("button", { name: "Move Put On Shoes up" })).not.toBeInTheDocument();
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Drag Put On Shoes to reorder" }), {
+      key: "ArrowUp"
+    });
     expect(spies.publishLiveSession).toHaveBeenCalled();
 
     // Adjust Brush Teeth duration +1m

@@ -52,7 +52,8 @@ async function seedVault(options: SeedOptions = {}, customVault: IndexedDbVault 
       requireParentGate: true,
       chimesEnabled: true,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: options.selectedChildId
+      selectedChildId: options.selectedChildId,
+      showReorderButtons: false
     });
   }
 }
@@ -339,8 +340,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(await within(dailySection).findByText("Active now")).toBeInTheDocument();
   });
 
-  it("AC-P1HOME3 & #18: gates daily routine reorder controls behind a Reorder mode toggle and preserves one-time routines after daily routines", async () => {
-    const user = userEvent.setup();
+  it("AC-P1HOME3, AC-DR9 & AC-DR10: shows direct drag grips on daily routines without Reorder toggle, hides Move Up/Down buttons by default, and preserves one-time routines after daily routines", async () => {
     const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
     const bedtime = DefaultRoutines.bedtimeRoutine("local_household", "local_user");
     const oneTime = makeOneTimeRoutine();
@@ -358,17 +358,55 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       </StoreWrapper>
     );
 
-    const reorderToggle = await screen.findByRole("button", { name: /^Reorder$/i });
-    expect(reorderToggle).toHaveAttribute("aria-pressed", "false");
+    const dragMorning = await screen.findByRole("button", {
+      name: "Drag Morning Preschool to reorder"
+    });
+    expect(dragMorning).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Reorder$/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Move Morning Preschool down" })
     ).not.toBeInTheDocument();
 
-    await user.click(reorderToggle);
-    const doneReorderingBtn = screen.getByRole("button", { name: /^Done Reordering$/i });
-    expect(doneReorderingBtn).toHaveAttribute("aria-pressed", "true");
+    // Keyboard ArrowDown on the grip reorders immediately without extra buttons
+    fireEvent.keyDown(dragMorning, { key: "ArrowDown" });
 
-    const moveDownMorning = screen.getByRole("button", {
+    await waitFor(async () => {
+      const saved = await vault.loadVaultSnapshot();
+      expect(saved?.routines.map((r) => r.id)).toEqual([
+        "default_bedtime_routine",
+        "default_morning_preschool",
+        "onetime_zoo"
+      ]);
+    });
+  });
+
+  it("AC-DR10: reveals explicit Move Up/Down buttons on Home when ParentSettings.showReorderButtons is enabled", async () => {
+    const user = userEvent.setup();
+    const morning = DefaultRoutines.morningPreschool("local_household", "local_user");
+    const bedtime = DefaultRoutines.bedtimeRoutine("local_household", "local_user");
+    const oneTime = makeOneTimeRoutine();
+
+    await seedVault({ routines: [morning, bedtime, oneTime] });
+    await vault.saveParentSettings({
+      requireParentGate: true,
+      chimesEnabled: true,
+      defaultReminderLeadMinutes: 10,
+      selectedChildId: null,
+      showReorderButtons: true
+    });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    const moveDownMorning = await screen.findByRole("button", {
       name: "Move Morning Preschool down"
     });
     await user.click(moveDownMorning);
@@ -381,15 +419,6 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
         "onetime_zoo"
       ]);
     });
-
-    await user.click(doneReorderingBtn);
-    expect(screen.getByRole("button", { name: /^Reorder$/i })).toHaveAttribute(
-      "aria-pressed",
-      "false"
-    );
-    expect(
-      screen.queryByRole("button", { name: "Move Morning Preschool down" })
-    ).not.toBeInTheDocument();
   });
 
   it("AC-P1HOME4 & AC-P1HOME5: creates a routine with Target Finish Time, Weekdays preset, full-day aria-labels, reminder preview, and counted flexible step", async () => {
@@ -708,7 +737,8 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       requireParentGate: true,
       chimesEnabled: false,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: null
+      selectedChildId: null,
+      showReorderButtons: false
     });
 
     render(
@@ -978,8 +1008,11 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(screen.getByRole("button", { name: /One-Time/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Duplicate Morning Preschool/i })).toBeInTheDocument();
 
-    // Reorder toggle is hidden when there is only 1 daily routine
+    // Drag grip is hidden when there is only 1 daily routine (and no Reorder toggle exists)
     expect(screen.queryByRole("button", { name: /^Reorder$/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Drag Morning Preschool to reorder/i })
+    ).not.toBeInTheDocument();
   });
 
   it("Loop 2 parity: supports inline ChildProfileSheet, OneTimeStarterSheet templates, and card Duplicate", async () => {

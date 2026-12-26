@@ -1384,6 +1384,17 @@ export function ParentsCornerScreen({
               });
             }}
           />
+
+          <AccessibleSwitchRow
+            title="Show Move Up / Down Buttons"
+            description="Show single-tap up and down buttons alongside drag handles for accessibility."
+            checked={parentSettings.showReorderButtons}
+            onToggle={() => {
+              void store.updateParentSettings({
+                showReorderButtons: !parentSettings.showReorderButtons
+              });
+            }}
+          />
         </div>
 
         <div className="parents-action-row">

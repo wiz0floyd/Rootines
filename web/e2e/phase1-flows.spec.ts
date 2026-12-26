@@ -178,13 +178,22 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     // Schedule summary pill appears on Home
     await expect(page.getByText("By 8:00 AM · Weekdays")).toBeVisible();
 
-    // Toggle Reorder mode (#18) and reorder Daily Routines using Move Down button on Morning Preschool
-    await page.getByRole("button", { name: /^reorder$/i }).click();
+    // Direct drag-and-drop on Home (no Reorder mode toggle, no default Move Up/Down clutter)
+    await expect(page.getByRole("button", { name: /^reorder$/i })).toHaveCount(0);
     const dailyList = page.getByRole("list", { name: "Daily Routines" });
-    await dailyList.getByRole("button", { name: "Move Morning Preschool down" }).click();
+    await expect(
+      dailyList.getByRole("button", { name: "Move Morning Preschool down" })
+    ).toHaveCount(0);
 
-    const afterButtonOrder = ["Bedtime Routine", "Morning Preschool", "Weekday School Prep"];
-    await expect(dailyList.locator("h3")).toHaveText(afterButtonOrder);
+    // Keyboard ArrowDown on the top-right grip reorders immediately
+    const morningGrip = dailyList.getByRole("button", {
+      name: "Drag Morning Preschool to reorder"
+    });
+    await morningGrip.focus();
+    await page.keyboard.press("ArrowDown");
+
+    const afterKeyboardOrder = ["Bedtime Routine", "Morning Preschool", "Weekday School Prep"];
+    await expect(dailyList.locator("h3")).toHaveText(afterKeyboardOrder);
 
     // Real browser pointer drag-to-reorder: drag Bedtime Routine below Morning Preschool
     const dragHandle = dailyList.getByRole("button", { name: "Drag Bedtime Routine to reorder" });
@@ -192,6 +201,8 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     const secondCardBox = await dailyList.locator("li.sortable-item").nth(1).boundingBox();
     expect(handleBox).not.toBeNull();
     expect(secondCardBox).not.toBeNull();
+    expect(handleBox!.width).toBeGreaterThanOrEqual(48);
+    expect(handleBox!.height).toBeGreaterThanOrEqual(48);
     const startX = handleBox!.x + handleBox!.width / 2;
     const startY = handleBox!.y + handleBox!.height / 2;
     const dropY = secondCardBox!.y + secondCardBox!.height * 0.7;

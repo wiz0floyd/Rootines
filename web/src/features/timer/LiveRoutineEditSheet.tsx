@@ -29,6 +29,7 @@ export interface LiveRoutineEditSheetProps {
   onToggleFlexible?: (segmentId: string) => void;
   onToggleSkip?: (segmentId: string) => void;
   onRemoveStep?: (segmentId: string) => void;
+  showMoveButtons?: boolean;
 }
 
 function createQuickSegmentId(): string {
@@ -51,7 +52,8 @@ export function LiveRoutineEditSheet({
   onAddStep,
   onToggleFlexible,
   onToggleSkip,
-  onRemoveStep
+  onRemoveStep,
+  showMoveButtons = false
 }: LiveRoutineEditSheetProps) {
   const titleInputId = useId();
   const titleErrorId = useId();
@@ -275,6 +277,7 @@ export function LiveRoutineEditSheet({
         getKey={(seg) => seg.segmentId}
         getLabel={(seg) => seg.title}
         onReorder={onReorder}
+        showMoveButtons={showMoveButtons}
         ariaLabel="Routine steps order"
         renderItem={(seg, index, controls) => {
           const isCurrent =

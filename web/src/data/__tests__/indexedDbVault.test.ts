@@ -93,14 +93,16 @@ describe("IndexedDbVault", () => {
       requireParentGate: true,
       chimesEnabled: true,
       defaultReminderLeadMinutes: 10,
-      selectedChildId: null
+      selectedChildId: null,
+      showReorderButtons: false
     });
 
     const updated = {
       requireParentGate: false,
       chimesEnabled: false,
       defaultReminderLeadMinutes: 15,
-      selectedChildId: "child_abc"
+      selectedChildId: "child_abc",
+      showReorderButtons: true
     };
     await vault.saveParentSettings(updated);
     expect(await vault.loadParentSettings()).toEqual(updated);

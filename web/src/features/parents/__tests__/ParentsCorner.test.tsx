@@ -1048,5 +1048,26 @@ describe("ParentsCornerScreen", () => {
     expect(iconsInput).toHaveAttribute("aria-hidden", "true");
     expect(iconsInput).toHaveAttribute("tabindex", "-1");
   });
+
+  it("AC-DR10: toggles Show Move Up / Down Buttons accessibility flag (default false) and persists in ParentSettings", async () => {
+    const user = userEvent.setup();
+    const vaultInstance = new IndexedDbVault("parents_reorder_flag_test");
+    await vaultInstance.markInitialized();
+
+    renderParentsCorner({ vaultInstance });
+
+    const toggle = await screen.findByRole("switch", {
+      name: /Show Move Up \/ Down Buttons/i
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await waitFor(async () => {
+      const settings = await vaultInstance.loadParentSettings();
+      expect(settings.showReorderButtons).toBe(true);
+    });
+  });
 });
 

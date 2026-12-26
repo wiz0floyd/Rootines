@@ -25,13 +25,15 @@ export interface ParentSettings {
   chimesEnabled: boolean;
   defaultReminderLeadMinutes: number;
   selectedChildId: string | null;
+  showReorderButtons: boolean;
 }
 
 export const DEFAULT_PARENT_SETTINGS: ParentSettings = {
   requireParentGate: true,
   chimesEnabled: true,
   defaultReminderLeadMinutes: 10,
-  selectedChildId: null
+  selectedChildId: null,
+  showReorderButtons: false
 };
 
 export interface SerializedCloudVaultSnapshot {
@@ -118,7 +120,11 @@ function normalizeParentSettings(raw: unknown): ParentSettings {
     selectedChildId:
       typeof obj.selectedChildId === "string" && obj.selectedChildId.trim().length > 0
         ? obj.selectedChildId
-        : null
+        : null,
+    showReorderButtons:
+      typeof obj.showReorderButtons === "boolean"
+        ? obj.showReorderButtons
+        : DEFAULT_PARENT_SETTINGS.showReorderButtons
   };
 }
 

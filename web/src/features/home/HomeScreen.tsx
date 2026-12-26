@@ -10,7 +10,7 @@ import {
 } from "@rootines/domain";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
-import { SortableList } from "../../components/SortableList";
+import { SortableList, type SortableItemControls } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
 import { ChildProfileSheet } from "./ChildProfileSheet";
@@ -136,6 +136,7 @@ export function HomeScreen({
     routines,
     customIcons,
     liveSessions,
+    parentSettings,
     syncStatus,
     updateParentSettings,
     reorderRoutines,
@@ -146,7 +147,6 @@ export function HomeScreen({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
   const [routinePendingStart, setRoutinePendingStart] = useState<Routine | null>(null);
-  const [isReorderingDaily, setIsReorderingDaily] = useState(false);
   const [childSheetOpen, setChildSheetOpen] = useState(false);
   const [editingChild, setEditingChild] = useState<ChildProfile | null>(null);
   const [oneTimeStarterOpen, setOneTimeStarterOpen] = useState(false);
@@ -195,7 +195,6 @@ export function HomeScreen({
   );
 
   const syncPill = getSyncPillInfo(syncStatus.state);
-  const showReorderControls = isReorderingDaily && dailyRoutines.length > 1;
 
   const handleOpenNewRoutine = () => {
     setEditingRoutine(null);
@@ -243,7 +242,7 @@ export function HomeScreen({
 
   const renderRoutineCard = (
     routine: Routine,
-    reorderControls?: { renderControls: () => React.ReactNode }
+    reorderControls?: SortableItemControls
   ) => {
     const scheduleSummary = RoutineReminderCalculator.formatScheduleSummary(routine);
     const activeSession = findActiveSession(routine, liveSessions, activeChild?.id);
@@ -306,8 +305,14 @@ export function HomeScreen({
               </p>
             </div>
           </div>
-          {reorderControls ? reorderControls.renderControls() : null}
+          {reorderControls ? reorderControls.renderDragHandle() : null}
         </div>
+
+        {reorderControls && parentSettings.showReorderButtons ? (
+          <div className="home-routine-move-row">
+            {reorderControls.renderMoveButtons()}
+          </div>
+        ) : null}
 
         {(routine.oneTime || flexCount > 0 || scheduleSummary || active || assignedNames.length > 0) && (
           <div className="home-routine-badges">
@@ -634,16 +639,6 @@ export function HomeScreen({
             </span>
           </div>
           <div className="home-section-actions">
-            {dailyRoutines.length > 1 && (
-              <button
-                type="button"
-                className="secondary-button"
-                aria-pressed={showReorderControls}
-                onClick={() => setIsReorderingDaily((prev) => !prev)}
-              >
-                {showReorderControls ? "Done Reordering" : "Reorder"}
-              </button>
-            )}
             <button
               type="button"
               className="secondary-button home-onetime-cta"
@@ -682,10 +677,10 @@ export function HomeScreen({
             getKey={(routine) => routine.id}
             getLabel={(routine) => routine.title}
             onReorder={handleReorderDaily}
-            disabled={!showReorderControls}
+            showMoveButtons={parentSettings.showReorderButtons}
             ariaLabel="Daily Routines"
             renderItem={(routine, _index, controls) =>
-              renderRoutineCard(routine, showReorderControls ? controls : undefined)
+              renderRoutineCard(routine, dailyRoutines.length > 1 ? controls : undefined)
             }
           />
         )}
