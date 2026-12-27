@@ -418,10 +418,15 @@ BEGIN
   END;
   ASSERT v_failed, 'Outsider MUST NOT insert push_subscriptions for another household';
 
-  -- reminder_deliveries MUST NOT be readable by authenticated users
+  -- reminder_deliveries MUST NOT be readable by authenticated users (REVOKE ALL defense-in-depth)
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
-  SELECT count(*) INTO v_count FROM public.reminder_deliveries;
-  ASSERT v_count = 0, 'Authenticated users must not see reminder_deliveries rows';
+  v_failed := false;
+  BEGIN
+    PERFORM count(*) FROM public.reminder_deliveries;
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Authenticated users must be denied access to reminder_deliveries';
 
   -- get_due_start_reminders privilege check: revoked from PUBLIC, anon, authenticated
   ASSERT NOT has_function_privilege('public', 'public.get_due_start_reminders(timestamptz)', 'EXECUTE'),
