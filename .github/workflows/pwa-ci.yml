@@ -70,9 +70,9 @@ jobs:
         run: bash scripts/run-db-tests.sh
 
   deploy-pages:
-    name: Deploy Phase 1 PWA to GitHub Pages
+    name: Deploy PWA to GitHub Pages (rootines.wiz0floyd.do)
     needs: [pwa-verify, supabase-db-invariants]
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/phase1/integration') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -90,9 +90,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Phase 1 PWA for GitHub Pages
+      - name: Build PWA for custom domain (rootines.wiz0floyd.do)
         env:
-          VITE_BASE_PATH: /Rootines/
+          VITE_BASE_PATH: /
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
         run: pnpm build
@@ -127,9 +127,10 @@ jobs:
           shopt -u dotglob nullglob
 
           cp -a "${GITHUB_WORKSPACE}/web/dist/." "${DEPLOY_DIR}/"
+          printf 'rootines.wiz0floyd.do\n' > "${DEPLOY_DIR}/CNAME"
           touch "${DEPLOY_DIR}/.nojekyll"
 
-          for required in index.html manifest.webmanifest sw.js spike-s1/index.html; do
+          for required in index.html manifest.webmanifest sw.js CNAME spike-s1/index.html; do
             if [ ! -f "${required}" ]; then
               echo "Missing required deployed artifact: ${required}" >&2
               exit 1
@@ -140,7 +141,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if [ -n "$(git status --porcelain)" ]; then
-            git commit -m "chore(pages): deploy Phase 1 PWA from ${SOURCE_SHA:0:7}"
+            git commit -m "chore(pages): deploy PWA to rootines.wiz0floyd.do from ${SOURCE_SHA:0:7}"
             git push origin HEAD:gh-pages
           else
             echo "No changes to deploy to gh-pages."

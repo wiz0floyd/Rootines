@@ -2,13 +2,13 @@
 
 > **Session entrypoint:** Read this file first at the start of every session. Keep it compact (`<= 100` lines); detailed backlog, bug reports, and feature drafts live in [GitHub Issues](https://github.com/wiz0floyd/Rootines/issues), [Milestones](https://github.com/wiz0floyd/Rootines/milestones), and [Discussions](https://github.com/wiz0floyd/Rootines/discussions).
 
-- **Current Phase:** `Phase 1: PWA + Supabase MVP` ([Milestone #2](https://github.com/wiz0floyd/Rootines/milestone/2)) — *parallel non-blocking iOS Spike S1 (#4) still open*
-- **Android App on `main`:** Treated as a **validated POC** proving a 4-year-old uses Rootines to stay on task (frozen as behavioral reference; do not invest in dual-codebase Android-only rewrites).
+- **Current Phase:** `Phase 1 Complete` (Milestones `#1` & `#2` closed) → **Next:** `v1.1: Web Push & Post-MVP` ([Milestone #3](https://github.com/wiz0floyd/Rootines/milestone/3))
+- **Android App (`app/`):** Treated as a **validated POC** proving a 4-year-old uses Rootines to stay on task (frozen as behavioral reference; do not invest in dual-codebase Android-only rewrites).
 - **Active Branches:**
-  - `main` — Frozen Android POC + living specs (`docs/features/`) + project tracker (`docs/STATUS.md`) *(untouched until Phase 1 migration cutover)*
-  - `phase1/integration` — **Default branch & active Phase 1 migration integration branch** (pnpm monorepo `packages/domain`, `web/`, `supabase/`, WCAG 2.1 AA 4-theme PWA shell, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`)
+  - `main` — **Default branch & production PWA + Supabase MVP** (`packages/domain`, `web/`, `supabase/`, living specs in `docs/features/`, WCAG 2.1 AA 4-theme PWA, Playwright + `axe-core` E2E, PostgreSQL 16 invariants, and `pwa-ci.yml`; frozen Android POC preserved in `app/`)
+  - `phase1/integration` — Phase 1 integration branch (merged fast-forward into `main` on 2026-12-27)
   - `spike/phase0-pwa-supabase` — Phase 0 spikes (`spikes/phase0-safari-pwa/`, `spikes/phase0-supabase-schema/`)
-  - `gh-pages` — Live HTTPS deployment of Phase 1 PWA dev site (https://wiz0floyd.github.io/Rootines/, auto-deployed from `phase1/integration` via `pwa-ci.yml`); Spike S1 preserved at https://wiz0floyd.github.io/Rootines/spike-s1/
+  - `gh-pages` — Live HTTPS deployment of the PWA at `https://rootines.wiz0floyd.do/` (auto-deployed from `main` via `pwa-ci.yml` with `CNAME` and `VITE_BASE_PATH=/`); Spike S1 preserved at `/spike-s1/`
 
 ---
 
@@ -25,22 +25,23 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 
 ---
 
-## Active Work & Waiting Items
+## Active Work & Next Milestone
 
-### Waiting on Human (Parallel / Non-Blocking)
-- [ ] **#4** — Run Spike S1 (https://wiz0floyd.github.io/Rootines/spike-s1/) on physical **iPhone / iPad Safari** (after **Share → Add to Home Screen**) and comment with the Card 6 JSON report.
+### Phase 0 & Phase 1 Completed (`#4`, `#5`, `#6` closed / Milestones `#1` & `#2` closed)
+- [x] **#4** — Physical iOS / cross-device PWA user testing & verification passed
+- [x] **#5** — Production PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), WCAG 2.1 AA 4-theme UI, offline-first IndexedDB + Supabase sync, and CI (`pwa-ci.yml`)
+- [x] **#6** — Android `RoutineBackupCodec` v3 JSON import/export with RFC 4122 UUID remapping
+- [x] Cut over `phase1/integration` into `main`, switched GitHub default branch to `main`, and configured `rootines.wiz0floyd.do` custom domain (`CNAME`, `VITE_BASE_PATH=/`, Supabase redirect URLs)
 
-### Active Phase 1 Work (#5, #6 / Milestone #2 → `phase1/integration`)
-- [x] Scaffold clean PWA + Supabase monorepo (`packages/domain`, `web/`, `supabase/`), living spec (`docs/features/pwa-phase1-scaffold.md`), and CI (`pwa-ci.yml`) on `phase1/integration`
-- [x] Port offline-first `IndexedDB` Local Vault + `NonDestructiveSyncMerger` + Supabase client adapter + Phase 1 SQL migration (`20261224000002`)
-- [x] Build Home + Growing Tree + Routine Editor, Active Foreground Timer, Drawing Space (vector-state + `ResizeObserver`), and Parents Corner
-- [x] Implement Android `RoutineBackupCodec` v3 JSON import/export with RFC 4122 UUID remapping (**#6** ready for review)
-- [x] Complete `main` vs. PWA parity audit & P0–P2 remediation (`20261224000004`, 101-icon interop, WCAG artwork contrast, sync/backup/timer/canvas hardening, and Android parity polish)
+### Up Next (`v1.1: Web Push & Post-MVP` — Milestone `#3`)
+- [ ] **#22** — Brand Google OAuth consent screen with Rootines name, logo, and custom domain (post-beta)
+- [ ] Server-sent Web Push start-time reminders (Supabase `pg_cron` + Edge Functions)
 
 ---
 
 ## Recent Checkpoints
 
+- **2026-12-27** — **Phase 1 Cutover & Closeout** (Closes `#4`, `#5`, `#6`; Milestones `#1` & `#2` closed): cut over `phase1/integration` into `main`, switched GitHub default branch to `main`, configured GitHub Pages custom domain `rootines.wiz0floyd.do` (`CNAME` + `VITE_BASE_PATH=/` in `pwa-ci.yml`, `https://rootines.wiz0floyd.do/**` in `supabase/config.toml`), and verified `pnpm typecheck && pnpm test && pnpm build`.
 - **2026-12-27** — Added **Option A Full-Screen Zoomable Growing Tree Viewer** (**#24**, `AC-P1HOME7`): split the Home Growing Tree hero into two clean sibling buttons (1-tap tree portrait → `TreeFullScreenModal`, progress summary → `TreeGardenProgressSheet`, zero extra Home height) plus a **Full Screen** entry inside `TreeGardenProgressSheet`. Features full-width tree artwork with twinkling canopy stars, WCAG 2.5.1 `>= 48×48px` `−` / `100%` / `+` zoom buttons (`100%`–`250%`) alongside pinch-to-zoom, double-tap toggle, drag-to-pan, Escape/Tab focus trap, and **Tree Details** transition. Verified `tsc --noEmit`, `296/296` Vitest (`59` domain + `237` web), `78/78` Playwright + `axe-core` WCAG 2.1 AA E2E across all 4 themes & `200%` text scale, and production PWA build.
 - **2026-12-27** — Fixed **iPhone Safari / Home Screen PWA chimes** (**#23**, `AC-P1TIM3`): set `navigator.audioSession.type = "playback"` (so chimes stay audible when the iPhone ringer switch is silent), handle Apple-specific `"interrupted"` `AudioContext` state alongside `"suspended"`, start already-running cues synchronously inside tap handlers, replace one-shot `pointerdown` with persistent `touchend`/`click`/`keydown`/`pointerdown` unlock listeners, and add an in-memory 16-bit mono WAV `HTMLAudioElement` fallback when Web Audio stays interrupted. Verified `tsc --noEmit`, `295/295` Vitest (`59` domain + `236` web), `77/77` Playwright + `axe-core` WCAG 2.1 AA E2E across all 4 themes & `200%` text scale, and production PWA build.
 - **2026-12-26** — Added **Option A Task List Timing Quick Edits** (`AC-P1HOME6`) to Routine Editor step cards: `48×48` hand-drawn `−1m` (tangerine) and `+1m` (mint) crayon buttons on regular steps (`1–60 min`) and `−1` / `+1` item-count buttons on counted-flex steps (`2–12` items), mirroring Duplicate & Remove on a single row at `360px` (`216px / 244px`) with live step, `Total: ...`, and `"Start by ..."` updates and SC 2.5.3 `.visually-hidden` labels. Verified `tsc --noEmit`, `291/291` Vitest (`59` domain + `232` web), `77/77` Playwright + `axe-core` WCAG 2.1 AA E2E across all 4 themes & `200%` text scale, and production PWA build.

@@ -8,8 +8,8 @@ Rootines is a storybook-inspired visual routine timer for families — growing f
 
 ## Quick Start
 
-### Phase 1 Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
-- Active default branch during Phase 1: **`phase1/integration`** (`main` holds the frozen Android POC until cutover).
+### Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
+- Active default branch: **`main`** (Phase 1 MVP cut over to `main`, deployed to `https://rootines.wiz0floyd.do`).
 - Node.js 22+ & `pnpm` 10+
 - Docker (for PostgreSQL 16 SQL invariant tests and local `supabase start`)
 
