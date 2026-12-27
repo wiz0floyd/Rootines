@@ -666,6 +666,12 @@ select:focus-visible,
   box-shadow: none;
 }
 
+.growing-tree--fullscreen {
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+}
+
 .growing-tree-artwork {
   position: absolute;
   inset: 0;

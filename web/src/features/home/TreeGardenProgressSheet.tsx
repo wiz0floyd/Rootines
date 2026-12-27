@@ -11,6 +11,7 @@ export interface TreeGardenProgressSheetProps {
   isChristmas: boolean;
   onClose: () => void;
   onOpenParentsCorner: () => void;
+  onOpenFullScreen?: () => void;
 }
 
 /**
@@ -23,7 +24,8 @@ export function TreeGardenProgressSheet({
   routines = [],
   isChristmas,
   onClose,
-  onOpenParentsCorner
+  onOpenParentsCorner,
+  onOpenFullScreen
 }: TreeGardenProgressSheetProps) {
   const treeState = TreeGrowthEngine.evaluate(child.onTimeCompletions, child.totalCompletions);
   const currentStageIndex = TREE_STAGES.findIndex((stage) => stage.id === treeState.stage.id);
@@ -73,13 +75,33 @@ export function TreeGardenProgressSheet({
       }
     >
       <div className="tree-sheet-hero">
-        <GrowingTreeIllustration
-          onTimeCompletions={child.onTimeCompletions}
-          totalCompletions={child.totalCompletions}
-          isChristmas={isChristmas}
-          size={110}
-          showStarBadge={false}
-        />
+        {onOpenFullScreen ? (
+          <button
+            type="button"
+            className="home-tree-hero-portrait"
+            aria-label={`Zoom in on ${child.name}'s Growing Tree`}
+            onClick={onOpenFullScreen}
+          >
+            <GrowingTreeIllustration
+              onTimeCompletions={child.onTimeCompletions}
+              totalCompletions={child.totalCompletions}
+              isChristmas={isChristmas}
+              size={110}
+              showStarBadge={false}
+            />
+            <span className="home-tree-expand-badge" aria-hidden="true">
+              ⤢
+            </span>
+          </button>
+        ) : (
+          <GrowingTreeIllustration
+            onTimeCompletions={child.onTimeCompletions}
+            totalCompletions={child.totalCompletions}
+            isChristmas={isChristmas}
+            size={110}
+            showStarBadge={false}
+          />
+        )}
         <div className="tree-sheet-hero-body">
           <h3 className="home-tree-hero-title">{treeState.stage.title}</h3>
           <p className="tree-sheet-stats">
@@ -91,6 +113,16 @@ export function TreeGardenProgressSheet({
               ? `${treeState.remainingToNextStage} more ★ to reach ${nextStage.title}`
               : "Top tree stage reached!"}
           </p>
+          {onOpenFullScreen && (
+            <button
+              type="button"
+              className="secondary-button tree-sheet-fullscreen-btn"
+              onClick={onOpenFullScreen}
+            >
+              <span aria-hidden="true">⤢</span>
+              <span>Full Screen</span>
+            </button>
+          )}
         </div>
       </div>
 

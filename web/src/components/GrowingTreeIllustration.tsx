@@ -11,7 +11,7 @@ export interface GrowingTreeIllustrationProps {
   onTimeCompletions: number;
   totalCompletions?: number;
   isChristmas?: boolean;
-  size?: number | "hero" | "thumb";
+  size?: number | "hero" | "thumb" | "fullscreen";
   label?: string;
   showStarBadge?: boolean;
 }
@@ -207,7 +207,9 @@ export function GrowingTreeIllustration({
       ? "growing-tree--hero"
       : size === "thumb"
         ? "growing-tree--thumb"
-        : "";
+        : size === "fullscreen"
+          ? "growing-tree--fullscreen"
+          : "";
   const isThumb = size === "thumb" || (typeof size === "number" && size < 110);
 
   const starWord = state.totalOnTimeCompletions === 1 ? "star" : "stars";

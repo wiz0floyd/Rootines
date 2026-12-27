@@ -22,6 +22,7 @@ import {
 } from "./OneTimeStarterSheet";
 import { RoutineEditorSheet } from "./RoutineEditorSheet";
 import { StartDeadlinePromptSheet } from "./StartDeadlinePromptSheet";
+import { TreeFullScreenModal } from "./TreeFullScreenModal";
 import { TreeGardenProgressSheet } from "./TreeGardenProgressSheet";
 import "../../components/shared.css";
 import "./home.css";
@@ -145,6 +146,7 @@ export function HomeScreen({
   } = useRoutineStore();
 
   const [progressSheetOpen, setProgressSheetOpen] = useState(false);
+  const [fullScreenTreeOpen, setFullScreenTreeOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
   const [routinePendingStart, setRoutinePendingStart] = useState<Routine | null>(null);
@@ -550,19 +552,34 @@ export function HomeScreen({
       )}
 
       {activeChild && (
-        <button
-          type="button"
+        <div
           className={`home-tree-hero ${isChristmas ? "home-tree-hero--christmas" : ""}`.trim()}
-          onClick={() => setProgressSheetOpen(true)}
         >
-          <GrowingTreeIllustration
-            onTimeCompletions={activeChild.onTimeCompletions}
-            totalCompletions={activeChild.totalCompletions}
-            isChristmas={isChristmas}
-            size={104}
-            showStarBadge={false}
-          />
-          <span className="home-tree-hero-body">
+          <button
+            type="button"
+            className="home-tree-hero-portrait"
+            data-testid="home-tree-zoom-button"
+            aria-label={`Zoom in on ${activeChild.name}'s Growing Tree`}
+            onClick={() => setFullScreenTreeOpen(true)}
+          >
+            <GrowingTreeIllustration
+              onTimeCompletions={activeChild.onTimeCompletions}
+              totalCompletions={activeChild.totalCompletions}
+              isChristmas={isChristmas}
+              size={104}
+              showStarBadge={false}
+            />
+            <span className="home-tree-expand-badge" aria-hidden="true">
+              ⤢
+            </span>
+          </button>
+          <button
+            type="button"
+            className="home-tree-hero-body"
+            data-testid="home-tree-progress-button"
+            data-crayon-tap-size="big"
+            onClick={() => setProgressSheetOpen(true)}
+          >
             <span className="home-tree-star-pill">
               <span aria-hidden="true">★</span>
               <span>
@@ -588,8 +605,8 @@ export function HomeScreen({
               />
             </span>
             <span className="visually-hidden">Tap to view progress and parent tools</span>
-          </span>
-        </button>
+          </button>
+        </div>
       )}
 
       {/* Android-parity Drawing Space card directly below Growing Tree and above Daily Routines */}
@@ -739,17 +756,33 @@ export function HomeScreen({
       )}
 
       {activeChild && (
-        <TreeGardenProgressSheet
-          isOpen={progressSheetOpen}
-          child={activeChild}
-          routines={routines}
-          isChristmas={isChristmas}
-          onClose={() => setProgressSheetOpen(false)}
-          onOpenParentsCorner={() => {
-            setProgressSheetOpen(false);
-            onOpenParentsCorner();
-          }}
-        />
+        <>
+          <TreeGardenProgressSheet
+            isOpen={progressSheetOpen}
+            child={activeChild}
+            routines={routines}
+            isChristmas={isChristmas}
+            onClose={() => setProgressSheetOpen(false)}
+            onOpenParentsCorner={() => {
+              setProgressSheetOpen(false);
+              onOpenParentsCorner();
+            }}
+            onOpenFullScreen={() => {
+              setProgressSheetOpen(false);
+              setFullScreenTreeOpen(true);
+            }}
+          />
+          <TreeFullScreenModal
+            isOpen={fullScreenTreeOpen}
+            child={activeChild}
+            isChristmas={isChristmas}
+            onClose={() => setFullScreenTreeOpen(false)}
+            onOpenDetails={() => {
+              setFullScreenTreeOpen(false);
+              setProgressSheetOpen(true);
+            }}
+          />
+        </>
       )}
 
       <ChildProfileSheet

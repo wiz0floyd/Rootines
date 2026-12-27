@@ -1388,5 +1388,81 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
       expect(updated?.segments[2]?.durationSeconds).toBe(15 * 60);
     });
   });
+
+  it("AC-P1HOME7: opens Full-Screen Zoomable Growing Tree from Home portrait and Tree Progress Sheet, steps zoom 100%-250%, and switches to Tree Details", async () => {
+    const user = userEvent.setup();
+    const child: ChildProfile = {
+      ...createDefaultChild("local_household"),
+      name: "Leo",
+      onTimeCompletions: 14,
+      totalCompletions: 15
+    };
+    await seedVault({ children: [child] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    // 1-tap from Home tree portrait opens full-screen viewer directly
+    const zoomTrigger = await screen.findByTestId("home-tree-zoom-button");
+    await user.click(zoomTrigger);
+
+    const viewer = await screen.findByTestId("tree-fullscreen-viewer");
+    expect(viewer).toHaveAttribute("role", "dialog");
+    expect(viewer).toHaveAttribute("aria-modal", "true");
+    expect(within(viewer).getByText("Leo's Growing Tree")).toBeInTheDocument();
+    expect(within(viewer).getByText("Blooming Tree")).toBeInTheDocument();
+
+    const zoomOutBtn = within(viewer).getByRole("button", { name: "Zoom out" });
+    const zoomResetBtn = within(viewer).getByTestId("tree-zoom-reset-button");
+    const zoomInBtn = within(viewer).getByRole("button", { name: "Zoom in" });
+
+    expect(zoomOutBtn).toBeDisabled();
+    expect(zoomResetBtn).toHaveTextContent("100%");
+    expect(zoomInBtn).toBeEnabled();
+
+    await user.click(zoomInBtn);
+    expect(zoomResetBtn).toHaveTextContent("150%");
+    expect(zoomOutBtn).toBeEnabled();
+
+    await user.click(zoomInBtn);
+    expect(zoomResetBtn).toHaveTextContent("200%");
+
+    await user.click(zoomInBtn);
+    expect(zoomResetBtn).toHaveTextContent("250%");
+    expect(zoomInBtn).toBeDisabled();
+
+    // Reset back to 100%
+    await user.click(zoomResetBtn);
+    expect(zoomResetBtn).toHaveTextContent("100%");
+    expect(zoomOutBtn).toBeDisabled();
+
+    // Switch cleanly from Full-Screen Tree -> Tree Progress Sheet via Tree Details
+    await user.click(within(viewer).getByRole("button", { name: /Tree Details/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tree-fullscreen-viewer")).not.toBeInTheDocument();
+    });
+    const progressSheet = await screen.findByTestId("tree-garden-progress-sheet");
+
+    // Re-open Full-Screen Tree from inside Tree Progress Sheet
+    await user.click(within(progressSheet).getByRole("button", { name: /Full Screen/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tree-garden-progress-sheet")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByTestId("tree-fullscreen-viewer")).toBeInTheDocument();
+
+    // Escape closes full-screen viewer
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByTestId("tree-fullscreen-viewer")).not.toBeInTheDocument();
+    });
+  });
 });
 

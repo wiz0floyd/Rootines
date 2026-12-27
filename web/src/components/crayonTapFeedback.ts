@@ -33,7 +33,13 @@ export function installCrayonTapFeedback(root: Document = document): () => void 
   };
 
   const trigger = (el: HTMLElement) => {
-    const size = el.getBoundingClientRect().width > CRAYON_TAP_BIG_WIDTH_PX ? "big" : "small";
+    const explicitSize = el.getAttribute("data-crayon-tap-size");
+    const size =
+      explicitSize === "big" || explicitSize === "small"
+        ? explicitSize
+        : el.getBoundingClientRect().width > CRAYON_TAP_BIG_WIDTH_PX
+          ? "big"
+          : "small";
     if (el.hasAttribute("data-crayon-tap")) {
       // Restart the animation on rapid repeat taps.
       el.removeAttribute("data-crayon-tap");

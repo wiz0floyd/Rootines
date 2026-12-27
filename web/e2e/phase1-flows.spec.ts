@@ -1182,4 +1182,47 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
     await assertWcagAndTargets(page, "Routine Editor timing quick edits 360x800 @ 200% scale");
   });
+
+  test("AC-P1HOME7: Full-Screen Zoomable Growing Tree opens in 1 tap from Home portrait, zooms 100%-250%, transitions to Tree Details, and passes WCAG 2.1 AA at 360x800 & 200% scale", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    // 1-tap from Home tree portrait
+    const zoomButton = page.getByTestId("home-tree-zoom-button");
+    await expect(zoomButton).toBeVisible();
+    await zoomButton.click();
+
+    const viewer = page.getByTestId("tree-fullscreen-viewer");
+    await expect(viewer).toBeVisible();
+
+    const zoomOut = viewer.getByRole("button", { name: "Zoom out" });
+    const zoomReset = viewer.getByTestId("tree-zoom-reset-button");
+    const zoomIn = viewer.getByRole("button", { name: "Zoom in" });
+
+    await expect(zoomOut).toBeDisabled();
+    await expect(zoomReset).toContainText("100%");
+    await zoomIn.click();
+    await expect(zoomReset).toContainText("150%");
+    await zoomIn.click();
+    await expect(zoomReset).toContainText("200%");
+    await zoomIn.click();
+    await expect(zoomReset).toContainText("250%");
+    await expect(zoomIn).toBeDisabled();
+
+    // Verify >= 48x48 targets and zero WCAG 2.1 AA violations at 360x800
+    await assertWcagAndTargets(page, "Full-Screen Growing Tree 360x800 daylight");
+
+    // Verify 200% text scaling produces zero horizontal overflow and zero WCAG violations
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await assertWcagAndTargets(page, "Full-Screen Growing Tree 360x800 @ 200% scale");
+
+    // Reset zoom and transition to Tree Progress Sheet
+    await zoomReset.click();
+    await expect(zoomReset).toContainText("100%");
+    await viewer.getByRole("button", { name: /Tree Details/i }).click();
+    await expect(page.getByTestId("tree-garden-progress-sheet")).toBeVisible();
+  });
 });
