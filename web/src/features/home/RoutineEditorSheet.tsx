@@ -34,6 +34,10 @@ export interface RoutineEditorSheetProps {
 const MAX_STEPS = 25;
 const MIN_STEP_SECONDS = 30;
 const MAX_STEP_SECONDS = 7200;
+const MIN_QUICK_MINUTES = 1;
+const MAX_QUICK_MINUTES = 60;
+const MIN_FLEX_UNIT_COUNT = 2;
+const MAX_FLEX_UNIT_COUNT = 12;
 
 const ROUTINE_THEME_OPTIONS: readonly {
   readonly key: RoutineThemeKey;
@@ -521,6 +525,37 @@ export function RoutineEditorSheet({
     });
   };
 
+  const handleQuickAdjustTiming = (segmentId: string, delta: -1 | 1) => {
+    updateSegment(segmentId, (prev) => {
+      if (isCountedFlexSegment(prev)) {
+        const nextCount = Math.min(
+          MAX_FLEX_UNIT_COUNT,
+          Math.max(MIN_FLEX_UNIT_COUNT, prev.flexUnitCount + delta)
+        );
+        const unitSec = Math.max(60, prev.flexUnitSeconds || 120);
+        return {
+          ...prev,
+          flexUnitCount: nextCount,
+          flexUnitSeconds: unitSec,
+          durationSeconds: nextCount * unitSec
+        };
+      }
+      const currentMin = Math.min(
+        MAX_QUICK_MINUTES,
+        Math.max(MIN_QUICK_MINUTES, Math.round(effectivePlannedSeconds(prev) / 60))
+      );
+      const nextMin = Math.min(
+        MAX_QUICK_MINUTES,
+        Math.max(MIN_QUICK_MINUTES, currentMin + delta)
+      );
+      return {
+        ...prev,
+        durationSeconds: nextMin * 60
+      };
+    });
+    if (validationError) setValidationError(null);
+  };
+
   const editingSegment = useMemo(
     () => (editingStepId ? segments.find((seg) => seg.segmentId === editingStepId) ?? null : null),
     [editingStepId, segments]
@@ -863,6 +898,16 @@ export function RoutineEditorSheet({
                 const stepLabel = seg.title.trim() || `Step ${idx + 1}`;
                 const plannedSeconds = effectivePlannedSeconds(seg);
                 const countedFlex = isCountedFlexSegment(seg);
+                const currentMinutes = Math.min(
+                  MAX_QUICK_MINUTES,
+                  Math.max(MIN_QUICK_MINUTES, Math.round(plannedSeconds / 60))
+                );
+                const timingMinReached = countedFlex
+                  ? seg.flexUnitCount <= MIN_FLEX_UNIT_COUNT
+                  : plannedSeconds <= MIN_QUICK_MINUTES * 60;
+                const timingMaxReached = countedFlex
+                  ? seg.flexUnitCount >= MAX_FLEX_UNIT_COUNT
+                  : currentMinutes >= MAX_QUICK_MINUTES;
 
                 const metaParts: string[] = [];
                 if (countedFlex) {
@@ -914,6 +959,34 @@ export function RoutineEditorSheet({
                     </div>
 
                     <div className="editor-step-summary-actions">
+                      <div
+                        className="editor-step-timing-actions"
+                        role="group"
+                        aria-label={`Quick timing for ${stepLabel}`}
+                      >
+                        <button
+                          type="button"
+                          className="editor-step-timing-btn editor-step-timing-btn--minus"
+                          disabled={timingMinReached}
+                          onClick={() => handleQuickAdjustTiming(seg.segmentId, -1)}
+                        >
+                          {countedFlex ? "−1" : "−1m"}
+                          <span className="visually-hidden">
+                            {countedFlex ? ` item for ${stepLabel}` : ` for ${stepLabel}`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="editor-step-timing-btn editor-step-timing-btn--plus"
+                          disabled={timingMaxReached}
+                          onClick={() => handleQuickAdjustTiming(seg.segmentId, 1)}
+                        >
+                          {countedFlex ? "+1" : "+1m"}
+                          <span className="visually-hidden">
+                            {countedFlex ? ` item for ${stepLabel}` : ` for ${stepLabel}`}
+                          </span>
+                        </button>
+                      </div>
                       {parentSettings.showReorderButtons ? controls.renderMoveButtons() : null}
                       <div className="editor-step-summary-icon-actions">
                         <button

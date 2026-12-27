@@ -1121,4 +1121,65 @@ test.describe("Phase 1 End-to-End User Flows", () => {
 
     await assertWcagAndTargets(page, "Routine Editor direct drag grip & icon actions on 360x800");
   });
+
+  test("AC-P1HOME6: Routine Editor task list timing quick edits (-1m/+1m) fit on one row at 360x800, update totals live, and pass WCAG 2.1 AA at 200% scale", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    await page.getByRole("button", { name: "Edit Morning Preschool" }).click();
+    const editor = page.getByTestId("routine-editor-sheet");
+    await expect(editor).toBeVisible();
+
+    const firstCard = editor.locator(".editor-step-summary-card").first();
+    const firstTitle =
+      (await firstCard.locator(".editor-step-summary-title").textContent())?.trim() ?? "";
+    const initialTotalText =
+      (await editor.locator(".editor-steps-header .badge-pill").textContent())?.trim() ?? "";
+
+    const minusBtn = firstCard.getByRole("button", { name: `−1m for ${firstTitle}` });
+    const plusBtn = firstCard.getByRole("button", { name: `+1m for ${firstTitle}` });
+    await expect(minusBtn).toBeVisible();
+    await expect(plusBtn).toBeVisible();
+
+    // Verify all 4 action-row buttons (-1m, +1m, Copy, Remove) are >= 48x48 and fit on a single row at 360px
+    const rowMetrics = await firstCard.evaluate((card) => {
+      const minus = card.querySelector<HTMLButtonElement>(".editor-step-timing-btn--minus")!;
+      const plus = card.querySelector<HTMLButtonElement>(".editor-step-timing-btn--plus")!;
+      const copy = card.querySelector<HTMLButtonElement>('button[aria-label^="Duplicate "]')!;
+      const del = card.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]')!;
+      const mr = minus.getBoundingClientRect();
+      const pr = plus.getBoundingClientRect();
+      const cr = copy.getBoundingClientRect();
+      const dr = del.getBoundingClientRect();
+      return {
+        minusW: mr.width,
+        minusH: mr.height,
+        plusW: pr.width,
+        plusH: pr.height,
+        sameRow:
+          Math.abs(mr.top - pr.top) <= 2 &&
+          Math.abs(mr.top - cr.top) <= 2 &&
+          Math.abs(mr.top - dr.top) <= 2
+      };
+    });
+    expect(rowMetrics.minusW).toBeGreaterThanOrEqual(48);
+    expect(rowMetrics.minusH).toBeGreaterThanOrEqual(48);
+    expect(rowMetrics.plusW).toBeGreaterThanOrEqual(48);
+    expect(rowMetrics.plusH).toBeGreaterThanOrEqual(48);
+    expect(rowMetrics.sameRow).toBe(true);
+
+    // Tap +1m and verify Total updates live
+    await plusBtn.click();
+    await expect(editor.locator(".editor-steps-header .badge-pill")).not.toHaveText(
+      initialTotalText
+    );
+    await assertWcagAndTargets(page, "Routine Editor timing quick edits 360x800 daylight");
+
+    // Verify 200% text scaling produces zero horizontal overflow and zero WCAG violations
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await assertWcagAndTargets(page, "Routine Editor timing quick edits 360x800 @ 200% scale");
+  });
 });

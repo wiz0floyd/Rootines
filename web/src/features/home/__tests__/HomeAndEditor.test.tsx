@@ -1271,5 +1271,122 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(stepButtons[0]).toContain(secondStepTitle);
     expect(stepButtons[1]).toContain(firstStepTitle);
   });
+
+  it("AC-P1HOME6: Routine Editor step cards expose inline -1m/+1m timing quick edits with 1..60 min clamping, live total & start preview updates, and counted-flex -1/+1 item stepping", async () => {
+    const user = userEvent.setup();
+    const customRoutine: Routine = {
+      ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+      id: "routine_quick_timing",
+      title: "Quick Timing Test",
+      targetTimeEnabled: true,
+      targetHour: 8,
+      targetMinute: 0,
+      segments: [
+        {
+          segmentId: "seg_min",
+          title: "Go upstairs",
+          iconKey: "star",
+          durationSeconds: 60,
+          colorKey: "gold",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        },
+        {
+          segmentId: "seg_max",
+          title: "Long Play",
+          iconKey: "sun",
+          durationSeconds: 3600,
+          colorKey: "mint",
+          flexible: false,
+          soundCue: "chime",
+          flexUnitCount: 1,
+          flexUnitSeconds: 0
+        },
+        {
+          segmentId: "seg_counted",
+          title: "Read books",
+          iconKey: "book",
+          durationSeconds: 900,
+          colorKey: "lavender",
+          flexible: true,
+          soundCue: "chime",
+          flexUnitCount: 3,
+          flexUnitSeconds: 300
+        }
+      ]
+    };
+    await seedVault({ routines: [customRoutine] });
+
+    render(
+      <StoreWrapper>
+        <HomeScreen
+          isChristmas={false}
+          onStartRoutine={vi.fn()}
+          onOpenDrawingSpace={vi.fn()}
+          onOpenParentsCorner={vi.fn()}
+        />
+      </StoreWrapper>
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit Quick Timing Test" }));
+    const editor = await screen.findByTestId("routine-editor-sheet");
+
+    // Initial total: 1 + 60 + 15 = 76 min
+    expect(within(editor).getByText("Total: 76 min")).toBeInTheDocument();
+
+    // 1 min step: -1m is disabled, +1m increments to 2 min and updates Total & Start preview
+    const minMinus = within(editor).getByRole("button", { name: "−1m for Go upstairs" });
+    const minPlus = within(editor).getByRole("button", { name: "+1m for Go upstairs" });
+    expect(minMinus).toBeDisabled();
+    expect(minPlus).toBeEnabled();
+
+    await user.click(minPlus);
+    expect(minMinus).toBeEnabled();
+    expect(within(editor).getByText("2 min")).toBeInTheDocument();
+    expect(within(editor).getByText("Total: 77 min")).toBeInTheDocument();
+
+    // Decrement back to 1 min -> -1m disables again
+    await user.click(minMinus);
+    expect(minMinus).toBeDisabled();
+    expect(within(editor).getByText("Total: 76 min")).toBeInTheDocument();
+
+    // 60 min step: +1m is disabled, -1m decrements to 59 min
+    const maxMinus = within(editor).getByRole("button", { name: "−1m for Long Play" });
+    const maxPlus = within(editor).getByRole("button", { name: "+1m for Long Play" });
+    expect(maxPlus).toBeDisabled();
+    expect(maxMinus).toBeEnabled();
+    await user.click(maxMinus);
+    expect(maxPlus).toBeEnabled();
+    expect(within(editor).getByText("59 min")).toBeInTheDocument();
+    expect(within(editor).getByText("Total: 75 min")).toBeInTheDocument();
+
+    // Counted-flex step (3 x 5m = 15m): -1 decrements to 2 x 5m (10m) and disables -1 at min 2
+    const booksMinus = within(editor).getByRole("button", { name: "−1 item for Read books" });
+    const booksPlus = within(editor).getByRole("button", { name: "+1 item for Read books" });
+    expect(booksMinus).toBeEnabled();
+    expect(booksPlus).toBeEnabled();
+
+    await user.click(booksMinus);
+    expect(booksMinus).toBeDisabled();
+    expect(within(editor).getByText(/2 × 5m \(10m\) · Flex/)).toBeInTheDocument();
+    expect(within(editor).getByText("Total: 70 min")).toBeInTheDocument();
+
+    await user.click(booksPlus);
+    expect(booksMinus).toBeEnabled();
+    expect(within(editor).getByText(/3 × 5m \(15m\) · Flex/)).toBeInTheDocument();
+    expect(within(editor).getByText("Total: 75 min")).toBeInTheDocument();
+
+    // Save routine and verify updated durations persisted to vault
+    await user.click(within(editor).getByRole("button", { name: /Save Routine/i }));
+    await waitFor(async () => {
+      const saved = await vault.loadVaultSnapshot();
+      const updated = saved?.routines.find((r) => r.id === "routine_quick_timing");
+      expect(updated?.segments[1]?.durationSeconds).toBe(59 * 60);
+      expect(updated?.segments[2]?.flexUnitCount).toBe(3);
+      expect(updated?.segments[2]?.durationSeconds).toBe(15 * 60);
+    });
+  });
 });
 

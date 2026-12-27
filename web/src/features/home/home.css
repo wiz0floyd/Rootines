@@ -1302,6 +1302,62 @@
   margin-left: auto;
 }
 
+.editor-step-timing-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.editor-step-timing-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 0.5rem;
+  border-radius: var(--crayon-radius-btn);
+  border: var(--crayon-border-width) solid var(--sketch-btn-ring, var(--color-card-border));
+  background-color: var(--sketch-btn-wash, var(--color-card));
+  background-image: none;
+  color: var(--sketch-btn-tint, var(--color-ink));
+  box-shadow: none;
+  font-family: var(--font-display);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.editor-step-timing-btn:nth-child(2n) {
+  border-radius: var(--crayon-radius-btn-alt);
+}
+
+.editor-step-timing-btn--minus {
+  --sketch-btn-wash: var(--pencil-tangerine-surface);
+  --sketch-btn-ring: var(--pencil-tangerine-border);
+  --sketch-btn-tint: var(--pencil-tangerine-text);
+}
+
+.editor-step-timing-btn--plus {
+  --sketch-btn-wash: var(--pencil-mint-surface);
+  --sketch-btn-ring: var(--pencil-mint-border);
+  --sketch-btn-tint: var(--pencil-mint-text);
+}
+
+.editor-step-timing-btn:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.editor-step-timing-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 .editor-step-copy-btn {
   --sketch-btn-wash: var(--color-card);
   --sketch-btn-ring: var(--swatch-border, var(--color-card-border));
