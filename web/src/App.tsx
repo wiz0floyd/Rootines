@@ -21,6 +21,13 @@ import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import { useCrayonTapFeedback } from "./components/crayonTapFeedback";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
 import {
+  detectPushReminderState,
+  extractStartRoutineParam,
+  getConfiguredVapidPublicKey,
+  getNotificationPermissionSafe,
+  isWebPushSupported
+} from "./pwa/pushReminders";
+import {
   adoptRemoteLiveSession,
   startRoutineRun,
   tickActiveTimer,
@@ -106,11 +113,18 @@ function RootinesAppContent() {
     updateParentSettings,
     syncNow,
     publishLiveSession,
-    saveCustomIcon
+    saveCustomIcon,
+    pushSubscribed,
+    pushBusy,
+    pushError,
+    pushTimezone,
+    toggleDevicePushReminders,
+    sendTestPushReminder
   } = useRoutineStore();
 
   const [view, setView] = useState<AppView>("home");
   const [showQuickNotifications, setShowQuickNotifications] = useState(false);
+  const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
   const [showQuickSyncBackup, setShowQuickSyncBackup] = useState(false);
   const [installDismissed, setInstallDismissed] = useState<boolean>(() =>
     readInstallDismissed()
@@ -324,6 +338,50 @@ function RootinesAppContent() {
       tokens.isChristmas
     ]
   );
+
+  const handleStartRoutineRef = useRef(handleStartRoutine);
+  handleStartRoutineRef.current = handleStartRoutine;
+  const routinesRef = useRef(routines);
+  routinesRef.current = routines;
+  const consumedDeepLinkRef = useRef(false);
+
+  // Consume ?startRoutine=<id> deep-link from push notification click (AC-SSR6)
+  useEffect(() => {
+    if (!isReady || consumedDeepLinkRef.current || typeof window === "undefined") return;
+    const routineId = extractStartRoutineParam(window.location.search);
+    if (!routineId) return;
+    consumedDeepLinkRef.current = true;
+
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("startRoutine");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history restrictions in sandboxed contexts
+    }
+
+    const match = routinesRef.current.find((r) => r.id === routineId);
+    if (match) {
+      handleStartRoutineRef.current(match);
+    }
+  }, [isReady, routines]);
+
+  // Listen for Service Worker notificationclick postMessage when app is already open (AC-SSR6)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; routineId?: unknown } | null;
+      if (data?.type !== "ROOTINES_START_ROUTINE" || typeof data.routineId !== "string") return;
+      const match = routinesRef.current.find((r) => r.id === data.routineId);
+      if (match) {
+        handleStartRoutineRef.current(match);
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
+  }, []);
 
   const handleResumeLiveSession = useCallback(
     (session: LiveRoutineSession) => {
@@ -646,14 +704,20 @@ function RootinesAppContent() {
 
       <ModalSheet
         isOpen={showQuickNotifications}
-        onClose={() => setShowQuickNotifications(false)}
+        onClose={() => {
+          setShowQuickNotifications(false);
+          setPushTestStatus(null);
+        }}
         title="Notification & Chime Settings"
         testId="quick-notification-settings-sheet"
         footer={
           <button
             type="button"
             className="primary-button"
-            onClick={() => setShowQuickNotifications(false)}
+            onClick={() => {
+              setShowQuickNotifications(false);
+              setPushTestStatus(null);
+            }}
           >
             Done
           </button>
@@ -666,21 +730,165 @@ function RootinesAppContent() {
             checked={parentSettings.chimesEnabled}
             onToggle={() => void updateParentSettings({ chimesEnabled: !parentSettings.chimesEnabled })}
           />
+
+          {(() => {
+            const pushState = detectPushReminderState({
+              isSignedIn: authUser !== null,
+              hasHousehold: household !== null,
+              isIosSafariBrowser: isIosSafari,
+              isPushSupported: isWebPushSupported(),
+              vapidPublicKey: getConfiguredVapidPublicKey(),
+              notificationPermission: getNotificationPermissionSafe(),
+              isSubscribed: pushSubscribed
+            });
+
+            if (pushState === "local-only") {
+              return (
+                <div className="inline-alert" data-testid="push-state-local-only">
+                  <div className="form-stack">
+                    <span>
+                      <strong>Sign in for Background Reminders</strong> — Background start-time
+                      notifications are sent securely from Family Sync. Sign in to enable reminders
+                      on this device.
+                    </span>
+                    <div className="action-row">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                          setShowQuickNotifications(false);
+                          handleOpenParentsCorner();
+                        }}
+                      >
+                        Open Family Sync
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            if (pushState === "ios-browser") {
+              return (
+                <div className="inline-alert" data-testid="push-state-ios-browser">
+                  <span>
+                    <strong>Add to Home Screen First</strong> — On iPhone and iPad, Safari only
+                    delivers background reminders after you tap Share → Add to Home Screen and open
+                    Rootines from your Home Screen.
+                  </span>
+                </div>
+              );
+            }
+
+            if (pushState === "blocked") {
+              return (
+                <div
+                  className="inline-alert inline-alert--error"
+                  role="alert"
+                  data-testid="push-state-blocked"
+                >
+                  <span>
+                    <strong>! Notifications Blocked on This Device</strong> — Allow notifications for
+                    Rootines in your browser or system settings, then try turning reminders back on.
+                  </span>
+                </div>
+              );
+            }
+
+            if (pushState === "unsupported") {
+              return (
+                <div className="inline-alert" data-testid="push-state-unsupported">
+                  <span>
+                    <strong>Background Push Unavailable Here</strong> — This browser does not
+                    support Web Push notifications yet. Gentle chimes still work whenever Rootines
+                    is open.
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <div className="form-stack" data-testid={`push-state-${pushState}`}>
+                <AccessibleSwitchRow
+                  title="Background Start Reminders"
+                  description={
+                    pushState === "enabled"
+                      ? "Notify this device even when Rootines is closed."
+                      : "Turn on to get routine start alerts on this device when Rootines is closed."
+                  }
+                  checked={pushState === "enabled"}
+                  onToggle={() => {
+                    if (pushBusy) return;
+                    setPushTestStatus(null);
+                    void toggleDevicePushReminders();
+                  }}
+                />
+                {pushState === "enabled" ? (
+                  <>
+                    <div className="parents-sync-status-row">
+                      <span className="status-pill">
+                        <span aria-hidden="true">✓</span>
+                        <span>Active on this device · {pushTimezone}</span>
+                      </span>
+                    </div>
+                    <div className="action-row">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={pushBusy}
+                        onClick={() => {
+                          setPushTestStatus(null);
+                          void sendTestPushReminder().then((res) => {
+                            if (res.sent) {
+                              setPushTestStatus(
+                                "Test reminder sent! Check your device notifications."
+                              );
+                            }
+                          });
+                        }}
+                      >
+                        {pushBusy ? "Sending…" : "Send Test Reminder"}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="parents-sync-status-row">
+                    <span className="badge-pill">Off on this device</span>
+                  </div>
+                )}
+                {pushTestStatus ? (
+                  <div className="inline-alert" role="status">
+                    <span>✓ {pushTestStatus}</span>
+                  </div>
+                ) : null}
+                {pushError ? (
+                  <div className="inline-alert inline-alert--error" role="alert">
+                    <span>! {pushError}</span>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
+
           <div className="form-field">
             <span className="form-label">Default Reminder Lead Time</span>
-            <div className="choice-grid">
-              {[5, 10, 15, 30].map((minutes) => (
-                <button
-                  key={minutes}
-                  type="button"
-                  className="choice-pill"
-                  aria-pressed={parentSettings.defaultReminderLeadMinutes === minutes}
-                  onClick={() => void updateParentSettings({ defaultReminderLeadMinutes: minutes })}
-                >
-                  {parentSettings.defaultReminderLeadMinutes === minutes ? "✓ " : ""}
-                  {minutes} min early
-                </button>
-              ))}
+            <div className="choice-grid" role="group" aria-label="Default reminder lead time">
+              {[0, 5, 10, 15, 30].map((minutes) => {
+                const isSelected = parentSettings.defaultReminderLeadMinutes === minutes;
+                const label = minutes === 0 ? "At start" : `${minutes} min early`;
+                return (
+                  <button
+                    key={minutes}
+                    type="button"
+                    className="choice-pill"
+                    aria-pressed={isSelected}
+                    onClick={() => void updateParentSettings({ defaultReminderLeadMinutes: minutes })}
+                  >
+                    {isSelected ? "✓ " : ""}
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
           {(() => {
@@ -708,7 +916,8 @@ function RootinesAppContent() {
                     return (
                       <div key={r.id} className="inline-alert">
                         <span>
-                          <strong>{r.title}</strong> · {fireClock} ({lead}m early)
+                          <strong>{r.title}</strong> · {fireClock} (
+                          {lead === 0 ? "At start" : `${lead}m early`})
                         </span>
                       </div>
                     );

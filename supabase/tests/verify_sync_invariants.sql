@@ -369,9 +369,167 @@ BEGIN
       AND 'search_path=public' = ANY(proconfig)
   ), 'All 5 utility/trigger functions must have search_path=public pinned';
 
-  -- 15. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B!
+  -- 16. Server-Side Start-Time Reminders (AC-SSR1..AC-SSR4)
+  -- Parent A registers a push subscription on device_parent_a (America/New_York, default lead 10m)
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  INSERT INTO public.push_subscriptions (
+    user_id, household_id, device_id, endpoint, p256dh, auth,
+    timezone, start_reminders_enabled, default_reminder_lead_minutes, device_label
+  ) VALUES (
+    parent_a, 'hh_family_1', 'device_parent_a',
+    'https://push.example.test/sub/parent_a_1',
+    'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+    'tBHItJI5svbpez7KI4CCXg',
+    'America/New_York', true, 10, 'Parent A Phone'
+  );
+
+  -- Parent B registers own device on same household
+  PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
+  INSERT INTO public.push_subscriptions (
+    user_id, household_id, device_id, endpoint, p256dh, auth,
+    timezone, start_reminders_enabled, default_reminder_lead_minutes, device_label
+  ) VALUES (
+    parent_b, 'hh_family_1', 'device_parent_b',
+    'https://push.example.test/sub/parent_b_1',
+    'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8V',
+    'tBHItJI5svbpez7KI4CCXh',
+    'America/New_York', true, 5, 'Parent B Phone'
+  );
+
+  -- RLS isolation: Parent B MUST only see their own push subscription, never Parent A's
+  SELECT count(*) INTO v_count FROM public.push_subscriptions;
+  ASSERT v_count = 1, 'RLS MUST restrict push_subscriptions SELECT to caller own rows';
+
+  -- Outsider MUST NOT insert a push subscription for hh_family_1
+  PERFORM set_config('request.jwt.claim.sub', outsider::text, true);
+  v_failed := false;
+  BEGIN
+    INSERT INTO public.push_subscriptions (
+      user_id, household_id, device_id, endpoint, p256dh, auth, timezone
+    ) VALUES (
+      outsider, 'hh_family_1', 'device_outsider',
+      'https://push.example.test/sub/outsider_1',
+      'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8W',
+      'tBHItJI5svbpez7KI4CCXi',
+      'UTC'
+    );
+  EXCEPTION WHEN OTHERS THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Outsider MUST NOT insert push_subscriptions for another household';
+
+  -- reminder_deliveries MUST NOT be readable by authenticated users
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  SELECT count(*) INTO v_count FROM public.reminder_deliveries;
+  ASSERT v_count = 0, 'Authenticated users must not see reminder_deliveries rows';
+
+  -- get_due_start_reminders privilege check: revoked from PUBLIC, anon, authenticated
+  ASSERT NOT has_function_privilege('public', 'public.get_due_start_reminders(timestamptz)', 'EXECUTE'),
+    'PUBLIC must not execute get_due_start_reminders';
+  ASSERT NOT has_function_privilege('anon', 'public.get_due_start_reminders(timestamptz)', 'EXECUTE'),
+    'anon must not execute get_due_start_reminders';
+  ASSERT NOT has_function_privilege('authenticated', 'public.get_due_start_reminders(timestamptz)', 'EXECUTE'),
+    'authenticated must not execute get_due_start_reminders';
+
+  -- Create a weekday routine with counted-flex (3 x 300s = 15m) + fixed (15m) = 30m total, target 08:00, App Default lead (-1)
+  INSERT INTO public.routines (
+    id, household_id, created_by_user_id, title,
+    target_time_enabled, target_hour, target_minute, target_days,
+    start_reminder_enabled, start_reminder_minutes_before, one_time, segments
+  ) VALUES (
+    'r_push_weekday', 'hh_family_1', parent_a, 'Morning School',
+    true, 8, 0, ARRAY[1,2,3,4,5],
+    true, -1, false,
+    '[
+      {"segmentId":"s1","title":"Breakfast","durationSeconds":900,"flexible":false,"flexUnitCount":1,"flexUnitSeconds":0},
+      {"segmentId":"s2","title":"Books","durationSeconds":60,"flexible":true,"flexUnitCount":3,"flexUnitSeconds":300}
+    ]'::jsonb
+  );
+
+  -- Create a midnight-crossing daily routine: target 00:15, duration 30m (1800s), explicit 10m lead -> fires 23:35 previous evening
+  INSERT INTO public.routines (
+    id, household_id, created_by_user_id, title,
+    target_time_enabled, target_hour, target_minute, target_days,
+    start_reminder_enabled, start_reminder_minutes_before, one_time, segments
+  ) VALUES (
+    'r_push_midnight', 'hh_family_1', parent_a, 'Late Wind Down',
+    true, 0, 15, ARRAY[]::int[],
+    true, 10, false,
+    '[{"segmentId":"m1","title":"Rest","durationSeconds":1800,"flexible":false,"flexUnitCount":1,"flexUnitSeconds":0}]'::jsonb
+  );
+
+  -- Switch to postgres (service_role equivalent) to test get_due_start_reminders
+  RESET ROLE;
+
+  -- Monday 2026-12-28 07:21 AM EST (UTC-5 -> 12:21 UTC):
+  -- Parent A (lead 10m): fire_ts = 07:20 AM EST -> within 5m window -> DUE!
+  -- Parent B (lead 5m):  fire_ts = 07:25 AM EST -> future -> NOT due yet!
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-28 12:21:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_a';
+  ASSERT v_count = 1, 'Morning School must be due for Parent A at 07:21 AM EST (7:20 AM fire time)';
+
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-28 12:21:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_b';
+  ASSERT v_count = 0, 'Morning School must NOT be due for Parent B at 07:21 AM EST (7:25 AM fire time)';
+
+  -- Saturday 2026-12-26 07:21 AM EST (UTC-5 -> 12:21 UTC): Weekday routine MUST NOT fire on Saturday
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-26 12:21:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday';
+  ASSERT v_count = 0, 'Weekday routine must not fire on Saturday';
+
+  -- Midnight crossing: Sunday 2026-12-27 23:36 EST (Monday 2026-12-28 04:36 UTC) -> target 00:15 Monday, fires 23:35 Sunday
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-28 04:36:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_midnight' AND scheduled_for_date = DATE '2026-12-28';
+  ASSERT v_count = 2, 'Midnight-crossing routine must fire for both devices at 23:36 EST for next-day 00:15 target';
+
+  -- Active-session suppression: when r_push_weekday is running, it MUST be suppressed
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'c_push_suppress', 'Maya',
+    '{"id":"r_push_weekday","title":"Morning School"}'::jsonb,
+    'running', 0, 900000, 1798460000000, 1798459100000,
+    'device_parent_a', 'Parent A', 1, 'run_push_1', 1798459100000
+  );
+
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-28 12:21:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday';
+  ASSERT v_count = 0, 'Active running session MUST suppress start-time reminder';
+
+  -- Remove running session & test idempotency ledger
+  DELETE FROM public.active_sessions WHERE household_id = 'hh_family_1' AND child_id = 'c_push_suppress';
+
+  INSERT INTO public.reminder_deliveries (subscription_id, routine_id, scheduled_for_date, scheduled_fire_at)
+  SELECT subscription_id, routine_id, scheduled_for_date, scheduled_fire_at
+  FROM public.get_due_start_reminders('2026-12-28 12:21:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_a';
+
+  SELECT count(*) INTO v_count
+  FROM public.get_due_start_reminders('2026-12-28 12:22:00+00'::timestamptz)
+  WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_a';
+  ASSERT v_count = 0, 'Already-delivered reminder MUST NOT be returned again within grace window';
+
+  -- Restore authenticated role for account deletion tests below
+  SET LOCAL ROLE authenticated;
+
+  -- 17. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B & Parent A push_subscriptions deleted!
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
   PERFORM public.delete_my_account_data();
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.push_subscriptions WHERE user_id = parent_a;
+  ASSERT v_count = 0, 'delete_my_account_data MUST delete caller push_subscriptions';
+  SELECT count(*) INTO v_count FROM public.push_subscriptions WHERE user_id = parent_b;
+  ASSERT v_count = 1, 'Parent B push_subscriptions must remain intact when Parent A deletes account';
+  SET LOCAL ROLE authenticated;
+
   PERFORM set_config('request.jwt.claim.sub', parent_b::text, true);
   SELECT count(*) INTO v_count
   FROM public.households
@@ -383,10 +541,10 @@ BEGIN
   WHERE household_id = 'hh_family_1' AND user_id = parent_b AND role = 'owner';
   ASSERT v_count = 1, 'Remaining member role must be promoted to owner on owner account deletion';
 
-  -- Parent B (now sole member) deletes account -> household cascades cleanly
+  -- Parent B (now sole member) deletes account -> household & push_subscriptions cascade cleanly
   PERFORM public.delete_my_account_data();
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 23 SUPABASE POSTGRES SYNC & RLS INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 32 SUPABASE POSTGRES SYNC, RLS & SERVER-SIDE REMINDER INVARIANTS PASSED!';
 END $$;

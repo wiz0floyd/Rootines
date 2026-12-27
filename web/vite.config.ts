@@ -59,6 +59,7 @@ export default defineConfig({
         ]
       },
       workbox: {
+        importScripts: ["push-sw.js"],
         globPatterns: ["**/*.{js,css,html,ico,png,svg,webp,woff2,ttf}"],
         navigateFallback: pwa.navigateFallback,
         navigateFallbackDenylist: [SPIKE_S1_DENYLIST_REGEX]

@@ -842,7 +842,11 @@ export function RoutineEditorSheet({
 
                 <AccessibleSwitchRow
                   title="Remind When to Start"
-                  description={`Notifies at ${reminderFireTimeLabel} (${effectiveLeadMin} min early) · background push arrives in v1.1.`}
+                  description={
+                    effectiveLeadMin === 0
+                      ? `Notifies at ${reminderFireTimeLabel} (at start) on enabled family devices.`
+                      : `Notifies at ${reminderFireTimeLabel} (${effectiveLeadMin} min early) on enabled family devices.`
+                  }
                   checked={startReminderEnabled}
                   onToggle={() => setStartReminderEnabled((prev) => !prev)}
                 />

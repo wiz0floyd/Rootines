@@ -1225,4 +1225,27 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await viewer.getByRole("button", { name: /Tree Details/i }).click();
     await expect(page.getByTestId("tree-garden-progress-sheet")).toBeVisible();
   });
+
+  test("AC-SSR7: Notification & Chime Settings Background Reminders card passes WCAG 2.1 AA at 360x800 and 200% scale", async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+
+    await page.getByRole("button", { name: /Notification settings/i }).click();
+    const sheet = page.getByTestId("quick-notification-settings-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId("push-state-local-only")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: /Open Family Sync/i })).toBeVisible();
+
+    const atStartPill = sheet.getByRole("button", { name: /At start/i });
+    await atStartPill.click();
+    await expect(atStartPill).toHaveAttribute("aria-pressed", "true");
+
+    await assertWcagAndTargets(page, "Notification & Chime Settings 360x800 daylight");
+
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await assertWcagAndTargets(page, "Notification & Chime Settings 360x800 @ 200% scale");
+  });
 });

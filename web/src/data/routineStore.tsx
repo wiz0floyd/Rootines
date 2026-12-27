@@ -40,8 +40,17 @@ import {
   type LiveSessionPublishResult,
   type SocialAuthProvider,
   type SupabaseAdapter,
-  type SyncCheckReport
+  type SyncCheckReport,
+  type TestReminderResult
 } from "./supabaseAdapter";
+import {
+  detectDeviceLabel,
+  detectDeviceTimezone,
+  getConfiguredVapidPublicKey,
+  getExistingBrowserPushSubscription,
+  subscribeBrowserPush,
+  unsubscribeBrowserPush
+} from "../pwa/pushReminders";
 
 export type CloudSyncState = "local" | "synced" | "syncing" | "offline" | "error";
 
@@ -137,6 +146,12 @@ export interface RoutineStoreContextValue {
   regenerateJoinCode(): Promise<string>;
   leaveHousehold(): Promise<void>;
   deleteAccountAndCloudData(): Promise<void>;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
+  pushError: string | null;
+  pushTimezone: string;
+  toggleDevicePushReminders(): Promise<void>;
+  sendTestPushReminder(): Promise<TestReminderResult>;
 }
 
 const LOCAL_HOUSEHOLD_ID = "local_household";
@@ -881,6 +896,125 @@ export function RoutineStoreProvider({
     );
   }, [parentSettings.selectedChildId, vaultState.children]);
 
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [pushTimezone, setPushTimezone] = useState<string>(() => detectDeviceTimezone());
+  const pushSubscribedRef = useRef(false);
+  pushSubscribedRef.current = pushSubscribed;
+
+  // Refresh & auto-sync active device push subscription on sign-in / app open (AC-SSR8)
+  useEffect(() => {
+    let cancelled = false;
+    const tz = detectDeviceTimezone();
+    setPushTimezone(tz);
+
+    if (!authUser || !household || !adapter.isConfigured) {
+      setPushSubscribed(false);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const [browserSub, serverSub] = await Promise.all([
+          getExistingBrowserPushSubscription(),
+          adapter.getPushSubscription?.(deviceId) ?? Promise.resolve(null)
+        ]);
+        if (cancelled) return;
+        const active = Boolean(browserSub && serverSub?.startRemindersEnabled);
+        setPushSubscribed(active);
+        if (active && serverSub) {
+          const lead = settingsRef.current.defaultReminderLeadMinutes;
+          if (serverSub.timezone !== tz || serverSub.defaultReminderLeadMinutes !== lead) {
+            await adapter.updatePushSubscriptionPreferences?.(deviceId, {
+              timezone: tz,
+              defaultReminderLeadMinutes: lead
+            });
+          }
+        }
+      } catch {
+        // Non-fatal: push status stays false until user retries
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [adapter, authUser, deviceId, household]);
+
+  const toggleDevicePushReminders = useCallback(async () => {
+    if (!authUser || !household) {
+      setPushError("Sign in to Family Sync to enable background reminders on this device.");
+      return;
+    }
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      if (pushSubscribedRef.current) {
+        await unsubscribeBrowserPush();
+        await adapter.deletePushSubscription?.(deviceId);
+        setPushSubscribed(false);
+        return;
+      }
+
+      const vapidKey = getConfiguredVapidPublicKey();
+      const result = await subscribeBrowserPush(vapidKey);
+      if (!result.keys) {
+        setPushError(result.error ?? "Could not enable background reminders on this device.");
+        return;
+      }
+
+      const tz = detectDeviceTimezone();
+      setPushTimezone(tz);
+      await adapter.upsertPushSubscription?.({
+        userId: authUser.id,
+        householdId: household.id,
+        deviceId,
+        endpoint: result.keys.endpoint,
+        p256dh: result.keys.p256dh,
+        auth: result.keys.auth,
+        timezone: tz,
+        startRemindersEnabled: true,
+        defaultReminderLeadMinutes: settingsRef.current.defaultReminderLeadMinutes,
+        deviceLabel: detectDeviceLabel()
+      });
+      setPushSubscribed(true);
+    } catch (err) {
+      setPushError(
+        err instanceof Error ? err.message : "Could not update background reminder settings."
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }, [adapter, authUser, deviceId, household]);
+
+  const sendTestPushReminder = useCallback(async (): Promise<TestReminderResult> => {
+    if (!authUser || !household) {
+      return { sent: false, error: "Sign in to Family Sync first." };
+    }
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      const res = (await adapter.sendTestReminder?.(deviceId)) ?? {
+        sent: false,
+        error: "Push reminders are not available in this environment."
+      };
+      if (res.pruned) {
+        setPushSubscribed(false);
+      }
+      if (!res.sent && res.error) {
+        setPushError(res.error);
+      }
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not send test reminder.";
+      setPushError(msg);
+      return { sent: false, error: msg };
+    } finally {
+      setPushBusy(false);
+    }
+  }, [adapter, authUser, deviceId, household]);
+
   const updateParentSettings = useCallback(
     async (patch: Partial<ParentSettings>) => {
       const next: ParentSettings = {
@@ -890,8 +1024,24 @@ export function RoutineStoreProvider({
       await vaultInstance.saveParentSettings(next);
       settingsRef.current = next;
       setParentSettings(next);
+
+      if (
+        patch.defaultReminderLeadMinutes !== undefined &&
+        pushSubscribedRef.current &&
+        authUser &&
+        household
+      ) {
+        void adapter
+          .updatePushSubscriptionPreferences?.(deviceId, {
+            timezone: detectDeviceTimezone(),
+            defaultReminderLeadMinutes: next.defaultReminderLeadMinutes
+          })
+          .catch(() => {
+            // Best-effort preference sync; refreshed again on next app open
+          });
+      }
     },
-    [vaultInstance]
+    [adapter, authUser, deviceId, household, vaultInstance]
   );
 
   const createChild = useCallback(
@@ -1861,7 +2011,13 @@ export function RoutineStoreProvider({
       joinHouseholdByCode,
       regenerateJoinCode,
       leaveHousehold,
-      deleteAccountAndCloudData
+      deleteAccountAndCloudData,
+      pushSubscribed,
+      pushBusy,
+      pushError,
+      pushTimezone,
+      toggleDevicePushReminders,
+      sendTestPushReminder
     }),
     [
       isReady,
@@ -1913,7 +2069,13 @@ export function RoutineStoreProvider({
       joinHouseholdByCode,
       regenerateJoinCode,
       leaveHousehold,
-      deleteAccountAndCloudData
+      deleteAccountAndCloudData,
+      pushSubscribed,
+      pushBusy,
+      pushError,
+      pushTimezone,
+      toggleDevicePushReminders,
+      sendTestPushReminder
     ]
   );
 

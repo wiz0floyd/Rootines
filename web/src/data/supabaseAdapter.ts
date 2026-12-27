@@ -574,6 +574,31 @@ export interface SupabaseAdapterOptions {
   oauthProviders?: readonly SocialAuthProvider[];
 }
 
+export interface PushSubscriptionRecord {
+  userId: string;
+  householdId: string;
+  deviceId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezone: string;
+  startRemindersEnabled: boolean;
+  defaultReminderLeadMinutes: number;
+  deviceLabel?: string;
+}
+
+export interface PushSubscriptionSummary {
+  startRemindersEnabled: boolean;
+  timezone: string;
+  defaultReminderLeadMinutes: number;
+}
+
+export interface TestReminderResult {
+  sent: boolean;
+  pruned?: boolean;
+  error?: string;
+}
+
 export interface SupabaseAdapter {
   readonly isConfigured: boolean;
   readonly oauthProviders: readonly SocialAuthProvider[];
@@ -615,6 +640,18 @@ export interface SupabaseAdapter {
     onChange: (table: SyncTableName) => void
   ): () => void;
   runDiagnostics(user: AuthUser | null, householdId: string | null): Promise<SyncCheckReport>;
+  getPushSubscription?(deviceId: string): Promise<PushSubscriptionSummary | null>;
+  upsertPushSubscription?(record: PushSubscriptionRecord): Promise<void>;
+  updatePushSubscriptionPreferences?(
+    deviceId: string,
+    patch: {
+      timezone?: string;
+      defaultReminderLeadMinutes?: number;
+      startRemindersEnabled?: boolean;
+    }
+  ): Promise<void>;
+  deletePushSubscription?(deviceId: string): Promise<void>;
+  sendTestReminder?(deviceId: string): Promise<TestReminderResult>;
 }
 
 const DEFAULT_SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL ?? "").trim();
@@ -1210,6 +1247,108 @@ export function createSupabaseAdapter(
         overallStatus,
         mode: "cloud",
         steps
+      };
+    },
+
+    async getPushSubscription(deviceId: string): Promise<PushSubscriptionSummary | null> {
+      if (!client) return null;
+      const { data, error } = await client
+        .from("push_subscriptions")
+        .select("start_reminders_enabled, timezone, default_reminder_lead_minutes")
+        .eq("device_id", deviceId)
+        .maybeSingle();
+      if (error || !data) return null;
+      return {
+        startRemindersEnabled: Boolean(data.start_reminders_enabled),
+        timezone: typeof data.timezone === "string" ? data.timezone : "UTC",
+        defaultReminderLeadMinutes: clampInt(Number(data.default_reminder_lead_minutes ?? 5), 0, 120)
+      };
+    },
+
+    async upsertPushSubscription(record: PushSubscriptionRecord): Promise<void> {
+      const c = requireClient();
+      const { error } = await c.from("push_subscriptions").upsert(
+        {
+          user_id: record.userId,
+          household_id: record.householdId,
+          device_id: record.deviceId.slice(0, 64),
+          endpoint: record.endpoint,
+          p256dh: record.p256dh,
+          auth: record.auth,
+          timezone: (record.timezone || "UTC").slice(0, 64),
+          start_reminders_enabled: Boolean(record.startRemindersEnabled),
+          default_reminder_lead_minutes: clampInt(record.defaultReminderLeadMinutes, 0, 120),
+          device_label: (record.deviceLabel ?? "").slice(0, 80),
+          failure_count: 0,
+          last_seen_at: new Date().toISOString()
+        },
+        { onConflict: "user_id,device_id" }
+      );
+      if (error) {
+        throw new Error(error.message);
+      }
+    },
+
+    async updatePushSubscriptionPreferences(
+      deviceId: string,
+      patch: {
+        timezone?: string;
+        defaultReminderLeadMinutes?: number;
+        startRemindersEnabled?: boolean;
+      }
+    ): Promise<void> {
+      if (!client) return;
+      const updatePayload: Record<string, unknown> = {
+        last_seen_at: new Date().toISOString()
+      };
+      if (typeof patch.timezone === "string" && patch.timezone.trim().length > 0) {
+        updatePayload.timezone = patch.timezone.trim().slice(0, 64);
+      }
+      if (typeof patch.defaultReminderLeadMinutes === "number") {
+        updatePayload.default_reminder_lead_minutes = clampInt(
+          patch.defaultReminderLeadMinutes,
+          0,
+          120
+        );
+      }
+      if (typeof patch.startRemindersEnabled === "boolean") {
+        updatePayload.start_reminders_enabled = patch.startRemindersEnabled;
+      }
+      const { error } = await client
+        .from("push_subscriptions")
+        .update(updatePayload)
+        .eq("device_id", deviceId);
+      if (error) {
+        throw new Error(error.message);
+      }
+    },
+
+    async deletePushSubscription(deviceId: string): Promise<void> {
+      if (!client) return;
+      const { error } = await client
+        .from("push_subscriptions")
+        .delete()
+        .eq("device_id", deviceId);
+      if (error) {
+        throw new Error(error.message);
+      }
+    },
+
+    async sendTestReminder(deviceId: string): Promise<TestReminderResult> {
+      if (!client) {
+        return { sent: false, error: "Family Sync is not configured on this build." };
+      }
+      const { data, error } = await client.functions.invoke("send-test-reminder", {
+        body: { deviceId }
+      });
+      if (error) {
+        return { sent: false, error: error.message || "Could not send test reminder." };
+      }
+      const payload = (data ?? {}) as { sent?: boolean; pruned?: boolean; error?: string };
+      return {
+        sent: Boolean(payload.sent),
+        pruned: Boolean(payload.pruned),
+        error: payload.error
       };
     }
   };

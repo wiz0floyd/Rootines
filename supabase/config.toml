@@ -32,3 +32,9 @@ file_size_limit = "5MiB"
 
 [realtime]
 enabled = true
+
+[functions.dispatch-reminders]
+verify_jwt = false
+
+[functions.send-test-reminder]
+verify_jwt = true
