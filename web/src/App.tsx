@@ -7,7 +7,7 @@ import {
   type LiveRoutineSession,
   type Routine
 } from "@rootines/domain";
-import { playCue, unlockAudioContext } from "./audio/chimeAudioEngine";
+import { installAudioUnlockListeners, playCue, unlockAudioContext } from "./audio/chimeAudioEngine";
 import { vault } from "./data/indexedDbVault";
 import { RoutineStoreProvider, useRoutineStore } from "./data/routineStore";
 import { DrawingSpaceScreen, SketchCanvasModal } from "./features/drawing";
@@ -193,16 +193,11 @@ function RootinesAppContent() {
     };
   }, []);
 
-  // Unlock Web Audio on the user's first pointer gesture anywhere in the app (mobile Safari/Chrome).
+  // Unlock Web Audio on iOS Safari / Home Screen PWA valid user gestures (touchend/click/keydown)
+  // and automatically recover if iOS puts AudioContext into the "interrupted" state after backgrounding.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handleFirstGesture = () => {
-      void unlockAudioContext();
-    };
-    window.addEventListener("pointerdown", handleFirstGesture, { once: true, passive: true });
-    return () => {
-      window.removeEventListener("pointerdown", handleFirstGesture);
-    };
+    return installAudioUnlockListeners(window);
   }, []);
 
   // Restore an interrupted foreground timer (or Celebration screen) from IndexedDB on reopen,

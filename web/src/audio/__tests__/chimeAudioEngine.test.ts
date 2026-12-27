@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SAMPLE_RATE,
   SOUND_CUE_OPTIONS,
+  encodePcmToWavBytes,
+  installAudioUnlockListeners,
   playCue,
   resetAudioContextForTests,
   synthesizeCuePcm,
@@ -40,6 +42,8 @@ describe("chimeAudioEngine", () => {
   const originalAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
   const originalWebkitAudioContext = (globalThis as { webkitAudioContext?: unknown })
     .webkitAudioContext;
+  const originalAudio = (globalThis as { Audio?: unknown }).Audio;
+  const originalAudioSession = (navigator as { audioSession?: unknown }).audioSession;
 
   afterEach(() => {
     resetAudioContextForTests();
@@ -53,6 +57,20 @@ describe("chimeAudioEngine", () => {
     } else {
       (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext =
         originalWebkitAudioContext;
+    }
+    if (originalAudio === undefined) {
+      delete (globalThis as { Audio?: unknown }).Audio;
+    } else {
+      (globalThis as { Audio?: unknown }).Audio = originalAudio;
+    }
+    if (originalAudioSession === undefined) {
+      delete (navigator as { audioSession?: unknown }).audioSession;
+    } else {
+      Object.defineProperty(navigator, "audioSession", {
+        value: originalAudioSession,
+        configurable: true,
+        writable: true
+      });
     }
     vi.restoreAllMocks();
   });
@@ -281,5 +299,203 @@ describe("chimeAudioEngine", () => {
     expect(stopSpies).toHaveLength(2);
     expect(stopSpies[0]).toHaveBeenCalledTimes(1);
     expect(stopSpies[1]).not.toHaveBeenCalled();
+  });
+
+  it("sets navigator.audioSession.type to playback on iOS Safari when available", async () => {
+    const audioSession = { type: "ambient" };
+    Object.defineProperty(navigator, "audioSession", {
+      value: audioSession,
+      configurable: true,
+      writable: true
+    });
+
+    class RunningAudioContext {
+      state = "running";
+      sampleRate = 44100;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const channelData = new Float32Array(length);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData
+        };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn()
+        };
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = RunningAudioContext;
+
+    const played = await playCue("starPop");
+    expect(played).toBe(true);
+    expect(audioSession.type).toBe("playback");
+  });
+
+  it("resumes an iOS Safari 'interrupted' AudioContext before playing a chime", async () => {
+    const startSpy = vi.fn();
+    const resumeSpy = vi.fn().mockImplementation(async function (this: { state: string }) {
+      this.state = "running";
+    });
+
+    class InterruptedAudioContext {
+      state = "interrupted";
+      sampleRate = 44100;
+      destination = {};
+      resume = resumeSpy;
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const channelData = new Float32Array(length);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData
+        };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          connect: vi.fn(),
+          start: startSpy,
+          stop: vi.fn()
+        };
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = InterruptedAudioContext;
+
+    const played = await playCue("starPop");
+    expect(played).toBe(true);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    // 1-sample silent unlock buffer + actual chime buffer (or at least the chime buffer)
+    expect(startSpy).toHaveBeenCalled();
+  });
+
+  it("encodes valid 16-bit mono RIFF/WAVE bytes and falls back to HTMLAudioElement when Web Audio stays interrupted", async () => {
+    const pcm = synthesizeCuePcm("starPop", false);
+    const wav = encodePcmToWavBytes(pcm, SAMPLE_RATE);
+    expect(String.fromCharCode(wav[0]!, wav[1]!, wav[2]!, wav[3]!)).toBe("RIFF");
+    expect(String.fromCharCode(wav[8]!, wav[9]!, wav[10]!, wav[11]!)).toBe("WAVE");
+    expect(wav.byteLength).toBe(44 + pcm.length * 2);
+
+    class StuckInterruptedAudioContext {
+      state = "interrupted";
+      sampleRate = 44100;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const channelData = new Float32Array(length);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData
+        };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn()
+        };
+      }
+    }
+
+    const playSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const pauseSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const createdSrcs: string[] = [];
+
+    class FakeHtmlAudio {
+      src: string;
+      preload = "";
+      currentTime = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play = vi.fn().mockResolvedValue(undefined);
+      pause = vi.fn();
+      constructor(src: string) {
+        this.src = src;
+        createdSrcs.push(src);
+        playSpies.push(this.play);
+        pauseSpies.push(this.pause);
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = StuckInterruptedAudioContext;
+    (globalThis as { Audio?: unknown }).Audio = FakeHtmlAudio;
+
+    const played1 = await playCue("starPop");
+    const played2 = await playCue("celebration");
+
+    expect(played1).toBe(true);
+    expect(played2).toBe(true);
+    expect(createdSrcs).toHaveLength(2);
+    expect(createdSrcs[0]!.startsWith("blob:") || createdSrcs[0]!.startsWith("data:audio/wav;base64,")).toBe(true);
+    expect(playSpies[0]).toHaveBeenCalledTimes(1);
+    expect(pauseSpies[0]).toHaveBeenCalledTimes(1);
+    expect(playSpies[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("installs persistent iOS gesture listeners that unlock on touchend and recover after interruption", async () => {
+    const created: GestureAudioContext[] = [];
+
+    class GestureAudioContext {
+      state = "suspended";
+      sampleRate = 44100;
+      destination = {};
+      resume = vi.fn().mockImplementation(async () => {
+        this.state = "running";
+      });
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const channelData = new Float32Array(length);
+        return {
+          duration: length / sampleRate,
+          length,
+          sampleRate,
+          getChannelData: () => channelData
+        };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn()
+        };
+      }
+      constructor() {
+        created.push(this);
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = GestureAudioContext;
+
+    const cleanup = installAudioUnlockListeners(window);
+    try {
+      window.dispatchEvent(new Event("touchend"));
+      await Promise.resolve();
+      const ctx = created[0];
+      expect(ctx).toBeDefined();
+      expect(ctx!.resume).toHaveBeenCalledTimes(1);
+      expect(ctx!.state).toBe("running");
+
+      // Simulate iOS backgrounding interrupting the AudioContext, then user taps again
+      ctx!.state = "interrupted";
+      window.dispatchEvent(new Event("click"));
+      await Promise.resolve();
+      expect(ctx!.resume).toHaveBeenCalledTimes(2);
+      expect(ctx!.state).toBe("running");
+    } finally {
+      cleanup();
+    }
   });
 });

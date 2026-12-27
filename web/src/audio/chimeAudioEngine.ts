@@ -48,16 +48,29 @@ interface AudioBufferSourceNodeLike {
 
 interface AudioContextLike {
   state: string;
+  sampleRate?: number;
   destination: unknown;
   resume(): Promise<void>;
   createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike;
   createBufferSource(): AudioBufferSourceNodeLike;
 }
 
+interface HtmlAudioLike {
+  preload?: string;
+  currentTime?: number;
+  onended: (() => void) | null;
+  onerror: (() => void) | null;
+  play(): Promise<void> | void;
+  pause(): void;
+}
+
 type AudioContextCtor = new () => AudioContextLike;
+type HtmlAudioCtor = new (src: string) => HtmlAudioLike;
 
 let cachedAudioContext: AudioContextLike | null = null;
 let activeSourceNode: AudioBufferSourceNodeLike | null = null;
+let activeHtmlAudio: HtmlAudioLike | null = null;
+let activeHtmlAudioUrl: string | null = null;
 
 function getAudioContextConstructor(): AudioContextCtor | null {
   const scope = globalThis as {
@@ -66,6 +79,158 @@ function getAudioContextConstructor(): AudioContextCtor | null {
   };
   const ctor = scope.AudioContext ?? scope.webkitAudioContext;
   return typeof ctor === "function" ? ctor : null;
+}
+
+/**
+ * On iOS 17+ Safari and Home Screen PWAs, navigator.audioSession defaults to
+ * "ambient", which is silenced whenever the physical ringer/mute switch is on.
+ * Setting type = "playback" routes chimes to the media playback channel.
+ */
+function configurePlaybackAudioSession(): void {
+  try {
+    const nav = globalThis.navigator as
+      | (Navigator & { audioSession?: { type?: string } })
+      | undefined;
+    if (nav?.audioSession && nav.audioSession.type !== "playback") {
+      nav.audioSession.type = "playback";
+    }
+  } catch {
+    // Ignore unsupported or read-only audioSession implementations.
+  }
+}
+
+function stopActivePlayback(): void {
+  if (activeSourceNode) {
+    try {
+      activeSourceNode.stop?.(0);
+    } catch {
+      // Ignore already-stopped source node
+    }
+    activeSourceNode = null;
+  }
+  if (activeHtmlAudio) {
+    try {
+      activeHtmlAudio.onended = null;
+      activeHtmlAudio.onerror = null;
+      activeHtmlAudio.pause();
+    } catch {
+      // Ignore already-stopped HTMLAudioElement
+    }
+    activeHtmlAudio = null;
+  }
+  if (activeHtmlAudioUrl) {
+    try {
+      if (activeHtmlAudioUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(activeHtmlAudioUrl);
+      }
+    } catch {
+      // Ignore URL cleanup errors
+    }
+    activeHtmlAudioUrl = null;
+  }
+}
+
+/**
+ * Encodes normalized mono Float32 PCM samples into a 16-bit little-endian
+ * RIFF/WAVE byte buffer for HTMLAudioElement fallback playback on iOS Safari.
+ */
+export function encodePcmToWavBytes(
+  pcm: Float32Array,
+  sampleRate = SAMPLE_RATE
+): Uint8Array {
+  const dataByteLength = pcm.length * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(36, "data");
+  view.setUint32(40, dataByteLength, true);
+
+  let offset = 44;
+  for (let i = 0; i < pcm.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, pcm[i] ?? 0));
+    const int16 = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    view.setInt16(offset, int16, true);
+    offset += 2;
+  }
+
+  return new Uint8Array(buffer);
+}
+
+function wavBytesToSrc(wavBytes: Uint8Array): string {
+  if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    const copy = new Uint8Array(wavBytes.byteLength);
+    copy.set(wavBytes);
+    return URL.createObjectURL(new Blob([copy], { type: "audio/wav" }));
+  }
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < wavBytes.length; i += chunkSize) {
+    const slice = wavBytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+async function playPcmViaHtmlAudio(pcm: Float32Array): Promise<boolean> {
+  const AudioCtor = (globalThis as { Audio?: HtmlAudioCtor }).Audio;
+  if (typeof AudioCtor !== "function") return false;
+
+  try {
+    configurePlaybackAudioSession();
+    stopActivePlayback();
+    const wavBytes = encodePcmToWavBytes(pcm, SAMPLE_RATE);
+    const src = wavBytesToSrc(wavBytes);
+    const audio = new AudioCtor(src);
+    audio.preload = "auto";
+    activeHtmlAudio = audio;
+    activeHtmlAudioUrl = src;
+
+    const cleanup = () => {
+      if (activeHtmlAudio === audio) {
+        activeHtmlAudio = null;
+      }
+      if (activeHtmlAudioUrl === src) {
+        if (src.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(src);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+        activeHtmlAudioUrl = null;
+      }
+    };
+    audio.onended = cleanup;
+    audio.onerror = cleanup;
+
+    const playResult = audio.play();
+    if (!playResult || typeof (playResult as Promise<void>).then !== "function") {
+      cleanup();
+      return false;
+    }
+    await playResult;
+    return true;
+  } catch {
+    stopActivePlayback();
+    return false;
+  }
 }
 
 function buildCueNotes(cue: string, isChristmas: boolean): SynthNote[] {
@@ -280,7 +445,20 @@ export function synthesizeCuePcm(cue: string, isChristmas = false): Float32Array
   return pcm;
 }
 
-export async function unlockAudioContext(): Promise<boolean> {
+function startBufferOnContext(ctx: AudioContextLike, pcm: Float32Array): void {
+  stopActivePlayback();
+  const buffer = ctx.createBuffer(1, pcm.length, SAMPLE_RATE);
+  buffer.getChannelData(0).set(pcm);
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+  activeSourceNode = source;
+  source.start(0);
+}
+
+export async function unlockAudioContext(options?: { primeSilentBuffer?: boolean }): Promise<boolean> {
+  configurePlaybackAudioSession();
   const Ctor = getAudioContextConstructor();
   if (!Ctor) return false;
 
@@ -288,13 +466,52 @@ export async function unlockAudioContext(): Promise<boolean> {
     if (!cachedAudioContext || cachedAudioContext.state === "closed") {
       cachedAudioContext = new Ctor();
     }
-    if (cachedAudioContext.state === "suspended") {
+    // Handle both standard "suspended" and Apple iOS Safari "interrupted" states.
+    if (cachedAudioContext.state !== "running") {
+      if (options?.primeSilentBuffer) {
+        try {
+          const silent = cachedAudioContext.createBuffer(1, 1, SAMPLE_RATE);
+          const source = cachedAudioContext.createBufferSource();
+          source.buffer = silent;
+          source.connect(cachedAudioContext.destination);
+          source.start(0);
+        } catch {
+          // Non-fatal; resume() still attempts unlock.
+        }
+      }
       await cachedAudioContext.resume();
     }
-    return cachedAudioContext.state !== "suspended" && cachedAudioContext.state !== "closed";
+    return cachedAudioContext.state === "running";
   } catch {
     return false;
   }
+}
+
+/**
+ * Installs persistent user-gesture listeners for iOS Safari & Home Screen PWAs.
+ * Unlike a one-shot pointerdown listener (which WebKit ignores for audio unlock),
+ * listening on touchend/click/keydown/pointerdown unlocks on first valid tap and
+ * automatically recovers if iOS interrupts the AudioContext after backgrounding.
+ */
+export function installAudioUnlockListeners(target: EventTarget): () => void {
+  const events: readonly string[] = ["touchend", "click", "keydown", "pointerdown"];
+  const handleGesture = () => {
+    if (cachedAudioContext && cachedAudioContext.state === "running") {
+      configurePlaybackAudioSession();
+      return;
+    }
+    void unlockAudioContext({ primeSilentBuffer: true });
+  };
+
+  for (const eventName of events) {
+    target.addEventListener(eventName, handleGesture, { passive: true, capture: true });
+  }
+
+  return () => {
+    for (const eventName of events) {
+      target.removeEventListener(eventName, handleGesture, { capture: true });
+    }
+  };
 }
 
 export async function playCue(
@@ -303,35 +520,30 @@ export async function playCue(
 ): Promise<boolean> {
   if (options?.enabled === false) return false;
 
-  try {
-    const unlocked = await unlockAudioContext();
-    if (!unlocked || !cachedAudioContext) return false;
+  configurePlaybackAudioSession();
+  const pcm = synthesizeCuePcm(cue, options?.isChristmas ?? false);
 
-    if (activeSourceNode) {
-      try {
-        activeSourceNode.stop?.(0);
-      } catch {
-        // Ignore already-stopped source node
-      }
-      activeSourceNode = null;
+  try {
+    // Fast synchronous path when AudioContext is already running: preserves
+    // iOS Safari user-gesture activation without yielding to a microtask.
+    if (cachedAudioContext && cachedAudioContext.state === "running") {
+      startBufferOnContext(cachedAudioContext, pcm);
+      return true;
     }
 
-    const pcm = synthesizeCuePcm(cue, options?.isChristmas ?? false);
-    const buffer = cachedAudioContext.createBuffer(1, pcm.length, SAMPLE_RATE);
-    buffer.getChannelData(0).set(pcm);
-
-    const source = cachedAudioContext.createBufferSource();
-    source.buffer = buffer;
-    source.connect(cachedAudioContext.destination);
-    activeSourceNode = source;
-    source.start(0);
-    return true;
+    const unlocked = await unlockAudioContext();
+    if (unlocked && cachedAudioContext && cachedAudioContext.state === "running") {
+      startBufferOnContext(cachedAudioContext, pcm);
+      return true;
+    }
   } catch {
-    return false;
+    // Fall through to HTMLAudioElement WAV fallback.
   }
+
+  return playPcmViaHtmlAudio(pcm);
 }
 
 export function resetAudioContextForTests(): void {
-  activeSourceNode = null;
+  stopActivePlayback();
   cachedAudioContext = null;
 }
