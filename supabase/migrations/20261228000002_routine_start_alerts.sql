@@ -44,7 +44,8 @@ BEGIN
       RETURN NULL;
     END IF;
   END IF;
-  IF NEW.routine_start_epoch_millis < extract(epoch FROM now()) * 1000 - 300000 THEN
+  -- clock_timestamp(), not now(): now() is frozen at transaction start
+  IF NEW.routine_start_epoch_millis < extract(epoch FROM clock_timestamp()) * 1000 - 300000 THEN
     RETURN NULL;
   END IF;
 
