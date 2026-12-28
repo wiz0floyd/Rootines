@@ -527,21 +527,26 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
 
   -- 16b. Tree Incentive & Grove constraints and progress_revision restart
+  -- Uses its own child: child_1 was tombstone-deleted in step 8.
+  INSERT INTO public.children (id, household_id, name)
+  VALUES ('child_tree', 'hh_family_1', 'Ivy');
+
   UPDATE public.children
   SET tree_incentive_title = 'Ice cream trip',
       tree_incentive_target_stars = 20,
       on_time_completions = 20,
       total_completions = 20
-  WHERE household_id = 'hh_family_1' AND id = 'child_1';
+  WHERE household_id = 'hh_family_1' AND id = 'child_tree';
 
+  v_failed := false;
   BEGIN
     UPDATE public.children
     SET tree_incentive_target_stars = 0
-    WHERE household_id = 'hh_family_1' AND id = 'child_1';
-    RAISE EXCEPTION 'Expected tree_incentive_target_stars CHECK violation';
+    WHERE household_id = 'hh_family_1' AND id = 'child_tree';
   EXCEPTION WHEN check_violation THEN
-    -- Expected: target stars must be between 1 and 999
+    v_failed := true;
   END;
+  ASSERT v_failed, 'tree_incentive_target_stars = 0 MUST be rejected';
 
   UPDATE public.children
   SET on_time_completions = 0,
@@ -549,12 +554,12 @@ BEGIN
       progress_revision = progress_revision + 1,
       tree_incentive_title = '',
       tree_grove_history = '["grv_test1|1735000000000|20|20|starlight_tree|Ice cream trip"]'::jsonb
-  WHERE household_id = 'hh_family_1' AND id = 'child_1';
+  WHERE household_id = 'hh_family_1' AND id = 'child_tree';
 
   SELECT count(*) INTO v_count
   FROM public.children
   WHERE household_id = 'hh_family_1'
-    AND id = 'child_1'
+    AND id = 'child_tree'
     AND on_time_completions = 0
     AND total_completions = 0
     AND jsonb_array_length(tree_grove_history) = 1;
