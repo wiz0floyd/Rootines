@@ -42,6 +42,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Phase 1 PWA & Supabase Scaffold](docs/features/pwa-phase1-scaffold.md)
 - [Phase 0 Cross-Platform Architecture](docs/architecture/phase0-cross-platform-readiness.md)
 - [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
+- [Tree Incentive Goals & Grove Restart](docs/features/tree-incentive-and-grove.md) — parent-configurable tree rewards & star targets, toddler-safe Claim & Plant New Tree flow, synced Grove trophy log, and prominent Active Timer step medallions.
 - [Live Routine Timer Sync & Epoch Watermark](docs/features/live-timer-sync.md)
 - [Drag-to-Reorder Stability](docs/features/drag-reorder.md)
 - [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)
