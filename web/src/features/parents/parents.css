@@ -577,3 +577,33 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+
+/* Parents Corner — Tree Incentive & Grove Goal (AC-TG2, AC-TG4) */
+.parents-incentive-custom-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.parents-incentive-custom-input {
+  min-width: 5.5rem;
+  flex: 0 1 8rem;
+}
+
+.parents-grove-divider {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding-top: 0.75rem;
+  border-top: 2px dashed var(--color-card-border);
+}
+
+.parents-grove-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}

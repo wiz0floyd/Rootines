@@ -800,6 +800,20 @@ test.describe("Phase 1 End-to-End User Flows", () => {
         parseFloat(timerHeroSvgMetrics.radiusRaw) >= timerHeroSvgMetrics.halfWidth - 1
     ).toBe(true);
 
+    // AC-TIM-MED1: custom icon fills the hero medallion edge-to-edge (no inner ring gap)
+    const timerHeroFill = await page.locator(".timer-hero-medallion").evaluate((frame) => {
+      const svg = frame.querySelector<SVGSVGElement>("svg.icon-preview-svg")!;
+      const frameStyle = window.getComputedStyle(frame);
+      const borderWidth = parseFloat(frameStyle.borderTopWidth) || 0;
+      const innerDiameter = frame.getBoundingClientRect().width - borderWidth * 2;
+      return {
+        hasCustomClass: frame.classList.contains("timer-hero-medallion--custom"),
+        fillRatio: svg.getBoundingClientRect().width / innerDiameter
+      };
+    });
+    expect(timerHeroFill.hasCustomClass).toBe(true);
+    expect(timerHeroFill.fillRatio).toBeGreaterThanOrEqual(0.95);
+
     await assertWcagAndTargets(page, "Active Timer Bedtime Dark with custom icon");
 
     // Return to Home -> Drawing Space and verify circular gallery previews AND matching circular drawing canvas
@@ -1248,4 +1262,73 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
     await assertWcagAndTargets(page, "Notification & Chime Settings 360x800 @ 200% scale");
   });
+
+  for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"]) {
+    test(`AC-TG1..TG5, AC-TG7: ${theme}: parent sets a tree reward, child claims it through the Parent Gate, Grove survives reload, WCAG 2.1 AA at 360x800 & 200% scale`, async ({
+      page
+    }) => {
+      const reward = "Ice cream trip with Grandma and Grandpa";
+      const auditBothScales = async (label: string) => {
+        await assertWcagAndTargets(page, `${label} (${theme}) 360x800`);
+        const scale = await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+        await assertWcagAndTargets(page, `${label} (${theme}) 360x800 @ 200% scale`);
+        await scale.evaluate((node) => (node as Element).remove());
+      };
+
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.addInitScript((key) => {
+        window.localStorage.setItem("rootines.theme", key);
+      }, theme);
+      await page.goto("/");
+      await waitForHomeHydrated(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+      // Parent: 0-star guard, then award 1 star and save a 1-star reward goal
+      await openParentsCornerFromHome(page);
+      const incentive = page.getByRole("region", { name: /tree incentive & grove goal/i });
+      const awardNow = incentive.getByRole("button", { name: /award & plant new tree now/i });
+      await expect(awardNow).toBeDisabled();
+      await page.getByRole("button", { name: "Add 1 star" }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(awardNow).toBeEnabled();
+
+      await incentive.getByRole("button", { name: "Save Incentive" }).click();
+      await expect(incentive.getByRole("alert")).toContainText(/enter an incentive/i);
+      await incentive.getByLabel("Incentive / Reward").fill(reward);
+      await incentive.getByLabel("Custom star goal").fill("1");
+      await incentive.getByRole("button", { name: "Save Incentive" }).click();
+      await expect(incentive.getByRole("status")).toContainText(reward);
+      await auditBothScales("Parents Corner tree incentive");
+
+      // Child: Home shows Ready, claim passes through the Parent Gate
+      await page.goto("/");
+      await waitForHomeHydrated(page);
+      const heroBody = page.getByTestId("home-tree-progress-button");
+      await expect(heroBody).toContainText(`Ready! ${reward}`);
+      await auditBothScales("Home reward ready");
+
+      await heroBody.click();
+      const sheet = page.getByTestId("tree-garden-progress-sheet");
+      await expect(sheet.getByTestId("tree-incentive-section")).toBeVisible();
+      await auditBothScales("Tree sheet reward ready");
+
+      await sheet.getByRole("button", { name: /claim reward & plant new tree/i }).click();
+      await expect(page.getByTestId("plant-new-tree-modal")).toHaveCount(0);
+      await solveParentGate(page);
+      const plantModal = page.getByTestId("plant-new-tree-modal");
+      await expect(plantModal).toBeVisible();
+      await auditBothScales("Plant a New Tree");
+
+      await plantModal.getByRole("button", { name: /confirm & plant new tree/i }).click();
+      await expect(sheet.getByTestId("tree-grove-section")).toContainText(reward);
+      await expect(sheet.getByTestId("tree-incentive-section")).toHaveCount(0);
+      await auditBothScales("Tree sheet Grove");
+
+      // The Grove and the fresh sprout persist
+      await page.reload();
+      await waitForHomeHydrated(page);
+      await expect(heroBody).toContainText("0 stars");
+      await expect(heroBody).toContainText("tree grown in Grove");
+    });
+  }
 });

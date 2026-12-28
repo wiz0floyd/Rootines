@@ -1,10 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ALL_THEME_KEYS,
+  DEFAULT_TREE_INCENTIVE_TARGET_STARS,
   StarAdjustmentCodec,
   StarAdjustmentMath,
   StarAdjustmentReason,
   THEME_TOKENS,
+  TREE_INCENTIVE_PRESETS,
+  TreeGroveCodec,
   TreeGrowthEngine,
   type ChildProfile,
   type ThemeKey
@@ -15,6 +18,7 @@ import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustratio
 import { IconPickerModal } from "../../components/IconPickerModal";
 import { IconPreview } from "../../components/IconPreview";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
+import { PlantNewTreeModal } from "../home/PlantNewTreeModal";
 import {
   SOCIAL_AUTH_PROVIDER_LABELS,
   type SocialAuthProvider,
@@ -288,6 +292,25 @@ export function ParentsCornerScreen({
   const [starError, setStarError] = useState<string | null>(null);
   const [savingStars, setSavingStars] = useState(false);
 
+  // Tree Incentive & Grove Goal state
+  const savedIncentiveTitle = TreeGroveCodec.sanitizeIncentiveTitle(
+    activeChild?.treeIncentiveTitle
+  );
+  const savedIncentiveTarget = TreeGroveCodec.clampTargetStars(
+    activeChild?.treeIncentiveTargetStars ?? DEFAULT_TREE_INCENTIVE_TARGET_STARS
+  );
+  const savedGroveCount = (activeChild?.treeGroveHistory ?? []).length;
+
+  const [incentiveTitleInput, setIncentiveTitleInput] = useState<string>(savedIncentiveTitle);
+  const [incentiveTargetInput, setIncentiveTargetInput] = useState<string>(
+    String(savedIncentiveTarget)
+  );
+  const [incentiveStatus, setIncentiveStatus] = useState<string | null>(null);
+  const [incentiveError, setIncentiveError] = useState<string | null>(null);
+  const [savingIncentive, setSavingIncentive] = useState(false);
+  const [plantModalOpen, setPlantModalOpen] = useState(false);
+  const [plantingTree, setPlantingTree] = useState(false);
+
   useEffect(() => {
     setPreviewOnTime(savedOnTime);
     setPreviewIsReset(false);
@@ -296,6 +319,13 @@ export function ParentsCornerScreen({
     setConfirmResetTree(false);
     setShowAllHistory(false);
   }, [activeChild?.id, savedOnTime, savedTotal]);
+
+  useEffect(() => {
+    setIncentiveTitleInput(savedIncentiveTitle);
+    setIncentiveTargetInput(String(savedIncentiveTarget));
+    setIncentiveError(null);
+    setPlantModalOpen(false);
+  }, [activeChild?.id, savedIncentiveTitle, savedIncentiveTarget]);
 
   const previewCounts = useMemo(
     () =>
@@ -421,6 +451,92 @@ export function ParentsCornerScreen({
       setStarError(err instanceof Error ? err.message : "Could not save star adjustment.");
     } finally {
       setSavingStars(false);
+    }
+  };
+
+  const handleSaveIncentive = async () => {
+    if (!activeChild || savingIncentive) return;
+    const cleanedTitle = TreeGroveCodec.sanitizeIncentiveTitle(incentiveTitleInput);
+    if (cleanedTitle.length === 0) {
+      setIncentiveError("Enter an incentive or reward name before saving.");
+      setIncentiveStatus(null);
+      return;
+    }
+    const trimmedTarget = incentiveTargetInput.trim();
+    if (!/^\d+$/.test(trimmedTarget)) {
+      setIncentiveError(
+        `Enter a whole number between ${TreeGroveCodec.MIN_TARGET_STARS} and ${TreeGroveCodec.MAX_TARGET_STARS}.`
+      );
+      setIncentiveStatus(null);
+      return;
+    }
+    const parsedTarget = Number.parseInt(trimmedTarget, 10);
+    if (
+      !Number.isInteger(parsedTarget) ||
+      parsedTarget < TreeGroveCodec.MIN_TARGET_STARS ||
+      parsedTarget > TreeGroveCodec.MAX_TARGET_STARS
+    ) {
+      setIncentiveError(
+        `Enter a whole number between ${TreeGroveCodec.MIN_TARGET_STARS} and ${TreeGroveCodec.MAX_TARGET_STARS}.`
+      );
+      setIncentiveStatus(null);
+      return;
+    }
+
+    setSavingIncentive(true);
+    setIncentiveError(null);
+    setIncentiveStatus(null);
+    try {
+      await store.updateChildTreeIncentive(activeChild.id, cleanedTitle, parsedTarget);
+      setIncentiveStatus(
+        `Saved incentive goal "${cleanedTitle}" (${parsedTarget} ★) for ${activeChild.name}.`
+      );
+    } catch (err) {
+      setIncentiveError(err instanceof Error ? err.message : "Could not save incentive goal.");
+    } finally {
+      setSavingIncentive(false);
+    }
+  };
+
+  const handleClearIncentive = async () => {
+    if (!activeChild || savingIncentive) return;
+    setSavingIncentive(true);
+    setIncentiveError(null);
+    setIncentiveStatus(null);
+    try {
+      await store.updateChildTreeIncentive(
+        activeChild.id,
+        "",
+        DEFAULT_TREE_INCENTIVE_TARGET_STARS
+      );
+      setIncentiveTitleInput("");
+      setIncentiveTargetInput(String(DEFAULT_TREE_INCENTIVE_TARGET_STARS));
+      setIncentiveStatus(`Cleared active tree incentive for ${activeChild.name}.`);
+    } catch (err) {
+      setIncentiveError(err instanceof Error ? err.message : "Could not clear incentive.");
+    } finally {
+      setSavingIncentive(false);
+    }
+  };
+
+  const handleConfirmPlantNewTree = async (keepIncentive: boolean) => {
+    if (!activeChild || plantingTree) return;
+    setPlantingTree(true);
+    setIncentiveError(null);
+    setIncentiveStatus(null);
+    try {
+      await store.redeemTreeIncentive(activeChild.id, { keepIncentive });
+      if (parentSettings.chimesEnabled) {
+        playCue("fanfare");
+      }
+      setPlantModalOpen(false);
+      setIncentiveStatus(
+        `Planted a fresh Tiny Sprout for ${activeChild.name} and saved their grown tree to the Grove!`
+      );
+    } catch (err) {
+      setIncentiveError(err instanceof Error ? err.message : "Could not plant a new tree.");
+    } finally {
+      setPlantingTree(false);
     }
   };
 
@@ -1004,7 +1120,7 @@ export function ParentsCornerScreen({
                     disabled={savedOnTime === 0 && savedTotal === 0}
                     onClick={() => setConfirmResetTree(true)}
                   >
-                    Reset Tree to 0 ★
+                    Reset Tree to 0 ★ (without saving to Grove)
                   </button>
                   {savedOnTime === 0 && savedTotal === 0 ? (
                     <span className="form-hint">Tree is already at 0 ★.</span>
@@ -1013,6 +1129,148 @@ export function ParentsCornerScreen({
               )}
             </div>
           ) : null}
+        </section>
+      ) : null}
+
+      {/* Tree Incentive & Grove Goal (AC-TG2, AC-TG4) */}
+      {activeChild ? (
+        <section className="story-card" aria-labelledby={`${baseId}-incentive-heading`}>
+          <h2 id={`${baseId}-incentive-heading`} className="card-heading">
+            <span aria-hidden="true">🎁 </span>
+            <span>Tree Incentive &amp; Grove Goal</span>
+          </h2>
+          <p className="card-copy">
+            Set a real-world reward for {activeChild.name} to work toward. When they reach the star
+            goal, they can claim it, save this tree in their Grove, and plant a fresh sprout!
+          </p>
+
+          <div className="form-field">
+            <label className="form-label" htmlFor={`${baseId}-incentive-title`}>
+              Incentive / Reward
+            </label>
+            <input
+              id={`${baseId}-incentive-title`}
+              type="text"
+              className="text-input"
+              maxLength={TreeGroveCodec.MAX_INCENTIVE_TITLE_LENGTH}
+              placeholder="e.g., Ice cream trip, New storybook"
+              value={incentiveTitleInput}
+              onChange={(e) => {
+                setIncentiveTitleInput(e.target.value);
+                setIncentiveError(null);
+              }}
+            />
+          </div>
+
+          <div className="parents-reason-group">
+            <span className="form-label">Stars needed to plant a new tree</span>
+            <div className="choice-grid" role="group" aria-label="Star goal presets">
+              {TREE_INCENTIVE_PRESETS.map((preset) => {
+                const isSelected = incentiveTargetInput.trim() === String(preset);
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="choice-pill"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setIncentiveTargetInput(String(preset));
+                      setIncentiveError(null);
+                    }}
+                  >
+                    {isSelected ? <span aria-hidden="true">✓</span> : null}
+                    <span>{preset}</span>
+                    <span aria-hidden="true">★</span>
+                    <span className="visually-hidden"> stars</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="parents-incentive-custom-row">
+              <label className="form-label" htmlFor={`${baseId}-incentive-target`}>
+                Custom star goal
+              </label>
+              <input
+                id={`${baseId}-incentive-target`}
+                type="number"
+                inputMode="numeric"
+                className="text-input parents-incentive-custom-input"
+                min={TreeGroveCodec.MIN_TARGET_STARS}
+                max={TreeGroveCodec.MAX_TARGET_STARS}
+                value={incentiveTargetInput}
+                onChange={(e) => {
+                  setIncentiveTargetInput(e.target.value);
+                  setIncentiveError(null);
+                }}
+              />
+            </div>
+          </div>
+
+          {incentiveStatus ? (
+            <div className="inline-alert inline-alert--success" role="status" aria-live="polite">
+              <span aria-hidden="true">✓</span>
+              <span>{incentiveStatus}</span>
+            </div>
+          ) : null}
+          {incentiveError ? (
+            <div className="inline-alert inline-alert--error" role="alert">
+              <span aria-hidden="true">!</span>
+              <span>{incentiveError}</span>
+            </div>
+          ) : null}
+
+          <div className="parents-action-row">
+            <button
+              type="button"
+              className="primary-button"
+              disabled={savingIncentive}
+              onClick={() => void handleSaveIncentive()}
+            >
+              Save Incentive
+            </button>
+            {savedIncentiveTitle.length > 0 ? (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={savingIncentive}
+                onClick={() => void handleClearIncentive()}
+              >
+                Clear Goal
+              </button>
+            ) : null}
+          </div>
+
+          <div className="parents-grove-divider">
+            <div className="parents-grove-summary-row">
+              <span className="form-label">
+                <span aria-hidden="true">🌳 </span>
+                <span>{activeChild.name}&apos;s Grove</span>
+              </span>
+              <span className="badge-pill">
+                {pluralize(savedGroveCount, "tree grown", "trees grown")}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={savedOnTime === 0 || plantingTree}
+              onClick={() => setPlantModalOpen(true)}
+            >
+              <span aria-hidden="true">🌱</span>
+              <span>Award &amp; Plant New Tree Now</span>
+            </button>
+            {savedOnTime === 0 ? (
+              <span className="form-hint">Earn at least 1 ★ before planting a new tree.</span>
+            ) : null}
+          </div>
+
+          <PlantNewTreeModal
+            isOpen={plantModalOpen}
+            child={activeChild}
+            busy={plantingTree}
+            onClose={() => setPlantModalOpen(false)}
+            onConfirm={handleConfirmPlantNewTree}
+          />
         </section>
       ) : null}
 

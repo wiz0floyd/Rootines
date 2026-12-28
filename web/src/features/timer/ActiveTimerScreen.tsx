@@ -11,7 +11,7 @@ import {
   type RoutineSegment
 } from "@rootines/domain";
 import { playCue } from "../../audio/chimeAudioEngine";
-import { IconPreview } from "../../components/IconPreview";
+import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
 import { ModalSheet } from "../../components/ModalSheet";
 import { useRoutineStore } from "../../data/routineStore";
 import {
@@ -1037,14 +1037,25 @@ export function ActiveTimerScreen({
                 </div>
 
                 {/* Giant centered circular colored-pencil medallion */}
-                <div className="timer-hero-medallion" aria-hidden="true">
-                  <IconPreview
-                    iconKey={currentSeg.iconKey}
-                    customIcons={customIcons}
-                    size={84}
-                    decorative
-                  />
-                </div>
+                {(() => {
+                  const isCustomHeroIcon = hasResolvedCustomIcon(currentSeg.iconKey, customIcons);
+                  return (
+                    <div
+                      className={`timer-hero-medallion ${
+                        isCustomHeroIcon ? "timer-hero-medallion--custom" : ""
+                      }`.trim()}
+                      aria-hidden="true"
+                    >
+                      <IconPreview
+                        iconKey={currentSeg.iconKey}
+                        customIcons={customIcons}
+                        size={isCustomHeroIcon ? 152 : 104}
+                        frameless={isCustomHeroIcon}
+                        decorative
+                      />
+                    </div>
+                  );
+                })()}
 
                 <h2 className="timer-step-title">{currentSeg.title}</h2>
 

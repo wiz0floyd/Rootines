@@ -8,6 +8,7 @@ import {
   type Routine
 } from "./models.js";
 import { StarAdjustmentCodec, StarAdjustmentMath } from "./starAdjustment.js";
+import { DEFAULT_TREE_INCENTIVE_TARGET_STARS, TreeGroveCodec } from "./treeGrove.js";
 
 export type CloudDeleteEntityType = "child" | "routine" | "icon";
 
@@ -110,7 +111,12 @@ function childChanged(a: ChildProfile, b: ChildProfile): boolean {
     a.avatarIconKey !== b.avatarIconKey ||
     a.colorKey !== b.colorKey ||
     a.sortOrder !== b.sortOrder ||
-    a.starAdjustmentHistory.join("\n") !== b.starAdjustmentHistory.join("\n")
+    a.starAdjustmentHistory.join("\n") !== b.starAdjustmentHistory.join("\n") ||
+    TreeGroveCodec.sanitizeIncentiveTitle(a.treeIncentiveTitle) !==
+      TreeGroveCodec.sanitizeIncentiveTitle(b.treeIncentiveTitle) ||
+    TreeGroveCodec.clampTargetStars(a.treeIncentiveTargetStars) !==
+      TreeGroveCodec.clampTargetStars(b.treeIncentiveTargetStars) ||
+    (a.treeGroveHistory ?? []).join("\n") !== (b.treeGroveHistory ?? []).join("\n")
   );
 }
 
@@ -345,9 +351,26 @@ export const NonDestructiveSyncMerger = {
           avatarIconKey:
             local.avatarIconKey.trim().length > 0 ? local.avatarIconKey : cloud.avatarIconKey,
           colorKey: local.colorKey.trim().length > 0 ? local.colorKey : cloud.colorKey,
-          sortOrder: local.sortOrder
+          sortOrder: local.sortOrder,
+          treeIncentiveTitle: TreeGroveCodec.sanitizeIncentiveTitle(local.treeIncentiveTitle),
+          treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(
+            local.treeIncentiveTargetStars ?? DEFAULT_TREE_INCENTIVE_TARGET_STARS
+          )
         }
-      : cloud;
+      : {
+          ...cloud,
+          treeIncentiveTitle: TreeGroveCodec.sanitizeIncentiveTitle(cloud.treeIncentiveTitle),
+          treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(
+            cloud.treeIncentiveTargetStars ?? DEFAULT_TREE_INCENTIVE_TARGET_STARS
+          )
+        };
+
+    const mergedGrove = TreeGroveCodec.mergeHistories(
+      local.treeGroveHistory,
+      cloud.treeGroveHistory
+    );
+    const cloudGroveNormalized = TreeGroveCodec.sanitizeHistoryList(cloud.treeGroveHistory);
+    const groveNeedsPush = mergedGrove.join("\n") !== cloudGroveNormalized.join("\n");
 
     if (localRev > cloudRev) {
       return {
@@ -359,7 +382,8 @@ export const NonDestructiveSyncMerger = {
           starAdjustmentHistory: StarAdjustmentCodec.mergeHistories(
             local.starAdjustmentHistory,
             cloud.starAdjustmentHistory
-          )
+          ),
+          treeGroveHistory: mergedGrove
         },
         cloudNeedsProgressUpdate: true
       };
@@ -375,9 +399,10 @@ export const NonDestructiveSyncMerger = {
           starAdjustmentHistory: StarAdjustmentCodec.mergeHistories(
             cloud.starAdjustmentHistory,
             local.starAdjustmentHistory
-          )
+          ),
+          treeGroveHistory: mergedGrove
         },
-        cloudNeedsProgressUpdate: false
+        cloudNeedsProgressUpdate: groveNeedsPush
       };
     }
 
@@ -399,9 +424,10 @@ export const NonDestructiveSyncMerger = {
         starAdjustmentHistory: StarAdjustmentCodec.mergeHistories(
           local.starAdjustmentHistory,
           cloud.starAdjustmentHistory
-        )
+        ),
+        treeGroveHistory: mergedGrove
       },
-      cloudNeedsProgressUpdate: mergedOn > cloudOn || mergedTot > cloudTot
+      cloudNeedsProgressUpdate: mergedOn > cloudOn || mergedTot > cloudTot || groveNeedsPush
     };
   },
 

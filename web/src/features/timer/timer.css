@@ -383,6 +383,15 @@ div.timer-strip-chip {
   flex-shrink: 0;
 }
 
+.timer-hero-medallion--custom {
+  box-shadow: none;
+}
+
+.timer-hero-medallion--custom > * {
+  width: 100% !important;
+  height: 100% !important;
+}
+
 .timer-flex-pips {
   display: inline-flex;
   flex-wrap: wrap;

@@ -27,6 +27,9 @@ export interface ChildProfile {
   totalCompletions: number;
   progressRevision: number;
   starAdjustmentHistory: string[];
+  treeIncentiveTitle?: string;
+  treeIncentiveTargetStars?: number;
+  treeGroveHistory?: string[];
 }
 
 export interface RoutineSegment {

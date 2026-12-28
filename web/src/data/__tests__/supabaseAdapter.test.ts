@@ -134,11 +134,22 @@ describe("supabaseAdapter", () => {
         "progress_revision",
         "sort_order",
         "star_adjustment_history",
-        "total_completions"
+        "total_completions",
+        "tree_grove_history",
+        "tree_incentive_target_stars",
+        "tree_incentive_title"
       ].sort()
     );
     expect(row.avatar_icon_key).toBe("sketch_12345678-1234-4123-8123-123456789abc");
-    expect(rowToChild(row)).toEqual(child);
+    expect(row.tree_incentive_title).toBe("");
+    expect(row.tree_incentive_target_stars).toBe(20);
+    expect(row.tree_grove_history).toEqual([]);
+    expect(rowToChild(row)).toEqual({
+      ...child,
+      treeIncentiveTitle: "",
+      treeIncentiveTargetStars: 20,
+      treeGroveHistory: []
+    });
   });
 
   it("maps routine rows with exact SQL column parity", () => {

@@ -6,4 +6,5 @@ export * from "./models.js";
 export * from "./starAdjustment.js";
 export * from "./syncMerger.js";
 export * from "./theme.js";
+export * from "./treeGrove.js";
 export * from "./treeGrowth.js";
