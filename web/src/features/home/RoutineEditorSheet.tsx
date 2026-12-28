@@ -739,6 +739,7 @@ export function RoutineEditorSheet({
                         iconKey={child.avatarIconKey}
                         customIcons={customIcons}
                         size={24}
+                        colorKey={child.colorKey || "mint"}
                         decorative
                       />
                       <span>{child.name}</span>
@@ -1121,6 +1122,12 @@ export function RoutineEditorSheet({
         isOpen={pickerTarget !== null}
         selectedIconKey={pickerSelectedIconKey}
         customIcons={customIcons}
+        tintThemeKey={pickerTarget?.kind === "routine" ? themeKey : undefined}
+        tintColorKey={
+          pickerTarget?.kind === "step"
+            ? (segments.find((seg) => seg.segmentId === pickerTarget.segmentId)?.colorKey ?? "mint")
+            : undefined
+        }
         onClose={() => setPickerTarget(null)}
         onSelect={(selectedKey, suggestedLabel) => {
           if (pickerTarget?.kind === "routine") {

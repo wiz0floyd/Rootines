@@ -122,6 +122,7 @@ export function LiveCardCustomizeSheet({
         isOpen={showIconPicker}
         selectedIconKey={iconKey}
         customIcons={customIcons}
+        tintColorKey={colorKey}
         onSelect={(nextKey) => {
           setIconKey(nextKey);
           setShowIconPicker(false);
