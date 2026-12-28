@@ -18,10 +18,27 @@ export interface DueStartReminderRow {
   scheduled_fire_at: string;
 }
 
+export interface RoutineStartAlertRow {
+  subscription_id: string;
+  run_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezone: string;
+  child_id: string;
+  child_name: string;
+  routine_title: string;
+  started_by_name: string;
+  step_count: number;
+  expected_finish_at: string;
+}
+
 export interface RootinesPushPayload {
   title: string;
   body: string;
   routineId: string | null;
+  /** Opens this child's live timer when tapped. */
+  childId?: string;
   url: string;
   tag: string;
   isTest: boolean;
@@ -73,10 +90,24 @@ export function buildStartReminderPayload(row: DueStartReminderRow): RootinesPus
   };
 }
 
+export function buildRoutineStartAlertPayload(row: RoutineStartAlertRow): RootinesPushPayload {
+  const steps = `${row.step_count} ${row.step_count === 1 ? "step" : "steps"}`;
+  const finish = formatIsoTimeInTimezone(row.expected_finish_at, row.timezone);
+  return {
+    title: `${row.child_name} started ${row.routine_title}`,
+    body: `Started by ${row.started_by_name}. ${steps}, done around ${finish}.`,
+    routineId: null,
+    childId: row.child_id,
+    url: `/?openTimer=${encodeURIComponent(row.child_id)}`,
+    tag: `rootines-run-${row.child_id}`,
+    isTest: false
+  };
+}
+
 export function buildTestReminderPayload(): RootinesPushPayload {
   return {
-    title: "Rootines Test Reminder",
-    body: "Background start-time reminders are working on this device!",
+    title: "Rootines Test Notification",
+    body: "Notifications are working on this device!",
     routineId: null,
     url: "/",
     tag: "rootines-test-reminder",

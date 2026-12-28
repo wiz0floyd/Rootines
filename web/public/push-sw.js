@@ -5,6 +5,7 @@ self.addEventListener("push", (event) => {
     title: "Rootines Reminder",
     body: "Time to start your routine!",
     routineId: null,
+    childId: null,
     url: "/",
     tag: "rootines-start-reminder"
   };
@@ -17,6 +18,7 @@ self.addEventListener("push", (event) => {
           title: typeof parsed.title === "string" && parsed.title ? parsed.title : payload.title,
           body: typeof parsed.body === "string" && parsed.body ? parsed.body : payload.body,
           routineId: typeof parsed.routineId === "string" && parsed.routineId ? parsed.routineId : null,
+          childId: typeof parsed.childId === "string" && parsed.childId ? parsed.childId : null,
           url: typeof parsed.url === "string" && parsed.url ? parsed.url : payload.url,
           tag: typeof parsed.tag === "string" && parsed.tag ? parsed.tag : payload.tag
         };
@@ -35,7 +37,8 @@ self.addEventListener("push", (event) => {
     renotify: true,
     data: {
       url: payload.url,
-      routineId: payload.routineId
+      routineId: payload.routineId,
+      childId: payload.childId
     }
   };
 
@@ -51,6 +54,7 @@ self.addEventListener("notificationclick", (event) => {
 
   const data = event.notification.data || {};
   const routineId = typeof data.routineId === "string" ? data.routineId : null;
+  const childId = typeof data.childId === "string" ? data.childId : null;
   const relativeUrl = typeof data.url === "string" && data.url ? data.url : "/";
   const targetUrl = new URL(relativeUrl, self.registration.scope).href;
 
@@ -60,6 +64,8 @@ self.addEventListener("notificationclick", (event) => {
         if (client.url.startsWith(self.registration.scope) && "focus" in client) {
           if (routineId) {
             client.postMessage({ type: "ROOTINES_START_ROUTINE", routineId });
+          } else if (childId) {
+            client.postMessage({ type: "ROOTINES_OPEN_TIMER", childId });
           }
           return client.focus();
         }

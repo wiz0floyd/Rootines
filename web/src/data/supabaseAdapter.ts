@@ -599,12 +599,14 @@ export interface PushSubscriptionRecord {
   auth: string;
   timezone: string;
   startRemindersEnabled: boolean;
+  routineStartAlertsEnabled: boolean;
   defaultReminderLeadMinutes: number;
   deviceLabel?: string;
 }
 
 export interface PushSubscriptionSummary {
   startRemindersEnabled: boolean;
+  routineStartAlertsEnabled: boolean;
   timezone: string;
   defaultReminderLeadMinutes: number;
 }
@@ -664,6 +666,7 @@ export interface SupabaseAdapter {
       timezone?: string;
       defaultReminderLeadMinutes?: number;
       startRemindersEnabled?: boolean;
+      routineStartAlertsEnabled?: boolean;
     }
   ): Promise<void>;
   deletePushSubscription?(deviceId: string): Promise<void>;
@@ -1270,12 +1273,15 @@ export function createSupabaseAdapter(
       if (!client) return null;
       const { data, error } = await client
         .from("push_subscriptions")
-        .select("start_reminders_enabled, timezone, default_reminder_lead_minutes")
+        .select(
+          "start_reminders_enabled, routine_start_alerts_enabled, timezone, default_reminder_lead_minutes"
+        )
         .eq("device_id", deviceId)
         .maybeSingle();
       if (error || !data) return null;
       return {
         startRemindersEnabled: Boolean(data.start_reminders_enabled),
+        routineStartAlertsEnabled: Boolean(data.routine_start_alerts_enabled),
         timezone: typeof data.timezone === "string" ? data.timezone : "UTC",
         defaultReminderLeadMinutes: clampInt(Number(data.default_reminder_lead_minutes ?? 5), 0, 120)
       };
@@ -1293,6 +1299,7 @@ export function createSupabaseAdapter(
           auth: record.auth,
           timezone: (record.timezone || "UTC").slice(0, 64),
           start_reminders_enabled: Boolean(record.startRemindersEnabled),
+          routine_start_alerts_enabled: Boolean(record.routineStartAlertsEnabled),
           default_reminder_lead_minutes: clampInt(record.defaultReminderLeadMinutes, 0, 120),
           device_label: (record.deviceLabel ?? "").slice(0, 80),
           failure_count: 0,
@@ -1311,6 +1318,7 @@ export function createSupabaseAdapter(
         timezone?: string;
         defaultReminderLeadMinutes?: number;
         startRemindersEnabled?: boolean;
+        routineStartAlertsEnabled?: boolean;
       }
     ): Promise<void> {
       if (!client) return;
@@ -1329,6 +1337,9 @@ export function createSupabaseAdapter(
       }
       if (typeof patch.startRemindersEnabled === "boolean") {
         updatePayload.start_reminders_enabled = patch.startRemindersEnabled;
+      }
+      if (typeof patch.routineStartAlertsEnabled === "boolean") {
+        updatePayload.routine_start_alerts_enabled = patch.routineStartAlertsEnabled;
       }
       const { error } = await client
         .from("push_subscriptions")

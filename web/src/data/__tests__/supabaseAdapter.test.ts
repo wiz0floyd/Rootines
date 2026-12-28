@@ -353,6 +353,60 @@ describe("supabaseAdapter", () => {
     expect(result.serverSession?.watermarkEpochMillis).toBe(1_700_000_020_000);
   });
 
+  it("reads and saves both per-device push switches (AC-RSA1, AC-RSA2)", async () => {
+    const upsert = vi.fn().mockResolvedValue({ error: null });
+    const updateEq = vi.fn().mockResolvedValue({ error: null });
+    const update = vi.fn().mockReturnValue({ eq: updateEq });
+    const select = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: {
+            start_reminders_enabled: false,
+            routine_start_alerts_enabled: true,
+            timezone: "America/New_York",
+            default_reminder_lead_minutes: 10
+          },
+          error: null
+        })
+      })
+    });
+    const mockClient = {
+      from: vi.fn().mockReturnValue({ upsert, update, select })
+    } as unknown as SupabaseClient;
+    const adapter = createSupabaseAdapter("https://example.supabase.co", "anon-key", {
+      client: mockClient
+    });
+
+    expect(await adapter.getPushSubscription?.("dev-1")).toEqual({
+      startRemindersEnabled: false,
+      routineStartAlertsEnabled: true,
+      timezone: "America/New_York",
+      defaultReminderLeadMinutes: 10
+    });
+    expect(select.mock.calls[0]![0]).toContain("routine_start_alerts_enabled");
+
+    await adapter.upsertPushSubscription?.({
+      userId: "u",
+      householdId: "h",
+      deviceId: "dev-1",
+      endpoint: "https://push.example.test/1",
+      p256dh: "p",
+      auth: "a",
+      timezone: "UTC",
+      startRemindersEnabled: false,
+      routineStartAlertsEnabled: true,
+      defaultReminderLeadMinutes: 5
+    });
+    expect(upsert.mock.calls[0]![0]).toMatchObject({
+      start_reminders_enabled: false,
+      routine_start_alerts_enabled: true
+    });
+
+    await adapter.updatePushSubscriptionPreferences?.("dev-1", { routineStartAlertsEnabled: false });
+    expect(update.mock.calls[0]![0]).toMatchObject({ routine_start_alerts_enabled: false });
+    expect(update.mock.calls[0]![0]).not.toHaveProperty("start_reminders_enabled");
+  });
+
   it("calibrates server clock offset using server_now_epoch_millis RPC", async () => {
     const nowSpy = vi.spyOn(Date, "now");
     nowSpy.mockReturnValueOnce(1_000).mockReturnValueOnce(1_100);

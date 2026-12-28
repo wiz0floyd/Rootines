@@ -17,15 +17,19 @@ import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
 import { AccessibleSwitchRow } from "./components/AccessibleSwitchRow";
 import { ModalSheet } from "./components/ModalSheet";
+import { PushAlertSettings } from "./components/PushAlertSettings";
 import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import { useCrayonTapFeedback } from "./components/crayonTapFeedback";
+import { isAnyDevicePushOn } from "./pwa/devicePushPreferences";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
 import {
   detectPushReminderState,
+  extractOpenTimerParam,
   extractStartRoutineParam,
   getConfiguredVapidPublicKey,
   getNotificationPermissionSafe,
-  isWebPushSupported
+  isWebPushSupported,
+  resolveOpenTimerAction
 } from "./pwa/pushReminders";
 import {
   adoptRemoteLiveSession,
@@ -114,11 +118,12 @@ function RootinesAppContent() {
     syncNow,
     publishLiveSession,
     saveCustomIcon,
-    pushSubscribed,
+    liveSessions,
+    pushPrefs,
     pushBusy,
     pushError,
     pushTimezone,
-    toggleDevicePushReminders,
+    toggleDevicePush,
     sendTestPushReminder
   } = useRoutineStore();
 
@@ -159,6 +164,10 @@ function RootinesAppContent() {
       window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
+
+  const [pendingOpenTimerChildId, setPendingOpenTimerChildId] = useState<string | null>(null);
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
 
   const hasActiveTimerRef = useRef(false);
   hasActiveTimerRef.current = activeTimerState !== null;
@@ -370,7 +379,15 @@ function RootinesAppContent() {
   useEffect(() => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; routineId?: unknown } | null;
+      const data = event.data as {
+        type?: unknown;
+        routineId?: unknown;
+        childId?: unknown;
+      } | null;
+      if (data?.type === "ROOTINES_OPEN_TIMER" && typeof data.childId === "string") {
+        setPendingOpenTimerChildId(data.childId);
+        return;
+      }
       if (data?.type !== "ROOTINES_START_ROUTINE" || typeof data.routineId !== "string") return;
       const match = routinesRef.current.find((r) => r.id === data.routineId);
       if (match) {
@@ -400,6 +417,53 @@ function RootinesAppContent() {
     },
     [deviceId, serverClockOffsetMillis]
   );
+
+  // Consume ?openTimer=<childId> from a tapped routine start alert (AC-RSA7)
+  useEffect(() => {
+    if (!isReady) return;
+    const childId = extractOpenTimerParam(window.location.search);
+    if (!childId) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("openTimer");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore history restrictions in sandboxed contexts
+    }
+    setPendingOpenTimerChildId(childId);
+  }, [isReady]);
+
+  // Refresh once, then give up after 15s so the timer never pops up much later
+  useEffect(() => {
+    if (!pendingOpenTimerChildId) return;
+    void syncNowRef.current().catch(() => undefined);
+    const timeout = window.setTimeout(() => setPendingOpenTimerChildId(null), 15_000);
+    return () => window.clearTimeout(timeout);
+  }, [pendingOpenTimerChildId]);
+
+  useEffect(() => {
+    if (!pendingOpenTimerChildId || !timerHydrated) return;
+    const action = resolveOpenTimerAction(
+      pendingOpenTimerChildId,
+      activeTimerState?.childId ?? null,
+      liveSessions
+    );
+    if (action === "wait") return;
+    setPendingOpenTimerChildId(null);
+    if (action === "resume") {
+      handleResumeLiveSession(liveSessions[pendingOpenTimerChildId]!);
+    } else if (view !== "timer") {
+      pushAppViewHistory("timer");
+      setView("timer");
+    }
+  }, [
+    activeTimerState?.childId,
+    handleResumeLiveSession,
+    liveSessions,
+    pendingOpenTimerChildId,
+    timerHydrated,
+    view
+  ]);
 
   const handleMinimizeTimerToHome = useCallback(() => {
     setView("home");
@@ -739,7 +803,7 @@ function RootinesAppContent() {
               isPushSupported: isWebPushSupported(),
               vapidPublicKey: getConfiguredVapidPublicKey(),
               notificationPermission: getNotificationPermissionSafe(),
-              isSubscribed: pushSubscribed
+              isSubscribed: isAnyDevicePushOn(pushPrefs)
             });
 
             if (pushState === "local-only") {
@@ -808,65 +872,26 @@ function RootinesAppContent() {
             }
 
             return (
-              <div className="form-stack" data-testid={`push-state-${pushState}`}>
-                <AccessibleSwitchRow
-                  title="Background Start Reminders"
-                  description={
-                    pushState === "enabled"
-                      ? "Notify this device even when Rootines is closed."
-                      : "Turn on to get routine start alerts on this device when Rootines is closed."
-                  }
-                  checked={pushState === "enabled"}
-                  onToggle={() => {
-                    if (pushBusy) return;
-                    setPushTestStatus(null);
-                    void toggleDevicePushReminders();
-                  }}
-                />
-                {pushState === "enabled" ? (
-                  <>
-                    <div className="parents-sync-status-row">
-                      <span className="status-pill">
-                        <span aria-hidden="true">✓</span>
-                        <span>Active on this device · {pushTimezone}</span>
-                      </span>
-                    </div>
-                    <div className="action-row">
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={pushBusy}
-                        onClick={() => {
-                          setPushTestStatus(null);
-                          void sendTestPushReminder().then((res) => {
-                            if (res.sent) {
-                              setPushTestStatus(
-                                "Test reminder sent! Check your device notifications."
-                              );
-                            }
-                          });
-                        }}
-                      >
-                        {pushBusy ? "Sending…" : "Send Test Reminder"}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="parents-sync-status-row">
-                    <span className="badge-pill">Off on this device</span>
-                  </div>
-                )}
-                {pushTestStatus ? (
-                  <div className="inline-alert" role="status">
-                    <span>✓ {pushTestStatus}</span>
-                  </div>
-                ) : null}
-                {pushError ? (
-                  <div className="inline-alert inline-alert--error" role="alert">
-                    <span>! {pushError}</span>
-                  </div>
-                ) : null}
-              </div>
+              <PushAlertSettings
+                prefs={pushPrefs}
+                busy={pushBusy}
+                timezone={pushTimezone}
+                testStatus={pushTestStatus}
+                error={pushError}
+                onToggle={(kind) => {
+                  if (pushBusy) return;
+                  setPushTestStatus(null);
+                  void toggleDevicePush(kind);
+                }}
+                onSendTest={() => {
+                  setPushTestStatus(null);
+                  void sendTestPushReminder().then((res) => {
+                    if (res.sent) {
+                      setPushTestStatus("Test notification sent! Check your device.");
+                    }
+                  });
+                }}
+              />
             );
           })()}
 

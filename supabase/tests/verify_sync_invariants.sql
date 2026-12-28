@@ -522,6 +522,85 @@ BEGIN
   WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_a';
   ASSERT v_count = 0, 'Already-delivered reminder MUST NOT be returned again within grace window';
 
+  -- 16a. Routine start alerts (AC-RSA1..AC-RSA5, AC-RSA8)
+  SELECT count(*) INTO v_count FROM public.push_subscriptions WHERE routine_start_alerts_enabled;
+  ASSERT v_count = 0, 'Routine start alerts MUST be off by default on existing subscriptions';
+  UPDATE public.push_subscriptions SET routine_start_alerts_enabled = true;
+
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  v_now := public.server_now_epoch_millis();
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'c_alert', 'Leo',
+    '{"id":"r_bed","title":"Bedtime","segments":[{"durationSeconds":600},{"durationSeconds":300}]}'::jsonb,
+    'running', 0, 600000, v_now + 600000, v_now, 'device_parent_a', 'Parent A', 1, 'run_alert_1', v_now
+  );
+  UPDATE public.active_sessions SET revision = 2, status = 'paused', watermark_epoch_millis = v_now + 1
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_alert';
+  UPDATE public.active_sessions SET revision = 3, status = 'running', watermark_epoch_millis = v_now + 2
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_alert';
+
+  v_failed := false;
+  BEGIN
+    PERFORM count(*) FROM public.routine_start_alerts;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Signed-in users MUST NOT read the routine start alert queue';
+  v_failed := false;
+  BEGIN
+    PERFORM count(*) FROM public.claim_routine_start_alerts();
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'Signed-in users MUST NOT claim routine start alerts';
+
+  RESET ROLE;
+  SELECT count(*) INTO v_count
+  FROM public.routine_start_alerts a
+  JOIN public.push_subscriptions s ON s.id = a.subscription_id
+  WHERE a.run_id = 'run_alert_1' AND s.user_id = parent_b;
+  ASSERT v_count = 1, 'Other household member MUST be alerted exactly once per run';
+  SELECT count(*) INTO v_count FROM public.routine_start_alerts;
+  ASSERT v_count = 1, 'The member who started the routine MUST NOT be alerted';
+
+  SELECT count(*) INTO v_count
+  FROM public.claim_routine_start_alerts() c
+  WHERE c.child_name = 'Leo' AND c.routine_title = 'Bedtime' AND c.started_by_name = 'Parent A'
+    AND c.step_count = 2 AND c.expected_finish_at = to_timestamp((v_now + 900000) / 1000.0);
+  ASSERT v_count = 1, 'Claim MUST return the queued alert with routine details';
+  SELECT count(*) INTO v_count FROM public.claim_routine_start_alerts();
+  ASSERT v_count = 0, 'A claimed alert MUST NOT be returned again';
+
+  -- A new run alerts again, but not once it has finished
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET run_id = 'run_alert_2', revision = 1, watermark_epoch_millis = v_now + 3
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_alert';
+  UPDATE public.active_sessions
+  SET status = 'finished', revision = 2, watermark_epoch_millis = v_now + 4
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_alert';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.routine_start_alerts WHERE run_id = 'run_alert_2';
+  ASSERT v_count = 1, 'A new run MUST queue a new alert';
+  SELECT count(*) INTO v_count FROM public.claim_routine_start_alerts();
+  ASSERT v_count = 0, 'A finished run MUST NOT send an alert';
+
+  -- A run synced more than 5 minutes after it began stays quiet
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET run_id = 'run_alert_3', status = 'running', revision = 1,
+      routine_start_epoch_millis = v_now - 301000, watermark_epoch_millis = v_now + 5
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_alert';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.routine_start_alerts WHERE run_id = 'run_alert_3';
+  ASSERT v_count = 0, 'A run synced more than 5 minutes late MUST NOT queue an alert';
+
   -- Restore authenticated role for Tree Incentive & Grove + account deletion tests below
   SET LOCAL ROLE authenticated;
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
@@ -591,5 +670,5 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 35 SUPABASE POSTGRES SYNC, RLS, TREE GROVE & SERVER-SIDE REMINDER INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 45 SUPABASE POSTGRES SYNC, RLS, TREE GROVE & PUSH NOTIFICATION INVARIANTS PASSED!';
 END $$;
