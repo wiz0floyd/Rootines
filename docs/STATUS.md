@@ -35,7 +35,7 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 
 ### Up Next (`v1.1: Web Push & Post-MVP` — Milestone `#3`)
 - [ ] **#22** — Brand Google OAuth consent screen with Rootines name, logo, and custom domain (post-beta)
-- [x] Server-sent Web Push start-time reminders (`feat/server-side-reminders`: Supabase migration + SQL invariants + `dispatch-reminders`/`send-test-reminder` Edge Functions + Service Worker `push-sw.js` + Notification Settings UI + `?startRoutine=` deep-link; awaiting Cloud VAPID secrets + `pg_cron` activation)
+- [x] Server-sent Web Push start-time reminders (`feat/server-side-reminders`: Supabase migration + SQL invariants + `dispatch-reminders`/`send-test-reminder` Edge Functions + Cloud VAPID secrets + `pg_cron`/`pg_net` every-minute schedule + `VITE_VAPID_PUBLIC_KEY` CI deploy + Service Worker `push-sw.js` + Notification Settings UI + `?startRoutine=` deep-link)
 
 ---
 
