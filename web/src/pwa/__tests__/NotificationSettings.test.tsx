@@ -53,4 +53,13 @@ describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", 
     });
     expect(window.location.search).toBe("");
   });
+
+  it("cleans ?openTimer=<childId> and stays on Home without starting a routine when nothing is live (AC-RSA7)", async () => {
+    window.history.replaceState({}, "", "/?openTimer=child_primary");
+    render(<App />);
+    await screen.findByRole("heading", { name: /morning preschool/i });
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(screen.queryByRole("button", { name: /Done Step/i })).toBeNull();
+    expect(await vault.loadActiveTimerState()).toBeNull();
+  });
 });
