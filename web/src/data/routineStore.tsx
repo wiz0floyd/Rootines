@@ -17,6 +17,9 @@ import {
   RoutineBackupCodec,
   StarAdjustmentCodec,
   StarAdjustmentMath,
+  StarAdjustmentReason,
+  TreeGroveCodec,
+  TreeGrowthEngine,
   createDefaultChild,
   extractCustomIconId,
   type ChildProfile,
@@ -109,6 +112,19 @@ export interface RoutineStoreContextValue {
     newTotal: number,
     reasonKey: string,
     actorName?: string
+  ): Promise<ChildProfile>;
+  updateChildTreeIncentive(
+    childId: string,
+    incentiveTitle: string,
+    targetStars: number
+  ): Promise<ChildProfile>;
+  redeemTreeIncentive(
+    childId: string,
+    options?: {
+      keepIncentive?: boolean;
+      rewardTitleOverride?: string;
+      actorName?: string;
+    }
   ): Promise<ChildProfile>;
 
   createRoutine(routine: Omit<Routine, "id"> & { id?: string }): Promise<Routine>;
@@ -1058,7 +1074,10 @@ export function RoutineStoreProvider({
         onTimeCompletions: 0,
         totalCompletions: 0,
         progressRevision: 0,
-        starAdjustmentHistory: []
+        starAdjustmentHistory: [],
+        treeIncentiveTitle: "",
+        treeIncentiveTargetStars: 20,
+        treeGroveHistory: []
       };
 
       const nextPending = new Set(current.pendingChildUpserts);
@@ -1241,6 +1260,107 @@ export function RoutineStoreProvider({
         totalCompletions: safeTotal,
         progressRevision: target.progressRevision + 1,
         starAdjustmentHistory: nextHistory
+      };
+
+      const nextPending = new Set(current.pendingChildUpserts);
+      nextPending.add(childId);
+
+      await commitVaultSnapshot({
+        ...current,
+        children: current.children.map((c) => (c.id === childId ? updatedChild : c)),
+        pendingChildUpserts: nextPending
+      });
+      scheduleCloudSync();
+      return updatedChild;
+    },
+    [commitVaultSnapshot, scheduleCloudSync]
+  );
+
+  const updateChildTreeIncentive = useCallback(
+    async (
+      childId: string,
+      incentiveTitle: string,
+      targetStars: number
+    ): Promise<ChildProfile> => {
+      const current = vaultRef.current;
+      const target = current.children.find((c) => c.id === childId);
+      if (!target) {
+        throw new Error("Child profile not found.");
+      }
+      const updatedChild: ChildProfile = {
+        ...target,
+        treeIncentiveTitle: TreeGroveCodec.sanitizeIncentiveTitle(incentiveTitle),
+        treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(targetStars)
+      };
+
+      const nextPending = new Set(current.pendingChildUpserts);
+      nextPending.add(childId);
+
+      await commitVaultSnapshot({
+        ...current,
+        children: current.children.map((c) => (c.id === childId ? updatedChild : c)),
+        pendingChildUpserts: nextPending
+      });
+      scheduleCloudSync();
+      return updatedChild;
+    },
+    [commitVaultSnapshot, scheduleCloudSync]
+  );
+
+  const redeemTreeIncentive = useCallback(
+    async (
+      childId: string,
+      options?: {
+        keepIncentive?: boolean;
+        rewardTitleOverride?: string;
+        actorName?: string;
+      }
+    ): Promise<ChildProfile> => {
+      const current = vaultRef.current;
+      const target = current.children.find((c) => c.id === childId);
+      if (!target) {
+        throw new Error("Child profile not found.");
+      }
+      if (target.onTimeCompletions < 1) {
+        throw new Error("Earn at least 1 star before planting a new tree.");
+      }
+
+      const now = Date.now();
+      const stageId = TreeGrowthEngine.evaluate(
+        target.onTimeCompletions,
+        target.totalCompletions
+      ).stage.id;
+      const targetStars = TreeGroveCodec.clampTargetStars(target.treeIncentiveTargetStars);
+      const savedTitle = TreeGroveCodec.sanitizeIncentiveTitle(target.treeIncentiveTitle);
+      const rewardTitle =
+        TreeGroveCodec.sanitizeIncentiveTitle(options?.rewardTitleOverride ?? savedTitle) ||
+        "Grown Tree Reward";
+
+      const nextGrove = TreeGroveCodec.prepend(target.treeGroveHistory, {
+        id: TreeGroveCodec.createEntryId(),
+        completedAtEpochMillis: now,
+        starsEarned: target.onTimeCompletions,
+        targetStars,
+        stageId,
+        rewardTitle
+      });
+      const nextStarHistory = StarAdjustmentCodec.prepend(target.starAdjustmentHistory, {
+        timestampEpochMillis: now,
+        deltaStars: -target.onTimeCompletions,
+        resultingStars: 0,
+        reasonKey: StarAdjustmentReason.TREE_RESET,
+        actorName: options?.actorName ?? authUserRef.current?.displayName ?? "Parent"
+      });
+
+      const updatedChild: ChildProfile = {
+        ...target,
+        onTimeCompletions: 0,
+        totalCompletions: 0,
+        progressRevision: target.progressRevision + 1,
+        starAdjustmentHistory: nextStarHistory,
+        treeIncentiveTitle: options?.keepIncentive ? savedTitle : "",
+        treeIncentiveTargetStars: targetStars,
+        treeGroveHistory: nextGrove
       };
 
       const nextPending = new Set(current.pendingChildUpserts);
@@ -1985,6 +2105,8 @@ export function RoutineStoreProvider({
       reorderChildren,
       deleteChild,
       adjustChildStars,
+      updateChildTreeIncentive,
+      redeemTreeIncentive,
       createRoutine,
       duplicateRoutine,
       updateRoutine,
@@ -2043,6 +2165,8 @@ export function RoutineStoreProvider({
       reorderChildren,
       deleteChild,
       adjustChildStars,
+      updateChildTreeIncentive,
+      redeemTreeIncentive,
       createRoutine,
       duplicateRoutine,
       updateRoutine,

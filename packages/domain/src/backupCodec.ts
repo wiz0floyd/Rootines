@@ -14,6 +14,7 @@ import {
   type RoutineThemeKey
 } from "./models.js";
 import { StarAdjustmentCodec, StarAdjustmentMath } from "./starAdjustment.js";
+import { DEFAULT_TREE_INCENTIVE_TARGET_STARS, TreeGroveCodec } from "./treeGrove.js";
 
 export const BACKUP_VERSION = 3;
 export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
@@ -333,6 +334,18 @@ function encodeChild(child: ChildProfile): Record<string, unknown> {
   if (sanitizedHistory.length > 0) {
     out.starAdjustmentHistory = sanitizedHistory;
   }
+  const incentiveTitle = TreeGroveCodec.sanitizeIncentiveTitle(child.treeIncentiveTitle);
+  if (incentiveTitle.length > 0) {
+    out.treeIncentiveTitle = incentiveTitle;
+  }
+  const incentiveTarget = TreeGroveCodec.clampTargetStars(child.treeIncentiveTargetStars);
+  if (incentiveTarget !== DEFAULT_TREE_INCENTIVE_TARGET_STARS || incentiveTitle.length > 0) {
+    out.treeIncentiveTargetStars = incentiveTarget;
+  }
+  const sanitizedGrove = TreeGroveCodec.sanitizeHistoryList(child.treeGroveHistory);
+  if (sanitizedGrove.length > 0) {
+    out.treeGroveHistory = sanitizedGrove;
+  }
   return out;
 }
 
@@ -596,6 +609,18 @@ export const RoutineBackupCodec = {
               .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
               .filter((entry) => entry.length > 0)
           : [];
+        const rawGrove = Array.isArray(obj.treeGroveHistory)
+          ? obj.treeGroveHistory
+              .slice(0, TreeGroveCodec.MAX_GROVE_ENTRIES)
+              .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+              .filter((entry) => entry.length > 0)
+          : [];
+        const treeIncentiveTitle = TreeGroveCodec.sanitizeIncentiveTitle(
+          optString(obj, "treeIncentiveTitle", "")
+        );
+        const treeIncentiveTargetStars = TreeGroveCodec.clampTargetStars(
+          optInt(obj, "treeIncentiveTargetStars", DEFAULT_TREE_INCENTIVE_TARGET_STARS)
+        );
         const avatarIconKey = resolveIconKeyReference(
           optString(obj, "avatarIconKey", "star"),
           "star",
@@ -615,7 +640,10 @@ export const RoutineBackupCodec = {
           onTimeCompletions: onTime,
           totalCompletions: total,
           progressRevision,
-          starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory)
+          starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory),
+          treeIncentiveTitle,
+          treeIncentiveTargetStars,
+          treeGroveHistory: TreeGroveCodec.sanitizeHistoryList(rawGrove)
         });
       }
     }
@@ -1047,7 +1075,17 @@ export const BackupMergePlanner = {
           name: imported.name,
           avatarIconKey: imported.avatarIconKey,
           colorKey: imported.colorKey,
-          sortOrder: imported.sortOrder
+          sortOrder: imported.sortOrder,
+          treeIncentiveTitle: TreeGroveCodec.sanitizeIncentiveTitle(
+            imported.treeIncentiveTitle ?? existing.treeIncentiveTitle
+          ),
+          treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(
+            imported.treeIncentiveTargetStars ?? existing.treeIncentiveTargetStars
+          ),
+          treeGroveHistory: TreeGroveCodec.mergeHistories(
+            imported.treeGroveHistory,
+            existing.treeGroveHistory
+          )
         };
         let merged: ChildProfile;
         if (imported.progressRevision > existing.progressRevision) {

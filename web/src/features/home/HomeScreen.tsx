@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   RoutineReminderCalculator,
+  TreeGroveCodec,
   TreeGrowthEngine,
   effectivePlannedSeconds,
   resolvedRoutineIconKey,
@@ -8,11 +9,13 @@ import {
   type LiveRoutineSession,
   type Routine
 } from "@rootines/domain";
+import { playCue } from "../../audio/chimeAudioEngine";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
 import { paperStackDepth } from "../../components/paperStack";
 import { SortableList, type SortableItemControls } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
+import { ParentGateModal } from "../parents/ParentGateModal";
 import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
 import { ChildProfileSheet } from "./ChildProfileSheet";
 import {
@@ -20,6 +23,7 @@ import {
   buildOneTimeDraftFromTemplate,
   type OneTimeStarterTemplate
 } from "./OneTimeStarterSheet";
+import { PlantNewTreeModal } from "./PlantNewTreeModal";
 import { RoutineEditorSheet } from "./RoutineEditorSheet";
 import { StartDeadlinePromptSheet } from "./StartDeadlinePromptSheet";
 import { TreeFullScreenModal } from "./TreeFullScreenModal";
@@ -142,11 +146,16 @@ export function HomeScreen({
     syncStatus,
     updateParentSettings,
     reorderRoutines,
-    duplicateRoutine
+    duplicateRoutine,
+    redeemTreeIncentive
   } = useRoutineStore();
 
   const [progressSheetOpen, setProgressSheetOpen] = useState(false);
   const [fullScreenTreeOpen, setFullScreenTreeOpen] = useState(false);
+  const [claimGateOpen, setClaimGateOpen] = useState(false);
+  const [plantModalOpen, setPlantModalOpen] = useState(false);
+  const [plantingTree, setPlantingTree] = useState(false);
+  const [treeSheetStatus, setTreeSheetStatus] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
   const [routinePendingStart, setRoutinePendingStart] = useState<Routine | null>(null);
@@ -237,7 +246,55 @@ export function HomeScreen({
     activeChild?.onTimeCompletions ?? 0,
     activeChild?.totalCompletions ?? 0
   );
-  const progressPercent = Math.round(treeState.progressToNextStage * 100);
+  const activeIncentiveTitle = TreeGroveCodec.sanitizeIncentiveTitle(
+    activeChild?.treeIncentiveTitle
+  );
+  const activeIncentiveTarget = TreeGroveCodec.clampTargetStars(
+    activeChild?.treeIncentiveTargetStars
+  );
+  const hasActiveIncentive = activeIncentiveTitle.length > 0;
+  const activeIncentiveReached =
+    hasActiveIncentive && (activeChild?.onTimeCompletions ?? 0) >= activeIncentiveTarget;
+  const activeIncentiveRemaining = Math.max(
+    0,
+    activeIncentiveTarget - (activeChild?.onTimeCompletions ?? 0)
+  );
+  const activeGroveCount = (activeChild?.treeGroveHistory ?? []).length;
+  const progressPercent = hasActiveIncentive
+    ? Math.min(
+        100,
+        Math.round(((activeChild?.onTimeCompletions ?? 0) / Math.max(1, activeIncentiveTarget)) * 100)
+      )
+    : Math.round(treeState.progressToNextStage * 100);
+
+  const handleRequestClaimIncentive = () => {
+    setTreeSheetStatus(null);
+    if (parentSettings.requireParentGate) {
+      setProgressSheetOpen(false);
+      setClaimGateOpen(true);
+    } else {
+      setProgressSheetOpen(false);
+      setPlantModalOpen(true);
+    }
+  };
+
+  const handleConfirmPlantNewTree = async (keepIncentive: boolean) => {
+    if (!activeChild || plantingTree) return;
+    setPlantingTree(true);
+    try {
+      await redeemTreeIncentive(activeChild.id, { keepIncentive });
+      if (parentSettings.chimesEnabled) {
+        playCue("fanfare");
+      }
+      setPlantModalOpen(false);
+      setTreeSheetStatus(
+        `Fresh Tiny Sprout planted! Saved to ${activeChild.name}'s Grove.`
+      );
+      setProgressSheetOpen(true);
+    } finally {
+      setPlantingTree(false);
+    }
+  };
   const iconCountLabel =
     customIcons.length === 1
       ? "1 saved drawing or photo"
@@ -578,27 +635,56 @@ export function HomeScreen({
             className="home-tree-hero-body"
             data-testid="home-tree-progress-button"
             data-crayon-tap-size="big"
-            onClick={() => setProgressSheetOpen(true)}
+            onClick={() => {
+              setTreeSheetStatus(null);
+              setProgressSheetOpen(true);
+            }}
           >
-            <span className="home-tree-star-pill">
-              <span aria-hidden="true">★</span>
-              <span>
-                {treeState.totalOnTimeCompletions}{" "}
-                {treeState.totalOnTimeCompletions === 1 ? "star" : "stars"}
+            <span className="home-tree-hero-badges">
+              <span className="home-tree-star-pill">
+                <span aria-hidden="true">★</span>
+                <span>
+                  {treeState.totalOnTimeCompletions}{" "}
+                  {treeState.totalOnTimeCompletions === 1 ? "star" : "stars"}
+                </span>
               </span>
+              {activeGroveCount > 0 ? (
+                <span className="badge-pill home-tree-grove-pill">
+                  <span aria-hidden="true">🌳</span>
+                  <span>{activeGroveCount}</span>
+                  <span className="visually-hidden">
+                    {" "}
+                    {activeGroveCount === 1 ? "tree grown in Grove" : "trees grown in Grove"}
+                  </span>
+                </span>
+              ) : null}
             </span>
             <span className="home-tree-hero-title">
               {children.length > 1 ? `${activeChild.name} · ` : ""}
               {treeState.stage.title}
             </span>
-            <span className="home-tree-hero-subtitle">
-              {treeState.remainingToNextStage > 0
-                ? `${treeState.remainingToNextStage} more ★ to next stage`
-                : "Top tree stage reached!"}
-            </span>
+            {activeIncentiveReached ? (
+              <span className="home-tree-incentive-ready-pill">
+                <span aria-hidden="true">🎁</span>
+                <span>Ready! {activeIncentiveTitle}</span>
+              </span>
+            ) : hasActiveIncentive ? (
+              <span className="home-tree-hero-subtitle">
+                <span aria-hidden="true">🎁 </span>
+                {activeIncentiveTitle} · {activeIncentiveRemaining} more ★
+              </span>
+            ) : (
+              <span className="home-tree-hero-subtitle">
+                {treeState.remainingToNextStage > 0
+                  ? `${treeState.remainingToNextStage} more ★ to next stage`
+                  : "Top tree stage reached!"}
+              </span>
+            )}
             <span className="tree-progress-track" aria-hidden="true">
               <span
-                className="tree-progress-fill"
+                className={`tree-progress-fill ${
+                  activeIncentiveReached ? "tree-progress-fill--gold" : ""
+                }`.trim()}
                 style={{
                   width: `${Math.max(progressPercent, treeState.totalOnTimeCompletions > 0 ? 8 : 4)}%`
                 }}
@@ -762,15 +848,43 @@ export function HomeScreen({
             child={activeChild}
             routines={routines}
             isChristmas={isChristmas}
-            onClose={() => setProgressSheetOpen(false)}
+            statusMessage={treeSheetStatus}
+            onClose={() => {
+              setProgressSheetOpen(false);
+              setTreeSheetStatus(null);
+            }}
             onOpenParentsCorner={() => {
               setProgressSheetOpen(false);
+              setTreeSheetStatus(null);
               onOpenParentsCorner();
             }}
             onOpenFullScreen={() => {
               setProgressSheetOpen(false);
               setFullScreenTreeOpen(true);
             }}
+            onRequestClaimIncentive={handleRequestClaimIncentive}
+          />
+          <ParentGateModal
+            isOpen={claimGateOpen}
+            description="Ask a grown-up to solve this quick check to celebrate and plant your new tree!"
+            onClose={() => {
+              setClaimGateOpen(false);
+              setProgressSheetOpen(true);
+            }}
+            onPassed={() => {
+              setClaimGateOpen(false);
+              setPlantModalOpen(true);
+            }}
+          />
+          <PlantNewTreeModal
+            isOpen={plantModalOpen}
+            child={activeChild}
+            busy={plantingTree}
+            onClose={() => {
+              setPlantModalOpen(false);
+              setProgressSheetOpen(true);
+            }}
+            onConfirm={handleConfirmPlantNewTree}
           />
           <TreeFullScreenModal
             isOpen={fullScreenTreeOpen}

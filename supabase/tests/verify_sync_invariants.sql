@@ -522,8 +522,48 @@ BEGIN
   WHERE routine_id = 'r_push_weekday' AND device_id = 'device_parent_a';
   ASSERT v_count = 0, 'Already-delivered reminder MUST NOT be returned again within grace window';
 
-  -- Restore authenticated role for account deletion tests below
+  -- Restore authenticated role for Tree Incentive & Grove + account deletion tests below
   SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+
+  -- 16b. Tree Incentive & Grove constraints and progress_revision restart
+  -- Uses its own child: child_1 was tombstone-deleted in step 8.
+  INSERT INTO public.children (id, household_id, name)
+  VALUES ('child_tree', 'hh_family_1', 'Ivy');
+
+  UPDATE public.children
+  SET tree_incentive_title = 'Ice cream trip',
+      tree_incentive_target_stars = 20,
+      on_time_completions = 20,
+      total_completions = 20
+  WHERE household_id = 'hh_family_1' AND id = 'child_tree';
+
+  v_failed := false;
+  BEGIN
+    UPDATE public.children
+    SET tree_incentive_target_stars = 0
+    WHERE household_id = 'hh_family_1' AND id = 'child_tree';
+  EXCEPTION WHEN check_violation THEN
+    v_failed := true;
+  END;
+  ASSERT v_failed, 'tree_incentive_target_stars = 0 MUST be rejected';
+
+  UPDATE public.children
+  SET on_time_completions = 0,
+      total_completions = 0,
+      progress_revision = progress_revision + 1,
+      tree_incentive_title = '',
+      tree_grove_history = '["grv_test1|1735000000000|20|20|starlight_tree|Ice cream trip"]'::jsonb
+  WHERE household_id = 'hh_family_1' AND id = 'child_tree';
+
+  SELECT count(*) INTO v_count
+  FROM public.children
+  WHERE household_id = 'hh_family_1'
+    AND id = 'child_tree'
+    AND on_time_completions = 0
+    AND total_completions = 0
+    AND jsonb_array_length(tree_grove_history) = 1;
+  ASSERT v_count = 1, 'Tree incentive restart with incremented progress_revision MUST persist grove entry and 0 stars';
 
   -- 17. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B & Parent A push_subscriptions deleted!
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
@@ -551,5 +591,5 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.households WHERE id = 'hh_family_1';
   ASSERT v_count = 0, 'Sole-member household must cascade delete cleanly';
 
-  RAISE NOTICE 'ALL 32 SUPABASE POSTGRES SYNC, RLS & SERVER-SIDE REMINDER INVARIANTS PASSED!';
+  RAISE NOTICE 'ALL 35 SUPABASE POSTGRES SYNC, RLS, TREE GROVE & SERVER-SIDE REMINDER INVARIANTS PASSED!';
 END $$;

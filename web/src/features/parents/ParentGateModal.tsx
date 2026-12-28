@@ -6,11 +6,13 @@ import "./parents.css";
 
 export interface ParentGateModalProps {
   isOpen: boolean;
+  description?: string;
   onClose: () => void;
   onPassed: () => void;
 }
 
 function ParentGateDialog({
+  description,
   onClose,
   onPassed
 }: Omit<ParentGateModalProps, "isOpen">) {
@@ -41,7 +43,7 @@ function ParentGateDialog({
           🛡️
         </span>
         <p className="card-copy">
-          Solve this quick math check to open Parents Corner.
+          {description ?? "Solve this quick math check to open Parents Corner."}
         </p>
       </div>
 
@@ -84,7 +86,7 @@ function ParentGateDialog({
  * - Wrong tap displays gentle role="alert" feedback and generates a fresh challenge
  * - Correct tap calls onPassed()
  */
-export function ParentGateModal({ isOpen, onClose, onPassed }: ParentGateModalProps) {
+export function ParentGateModal({ isOpen, description, onClose, onPassed }: ParentGateModalProps) {
   if (!isOpen) return null;
-  return <ParentGateDialog onClose={onClose} onPassed={onPassed} />;
+  return <ParentGateDialog description={description} onClose={onClose} onPassed={onPassed} />;
 }

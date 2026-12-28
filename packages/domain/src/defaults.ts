@@ -190,7 +190,10 @@ export function createDefaultChild(householdId: string): ChildProfile {
     onTimeCompletions: 0,
     totalCompletions: 0,
     progressRevision: 0,
-    starAdjustmentHistory: []
+    starAdjustmentHistory: [],
+    treeIncentiveTitle: "",
+    treeIncentiveTargetStars: 20,
+    treeGroveHistory: []
   };
 }
 

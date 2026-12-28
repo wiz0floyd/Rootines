@@ -1771,3 +1771,128 @@
     transition: none;
   }
 }
+
+
+/* Tree Incentive Goals & Grove Trophy Log (AC-TG1, AC-TG3, AC-TG5, AC-TG7) */
+.tree-progress-fill--gold {
+  background-color: var(--color-star-gold-border);
+}
+
+.home-tree-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.home-tree-grove-pill {
+  font-size: 0.8125rem;
+  padding: 0.1875rem 0.5rem;
+}
+
+.home-tree-incentive-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background-color: var(--color-star-gold-fill);
+  border: 2px solid var(--color-star-gold-border);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.tree-incentive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border-radius: var(--sketch-radius-card);
+  border: 2.5px solid var(--color-card-border);
+  background-color: var(--color-card);
+  overflow-wrap: anywhere;
+}
+
+.tree-incentive-card--reached {
+  background-color: var(--color-star-gold-fill);
+  border-color: var(--color-star-gold-border);
+}
+
+.tree-incentive-header,
+.tree-grove-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.tree-incentive-header .section-heading,
+.tree-grove-header .section-heading {
+  margin: 0;
+}
+
+.tree-incentive-card--reached .tree-incentive-count-badge {
+  background-color: var(--color-card);
+  border-color: var(--color-star-gold-border);
+  color: var(--color-ink);
+}
+
+.tree-incentive-reward-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.tree-claim-incentive-button {
+  width: 100%;
+}
+
+.tree-grove-item {
+  flex-wrap: wrap;
+}
+
+.tree-grove-star-badge {
+  background-color: var(--color-star-gold-fill);
+  border-color: var(--color-star-gold-border);
+  color: var(--color-ink);
+}
+
+.tree-grove-toggle-btn {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.tree-plant-celebration {
+  align-items: center;
+  text-align: center;
+}
+
+.tree-plant-celebration-emoji {
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+.tree-plant-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.tree-plant-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  color: var(--color-ink-muted);
+  font-size: 0.9375rem;
+}

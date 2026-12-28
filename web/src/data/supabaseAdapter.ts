@@ -1,9 +1,11 @@
 import { createClient, type Session, type SupabaseClient, type User } from "@supabase/supabase-js";
 import {
+  DEFAULT_TREE_INCENTIVE_TARGET_STARS,
   LiveTimerSyncPolicy,
   ScheduleDays,
   StarAdjustmentCodec,
   StarAdjustmentMath,
+  TreeGroveCodec,
   USE_DEFAULT_REMINDER_MINUTES,
   type ChildProfile,
   type CloudDeleteEntityType,
@@ -136,6 +138,9 @@ export interface ChildRow {
   total_completions: number;
   progress_revision: number;
   star_adjustment_history: string[];
+  tree_incentive_title?: string;
+  tree_incentive_target_stars?: number;
+  tree_grove_history?: string[];
 }
 
 export interface RoutineRow {
@@ -354,7 +359,10 @@ export function childToRow(child: ChildProfile): ChildRow {
     on_time_completions: safeOnTime,
     total_completions: safeTotal,
     progress_revision: clampInt(child.progressRevision, 0, 100_000_000),
-    star_adjustment_history: StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory)
+    star_adjustment_history: StarAdjustmentCodec.sanitizeHistoryList(child.starAdjustmentHistory),
+    tree_incentive_title: TreeGroveCodec.sanitizeIncentiveTitle(child.treeIncentiveTitle),
+    tree_incentive_target_stars: TreeGroveCodec.clampTargetStars(child.treeIncentiveTargetStars),
+    tree_grove_history: TreeGroveCodec.sanitizeHistoryList(child.treeGroveHistory)
   };
 }
 
@@ -363,6 +371,9 @@ export function rowToChild(row: ChildRow): ChildProfile {
   const safeTotal = clampInt(row.total_completions, safeOnTime, StarAdjustmentMath.MAX_STARS);
   const rawHistory = Array.isArray(row.star_adjustment_history)
     ? row.star_adjustment_history.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const rawGrove = Array.isArray(row.tree_grove_history)
+    ? row.tree_grove_history.filter((entry): entry is string => typeof entry === "string")
     : [];
   return {
     id: row.id,
@@ -374,7 +385,12 @@ export function rowToChild(row: ChildRow): ChildProfile {
     onTimeCompletions: safeOnTime,
     totalCompletions: safeTotal,
     progressRevision: clampInt(row.progress_revision, 0, 100_000_000),
-    starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory)
+    starAdjustmentHistory: StarAdjustmentCodec.sanitizeHistoryList(rawHistory),
+    treeIncentiveTitle: TreeGroveCodec.sanitizeIncentiveTitle(row.tree_incentive_title),
+    treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(
+      row.tree_incentive_target_stars ?? DEFAULT_TREE_INCENTIVE_TARGET_STARS
+    ),
+    treeGroveHistory: TreeGroveCodec.sanitizeHistoryList(rawGrove)
   };
 }
 
