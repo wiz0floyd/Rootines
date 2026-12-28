@@ -22,6 +22,10 @@ export interface IconPickerModalProps {
   onSelect: (iconKey: string, suggestedLabel?: string) => void;
   onClose: () => void;
   onEditCustomIcon?: (iconId: string) => void;
+  /** Previews icons in this step or child pencil color. */
+  tintColorKey?: string;
+  /** Previews icons in this routine theme color. */
+  tintThemeKey?: string;
 }
 
 type IconPickerTab = "storybook" | "emoji" | "custom";
@@ -39,7 +43,9 @@ export function IconPickerModal({
   customIcons,
   onSelect,
   onClose,
-  onEditCustomIcon
+  onEditCustomIcon,
+  tintColorKey,
+  tintThemeKey
 }: IconPickerModalProps) {
   const baseId = useId();
   const storybookTabId = `${baseId}-tab-storybook`;
@@ -237,7 +243,11 @@ export function IconPickerModal({
           {filteredBuiltinIcons.length === 0 ? (
             <p className="card-copy">No icons matched &ldquo;{searchQuery.trim()}&rdquo;.</p>
           ) : (
-            <div className="icon-picker-grid">
+            <div
+              className="icon-picker-grid"
+              data-pencil-color={tintColorKey}
+              data-routine-theme={tintThemeKey}
+            >
               {filteredBuiltinIcons.map((icon) => {
                 const isSelected = canonicalSelectedBuiltinKey === icon.key;
                 return (

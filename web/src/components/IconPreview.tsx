@@ -8,6 +8,7 @@ import {
   type CustomSketchIcon,
   type SketchStrokeWidthCode
 } from "@rootines/domain";
+import { BUILTIN_ICON_PATHS } from "./builtinIconPaths";
 import "./shared.css";
 
 export const SKETCH_PAPER_HEX = "#FFFDF7";
@@ -65,6 +66,11 @@ export interface IconPreviewProps {
    * Omits the outer border on custom icons when hosted inside an already-bordered medallion frame.
    */
   frameless?: boolean;
+  /**
+   * Pencil color for built-in and Card Color emoji icons shown outside a
+   * `data-pencil-color` / `data-routine-theme` card. Inside one, the card color is used.
+   */
+  colorKey?: string;
 }
 
 export function hasResolvedCustomIcon(
@@ -98,7 +104,7 @@ function resolveSvgStrokeColor(colorKey: string): string {
 }
 
 /**
- * Renders built-in storybook icons, Unicode emoji icons (`emoji_` / `emojic_`),
+ * Renders built-in storybook icons (one-color shapes in the card color), Unicode emoji icons (`emoji_` / `emojic_`),
  * vector custom sketches (`sketch_<id>` / `custom:<id>`), and encoded photo icons
  * (`img_webp:`, `img_png:`, `img_jpeg:`).
  */
@@ -109,7 +115,8 @@ export function IconPreview({
   label,
   decorative = false,
   shape = "circle",
-  frameless = false
+  frameless = false,
+  colorKey
 }: IconPreviewProps) {
   const customId = extractCustomIconId(iconKey);
   const customIcon = customId
@@ -212,20 +219,24 @@ export function IconPreview({
   const parsedEmoji = EmojiIconCodec.parse(trimmedKey);
   if (parsedEmoji) {
     const resolvedLabel = label ?? EmojiIconCodec.labelFor(trimmedKey);
+    const isCardColor = parsedEmoji.fontColorKey === "card";
     const tintedColor =
-      parsedEmoji.fontColorKey === null
+      parsedEmoji.fontColorKey === null || isCardColor
         ? undefined
-        : parsedEmoji.fontColorKey === "card"
-          ? "var(--color-accent-text)"
-          : parsedEmoji.fontColorKey === "ink"
-            ? "var(--color-ink)"
-            : EMOJI_TINT_KEYS.has(parsedEmoji.fontColorKey)
-              ? `var(--emoji-tint-${parsedEmoji.fontColorKey})`
-              : "var(--color-ink)";
+        : EMOJI_TINT_KEYS.has(parsedEmoji.fontColorKey)
+          ? `var(--emoji-tint-${parsedEmoji.fontColorKey})`
+          : "var(--color-ink)";
 
     return (
       <span
-        className="icon-preview icon-preview-glyph"
+        className={[
+          "icon-preview icon-preview-glyph",
+          parsedEmoji.fontColorKey === null ? "" : "icon-preview-silhouette",
+          isCardColor ? "icon-preview-tinted" : ""
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        data-pencil-color={isCardColor ? colorKey : undefined}
         style={{
           width: `${size}px`,
           height: `${size}px`,
@@ -247,17 +258,16 @@ export function IconPreview({
 
   return (
     <span
-      className="icon-preview icon-preview-glyph"
-      style={{
-        width: `${size}px`,
-        height: `${size}px`,
-        fontSize: `${Math.round(size * 0.68)}px`
-      }}
+      className="icon-preview icon-preview-tinted"
+      data-pencil-color={colorKey}
+      style={{ width: `${size}px`, height: `${size}px` }}
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : resolvedLabel}
       aria-hidden={decorative ? "true" : undefined}
     >
-      {builtin.glyph}
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d={BUILTIN_ICON_PATHS[builtin.key] ?? BUILTIN_ICON_PATHS.star} />
+      </svg>
     </span>
   );
 }
