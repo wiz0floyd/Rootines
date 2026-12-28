@@ -1390,7 +1390,13 @@ export function ParentsCornerScreen({
                 className="secondary-button"
                 onClick={() => setAvatarPickerTarget("new")}
               >
-                <IconPreview iconKey={newChildAvatar} customIcons={customIcons} size={24} decorative />
+                <IconPreview
+                  iconKey={newChildAvatar}
+                  customIcons={customIcons}
+                  size={24}
+                  colorKey={newChildColor}
+                  decorative
+                />
                 <span>Choose Avatar Icon</span>
               </button>
             </div>
@@ -1453,6 +1459,7 @@ export function ParentsCornerScreen({
                     iconKey={child.avatarIconKey}
                     customIcons={customIcons}
                     size={40}
+                    colorKey={child.colorKey || "mint"}
                     decorative
                   />
                   <div className="parents-child-info">
@@ -1531,6 +1538,7 @@ export function ParentsCornerScreen({
                           iconKey={editProfileAvatar}
                           customIcons={customIcons}
                           size={24}
+                          colorKey={editProfileColor}
                           decorative
                         />
                         <span>Choose Avatar Icon</span>
@@ -2186,6 +2194,7 @@ export function ParentsCornerScreen({
         isOpen={avatarPickerTarget !== null}
         selectedIconKey={avatarPickerTarget === "edit" ? editProfileAvatar : newChildAvatar}
         customIcons={customIcons}
+        tintColorKey={avatarPickerTarget === "edit" ? editProfileColor : newChildColor}
         onClose={() => setAvatarPickerTarget(null)}
         onSelect={(iconKey) => {
           if (avatarPickerTarget === "edit") {

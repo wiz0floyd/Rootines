@@ -88,10 +88,37 @@ describe("IconPreview", () => {
     );
   });
 
-  it("renders built-in icon glyph with accessible role and label", () => {
-    render(<IconPreview iconKey="brush_teeth" />);
-    const el = screen.getByRole("img", { name: "Brush Teeth" });
-    expect(el).toHaveTextContent("🪥");
+  it("renders every built-in icon as a one-color vector shape with its label (AC-ICC1)", () => {
+    for (const icon of BUILTIN_ICONS) {
+      const { unmount } = render(<IconPreview iconKey={icon.key} />);
+      const el = screen.getByRole("img", { name: icon.label });
+      expect(el, icon.key).toHaveClass("icon-preview-tinted");
+      expect(el.textContent, icon.key).toBe("");
+      const shape = el.querySelector("svg path");
+      expect(shape?.getAttribute("d"), icon.key).toMatch(/^M[\d\s.-]+/);
+      expect(shape, icon.key).not.toHaveAttribute("fill");
+      unmount();
+    }
+  });
+
+  it("tints a built-in icon with an explicit pencil color outside a colored card (AC-ICC2)", () => {
+    render(<IconPreview iconKey="star" colorKey="berry" />);
+    expect(screen.getByRole("img", { name: "Star" })).toHaveAttribute("data-pencil-color", "berry");
+  });
+
+  it("renders Card Color emoji as a one-color shape that follows the card, and keeps Original emoji (AC-ICC4, AC-ICC5)", () => {
+    const { rerender } = render(<IconPreview iconKey="emojic_card:🦕" />);
+    const card = screen.getByRole("img", { name: "Dino" });
+    expect(card).toHaveClass("icon-preview-silhouette", "icon-preview-tinted");
+    expect(card.style.color).toBe("");
+
+    rerender(<IconPreview iconKey="emojic_coral:🦕" />);
+    expect(screen.getByRole("img", { name: "Dino" })).toHaveClass("icon-preview-silhouette");
+
+    rerender(<IconPreview iconKey="emoji_🦕" />);
+    const original = screen.getByRole("img", { name: "Dino" });
+    expect(original).not.toHaveClass("icon-preview-silhouette");
+    expect(original).not.toHaveClass("icon-preview-tinted");
   });
 
   it("renders decorative icons as aria-hidden", () => {
@@ -201,10 +228,16 @@ describe("IconPreview", () => {
     }
 
     rerender(<IconPreview iconKey="pyjamas" />);
-    expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
+    const canonicalShape = screen
+      .getByRole("img", { name: "Pyjamas" })
+      .querySelector("path")
+      ?.getAttribute("d");
+    expect(canonicalShape).toBeTruthy();
 
     rerender(<IconPreview iconKey="pajamas" />);
-    expect(screen.getByRole("img", { name: "Pyjamas" })).toHaveTextContent("🩳");
+    expect(
+      screen.getByRole("img", { name: "Pyjamas" }).querySelector("path")?.getAttribute("d")
+    ).toBe(canonicalShape);
   });
 
   it("achieves >= 4.5:1 WCAG AA contrast for all 8 --emoji-tint-* tokens on dark and light card surfaces (#9)", () => {
@@ -269,14 +302,34 @@ describe("IconPreview", () => {
     expect(img.getAttribute("src")).toMatch(/^data:image\/jpeg;base64,/);
   });
 
-  it("falls back to star glyph for unknown icon keys", () => {
-    render(<IconPreview iconKey="does_not_exist" customIcons={SAMPLE_CUSTOM_ICONS} />);
-    const star = BUILTIN_ICONS.find((i) => i.key === "star")!;
-    expect(screen.getByRole("img", { name: star.label })).toHaveTextContent(star.glyph);
+  it("falls back to the star shape for unknown icon keys", () => {
+    const { rerender } = render(<IconPreview iconKey="star" />);
+    const starShape = screen.getByRole("img", { name: "Star" }).querySelector("path")?.getAttribute("d");
+    expect(starShape).toBeTruthy();
+    rerender(<IconPreview iconKey="does_not_exist" customIcons={SAMPLE_CUSTOM_ICONS} />);
+    expect(
+      screen.getByRole("img", { name: "Star" }).querySelector("path")?.getAttribute("d")
+    ).toBe(starShape);
   });
 });
 
 describe("IconPickerModal", () => {
+  it("previews icons in the color of the step, routine, or child being edited (AC-ICC3)", () => {
+    const base = {
+      isOpen: true,
+      selectedIconKey: "brush_teeth",
+      customIcons: [],
+      onSelect: vi.fn(),
+      onClose: vi.fn()
+    };
+    const { rerender } = render(<IconPickerModal {...base} tintColorKey="coral" />);
+    const tile = () => screen.getByRole("button", { name: /^Bath/ });
+    expect(tile().closest("[data-pencil-color]")).toHaveAttribute("data-pencil-color", "coral");
+
+    rerender(<IconPickerModal {...base} tintThemeKey="ocean" />);
+    expect(tile().closest("[data-routine-theme]")).toHaveAttribute("data-routine-theme", "ocean");
+  });
+
   it("switches between Storybook Icons and My Icons tabs with checkmark cues and inline Edit button on vector icons (AC-DS8)", () => {
     const onSelect = vi.fn();
     const onClose = vi.fn();

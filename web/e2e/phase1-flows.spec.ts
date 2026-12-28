@@ -1331,4 +1331,97 @@ test.describe("Phase 1 End-to-End User Flows", () => {
       await expect(heroBody).toContainText("tree grown in Grove");
     });
   }
+
+  for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"] as const) {
+    test(`AC-ICC1..ICC6: ${theme}: built-in icons use card colors at >= 3:1 on Home, Editor, Picker, and Timer (360x800 & 200% scale)`, async ({
+      page
+    }) => {
+      const assertIcons = async (scope: string, minCount: number) => {
+        const icons = await page.evaluate(() => {
+          const luminance = (rgb: number[]) => {
+            const [r, g, b] = rgb.map((v) => {
+              const c = v / 255;
+              return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+          };
+          const parse = (css: string) => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+          const dialogs = document.querySelectorAll('[role="dialog"]');
+          const root: ParentNode = dialogs[dialogs.length - 1] ?? document;
+          return Array.from(root.querySelectorAll<HTMLElement>(".icon-preview-tinted")).map((el) => {
+            const color = getComputedStyle(el).color;
+            let host: HTMLElement | null = el;
+            let bg = "rgb(255, 255, 255)";
+            while (host) {
+              const candidate = getComputedStyle(host).backgroundColor;
+              if (!/rgba\(.*, 0\)|transparent/.test(candidate)) {
+                bg = candidate;
+                break;
+              }
+              host = host.parentElement;
+            }
+            const card = el.closest<HTMLElement>("[data-pencil-color], [data-routine-theme]");
+            const token = card
+              ? getComputedStyle(card)
+                  .getPropertyValue(card.dataset.pencilColor ? "--swatch-border" : "--routine-border")
+                  .trim()
+              : null;
+            const probe = document.createElement("span");
+            if (token) probe.style.color = token;
+            const [a, b] = [luminance(parse(color)), luminance(parse(bg))];
+            return {
+              color,
+              expected: token ? probe.style.color : null,
+              ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+              hasShape: el.querySelector("svg path") !== null
+            };
+          });
+        });
+        expect(icons.length, `[${scope}] tinted icons`).toBeGreaterThanOrEqual(minCount);
+        for (const icon of icons) {
+          expect(icon.hasShape, `[${scope}] vector shape`).toBe(true);
+          if (icon.expected) expect(icon.color, `[${scope}] card color`).toBe(icon.expected);
+          expect(icon.ratio, `[${scope}] ${icon.color} contrast`).toBeGreaterThanOrEqual(3);
+        }
+      };
+      const audit = async (label: string, minCount: number) => {
+        await assertIcons(`${label} (${theme})`, minCount);
+        await assertWcagAndTargets(page, `${label} (${theme}) 360x800`);
+        const scale = await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+        await assertWcagAndTargets(page, `${label} (${theme}) 360x800 @ 200% scale`);
+        await scale.evaluate((node) => (node as Element).remove());
+      };
+
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.addInitScript((key) => {
+        window.localStorage.setItem("rootines.theme", key);
+      }, theme);
+      await page.goto("/");
+      await waitForHomeHydrated(page);
+      await audit("Home", 2);
+
+      await page.getByRole("button", { name: "Edit Morning Preschool" }).click();
+      const editor = page.getByTestId("routine-editor-sheet");
+      await expect(editor).toBeVisible();
+      await audit("Routine Editor", 4);
+      await editor.getByRole("button", { name: "Choose routine icon" }).click();
+      const picker = page.getByTestId("icon-picker-modal");
+      await expect(picker).toBeVisible();
+      await audit("Icon Picker", 101);
+      await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeHidden();
+
+      await page.getByRole("button", { name: "Start Morning Preschool" }).click();
+      const prompt = page.getByTestId("start-deadline-prompt-sheet");
+      const medallion = page.locator(".timer-hero-medallion");
+      await expect(prompt.or(medallion).first()).toBeVisible();
+      if (await prompt.isVisible()) {
+        await prompt.getByRole("button", { name: /finish by .* \(on-time\)/i }).click();
+      }
+      await expect(medallion).toBeVisible();
+      await audit("Active Timer", 4);
+    });
+  }
 });

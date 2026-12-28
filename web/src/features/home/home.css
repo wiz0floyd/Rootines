@@ -725,7 +725,7 @@
   height: 4.25rem;
   border-radius: 50%;
   border: 2.5px solid var(--routine-border, var(--color-card-border));
-  background-color: var(--color-card);
+  background-color: var(--routine-surface, var(--color-card));
   box-shadow: inset 0 0 0 2px var(--sketch-echo);
   display: inline-flex;
   align-items: center;

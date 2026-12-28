@@ -366,6 +366,14 @@
   --routine-on-btn: var(--routine-sunshine-on-btn);
 }
 
+/* The nearest colored card sets the tint for the icons inside it */
+[data-pencil-color] {
+  --icon-tint: var(--swatch-border);
+}
+[data-routine-theme] {
+  --icon-tint: var(--routine-border);
+}
+
 .primary-button {
   border: var(--crayon-border-width) solid var(--color-primary-fill);
   background-color: var(--color-primary-fill);
@@ -817,6 +825,23 @@ select:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.icon-preview-tinted {
+  color: var(--icon-tint, var(--color-accent-text));
+}
+
+.icon-preview-tinted > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+/* Color emoji ignore `color`, so draw only their shadow to get a one-color shape */
+.icon-preview-silhouette {
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 0 0 currentColor;
 }
 
 /* ModalSheet */

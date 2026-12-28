@@ -228,6 +228,7 @@ export function ChildProfileSheet({
         isOpen={showIconPicker}
         selectedIconKey={avatarIconKey}
         customIcons={customIcons}
+        tintColorKey={colorKey}
         onSelect={(key) => {
           setAvatarIconKey(key);
           setShowIconPicker(false);
