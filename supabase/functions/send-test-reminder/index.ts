@@ -29,7 +29,7 @@ const authedFetch = withSupabase({ auth: "user" }, async (req, ctx) => {
 
   const { data: sub, error: lookupError } = await ctx.supabase
     .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth, start_reminders_enabled")
+    .select("id, endpoint, p256dh, auth, start_reminders_enabled, routine_start_alerts_enabled")
     .eq("device_id", deviceId)
     .maybeSingle();
 
@@ -37,9 +37,9 @@ const authedFetch = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ error: lookupError.message }, { status: 500, headers: CORS_HEADERS });
   }
 
-  if (!sub || !sub.start_reminders_enabled) {
+  if (!sub || !(sub.start_reminders_enabled || sub.routine_start_alerts_enabled)) {
     return Response.json(
-      { error: "Background reminders are not active on this device yet." },
+      { error: "Notifications are not active on this device yet." },
       { status: 404, headers: CORS_HEADERS }
     );
   }
@@ -59,7 +59,7 @@ const authedFetch = withSupabase({ auth: "user" }, async (req, ctx) => {
       {
         sent: false,
         pruned: true,
-        error: "This device's push subscription expired. Toggle reminders off and back on to reconnect."
+        error: "This device's push subscription expired. Turn notifications off and back on to reconnect."
       },
       { status: 410, headers: CORS_HEADERS }
     );

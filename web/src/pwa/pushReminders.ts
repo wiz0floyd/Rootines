@@ -104,6 +104,22 @@ export function extractStartRoutineParam(search: string): string | null {
   return raw.length > 0 ? raw : null;
 }
 
+export function extractOpenTimerParam(search: string): string | null {
+  const raw = new URLSearchParams(search).get("openTimer")?.trim() ?? "";
+  return raw.length > 0 ? raw : null;
+}
+
+/** Decides how a tapped routine start alert reaches the live timer (AC-RSA7). */
+export function resolveOpenTimerAction(
+  childId: string,
+  activeTimerChildId: string | null,
+  liveSessions: Readonly<Record<string, { status: string }>>
+): "show" | "resume" | "wait" {
+  if (childId === activeTimerChildId) return "show";
+  const session = liveSessions[childId];
+  return session && session.status !== "finished" ? "resume" : "wait";
+}
+
 function arrayBufferToBase64Url(buffer: ArrayBuffer | null): string {
   if (!buffer) return "";
   const bytes = new Uint8Array(buffer);

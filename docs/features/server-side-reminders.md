@@ -20,7 +20,7 @@ With **Background Start Reminders** enabled on a signed-in device:
 
 - *As a parent, I want my phone to notify me when it is time to start a scheduled routine even when Rootines is closed, so we stay on track for school drop-off and bedtime without watching the clock.*
 - *As a caregiver, I want per-device reminder controls in Notification & Chime Settings, so my phone receives start-time pushes while my child's tablet stays quiet.*
-- *As a parent, I want to tap "Send Test Reminder" right in Notification Settings, so I can confirm notifications work on my phone before relying on them tomorrow morning.*
+- *As a parent, I want to tap "Send Test Notification" right in Notification Settings, so I can confirm notifications work on my phone before relying on them tomorrow morning.*
 - *As a parent who uses Rootines on iPhone or iPad, I want clear guidance if I haven't added Rootines to my Home Screen yet, so I know why iOS requires Home Screen installation for background alerts.*
 - *As a parent who hasn't signed in to Family Sync yet, I want a calm explanation that background reminders use Family Sync—without blocking my offline routines or in-app chimes.*
 - *As a parent, I want Rootines to skip sending a reminder if someone in our household already started that routine, so we aren't interrupted mid-routine.*
@@ -33,8 +33,8 @@ With **Background Start Reminders** enabled on a signed-in device:
 1. Open **Notification & Chime Settings** (the bell button in the top bar) on any signed-in device.
 2. Toggle **Background Start Reminders** **On**.
 3. Your browser asks for notification permission. Once allowed, Rootines registers this device's Web Push subscription and automatically syncs your device's **local timezone** (so Daylight Saving Time and family travel stay accurate) and your **Default Reminder Lead Time** (`At start`, `5 min`, `10 min`, `15 min`, or `30 min`).
-4. A clear status pill (`✓ Active on this device · <Timezone>`) and a **Send Test Reminder** button appear so you can verify delivery immediately.
-5. Toggle **Background Start Reminders** **Off** at any time to stop background pushes on this device without affecting other family devices.
+4. A clear status pill (`✓ Active on this device · <Timezone>`) and a **Send Test Notification** button appear so you can verify delivery immediately.
+5. Toggle **Background Start Reminders** **Off** at any time to stop start reminders on this device without affecting other family devices or [routine start alerts](routine-start-alerts.md).
 
 ### Calm Device & Permission States
 Rootines handles every browser and platform state cleanly inside **Notification & Chime Settings**:
@@ -63,5 +63,5 @@ Rootines handles every browser and platform state cleanly inside **Notification 
 - **AC-SSR4 (Active-Session Suppression & At-Most-Once Idempotency)**: Given a due routine is already `running` or `paused` in `public.active_sessions` for that household, `get_due_start_reminders` suppresses it; once delivered and recorded in `public.reminder_deliveries`, the same `(subscription_id, routine_id, scheduled_for_date)` is never returned again.
 - **AC-SSR5 (Secured Edge Functions & Stale Endpoint Pruning)**: Given `dispatch-reminders` (authenticated via `auth: 'secret'` for `pg_cron`/`pg_net`) sends a Web Push payload and receives HTTP `404` or `410`, it deletes the stale `push_subscriptions` row; given a signed-in user invokes `send-test-reminder` (`auth: 'user'`), it sends a test notification only to the caller's own RLS-scoped subscription for that `deviceId`.
 - **AC-SSR6 (Service Worker Push & Deep-Link Launch)**: Given the custom `injectManifest` Service Worker (`web/src/sw.ts`) receives a `push` event, it displays a notification with routine title, recommended start & target finish times, and a **Start Now** action; clicking the notification focuses or opens Rootines with `?startRoutine=<routineId>` (or `postMessage`) and launches that routine into the Active Timer.
-- **AC-SSR7 (6 Device States & WCAG 2.1 AA Controls)**: Given any of the 6 device states (`enabled`, `ready-off`, `local-only`, `ios-browser`, `blocked`, `unsupported`), **Notification & Chime Settings** renders calm, high-contrast status cues (`>= 4.5:1` text, `>= 3.0:1` borders across all 4 themes), `>= 48×48px` touch targets, `At start / 5 / 10 / 15 / 30 min` default lead-time pills, a **Send Test Reminder** action when enabled, zero horizontal overflow at `360×800` and `200%` text scaling, and zero `axe-core` violations.
+- **AC-SSR7 (6 Device States & WCAG 2.1 AA Controls)**: Given any of the 6 device states (`enabled`, `ready-off`, `local-only`, `ios-browser`, `blocked`, `unsupported`), **Notification & Chime Settings** renders calm, high-contrast status cues (`>= 4.5:1` text, `>= 3.0:1` borders across all 4 themes), `>= 48×48px` touch targets, `At start / 5 / 10 / 15 / 30 min` default lead-time pills, a **Send Test Notification** action when enabled, zero horizontal overflow at `360×800` and `200%` text scaling, and zero `axe-core` violations.
 - **AC-SSR8 (Auto-Sync Timezone & Lead Time + Editor Copy)**: Given push reminders are enabled on a device, opening Rootines or changing `Default Reminder Lead Time` syncs the updated IANA timezone and lead minutes to `push_subscriptions`, and the Routine Editor displays `"Notifies at <time> (<lead>) on enabled family devices."`.

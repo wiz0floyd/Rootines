@@ -1,7 +1,10 @@
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { withSupabase } from "npm:@supabase/server@1";
 import {
+  buildRoutineStartAlertPayload,
   buildStartReminderPayload,
-  type DueStartReminderRow
+  type DueStartReminderRow,
+  type RoutineStartAlertRow
 } from "../_shared/reminderPayload.ts";
 import { sendWebPushNotification } from "../_shared/webPush.ts";
 
@@ -14,7 +17,46 @@ import { sendWebPushNotification } from "../_shared/webPush.ts";
  * 3. Records delivered reminders in `reminder_deliveries` (at-most-once).
  * 4. Deletes stale `404`/`410 Gone` subscriptions automatically.
  * 5. Prunes delivery ledger rows older than 7 days.
+ *
+ * Every call first sends queued routine start alerts. The `active_sessions` trigger
+ * calls with `{ mode: "routine-start-alerts" }` to send only those, so it can never
+ * race the scheduled run into sending a start-time reminder twice.
  */
+async function sendRoutineStartAlerts(
+  admin: SupabaseClient
+): Promise<{ delivered: number; pruned: number; retried: number; error?: string }> {
+  const totals = { delivered: 0, pruned: 0, retried: 0 };
+  const { data, error } = await admin.rpc("claim_routine_start_alerts");
+  if (error) {
+    console.error("claim_routine_start_alerts failed:", error.message);
+    return { ...totals, error: error.message };
+  }
+
+  await Promise.all(
+    ((data ?? []) as RoutineStartAlertRow[]).map(async (row) => {
+      const result = await sendWebPushNotification(row, buildRoutineStartAlertPayload(row));
+      if (result.outcome === "delivered") {
+        totals.delivered += 1;
+      } else if (result.outcome === "gone") {
+        await admin.from("push_subscriptions").delete().eq("id", row.subscription_id);
+        totals.pruned += 1;
+      } else {
+        // Release the claim so the next scheduled run retries (3 attempts within 5 minutes)
+        await admin
+          .from("routine_start_alerts")
+          .update({ claimed_at: null })
+          .eq("subscription_id", row.subscription_id)
+          .eq("run_id", row.run_id);
+        totals.retried += 1;
+        console.warn(
+          `Transient start alert failure (status ${result.statusCode ?? "unknown"}): ${result.errorMessage ?? ""}`
+        );
+      }
+    })
+  );
+  return totals;
+}
+
 export default {
   fetch: withSupabase({ auth: "secret" }, async (req, ctx) => {
     if (req.method !== "POST") {
@@ -22,6 +64,12 @@ export default {
     }
 
     const admin = ctx.supabaseAdmin;
+    const body = (await req.json().catch(() => null)) as { mode?: unknown } | null;
+    const startAlerts = await sendRoutineStartAlerts(admin);
+    if (body?.mode === "routine-start-alerts") {
+      return Response.json({ startAlerts }, { status: startAlerts.error ? 500 : 200 });
+    }
+
     const { data: dueRows, error: dueError } = await admin.rpc("get_due_start_reminders");
     if (dueError) {
       console.error("get_due_start_reminders failed:", dueError.message);
@@ -84,7 +132,8 @@ export default {
       checked: reminders.length,
       delivered,
       pruned,
-      retried
+      retried,
+      startAlerts
     });
   })
 };
