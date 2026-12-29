@@ -115,10 +115,14 @@ BEGIN
   ASSERT c.tree_number = 2 AND jsonb_array_length(c.tree_grove_history) = 1, 'tree advanced';
   res := public.redeem_tree('hh_ledger', 'claim_2', 'kid_a', 1, 4, 5, 'grv_two|1735000000001|4|20|starlight_tree|Ice cream', false);
   ASSERT res->>'state' = 'discarded', 'RL9 second claim of same tree discarded';
-  PERFORM public.adjust_stars('hh_ledger', 'adj_3', 'kid_a', -1, -1, NULL);
-  PERFORM public.record_run('hh_ledger', 'run_2', 'kid_a', 'rt_1', true, t0 + interval '10 min', t0 + interval '20 min', true);
-  PERFORM public.record_run('hh_ledger', 'run_4', 'kid_a', 'rt_1', true, t0 + interval '2 hour', t0 + interval '130 min', true);
-  SELECT * INTO c FROM public.children WHERE household_id = 'hh_ledger' AND id = 'kid_a';
+  -- A claim that included a run which is later replaced must leave no debt
+  INSERT INTO public.children (id, household_id, name) VALUES ('kid_c', 'hh_ledger', 'Cy');
+  PERFORM public.record_run('hh_ledger', 'run_c', 'kid_c', 'rt_1', true, t0, t0 + interval '10 min', true);
+  PERFORM public.record_run('hh_ledger', 'run_c', 'kid_c', 'rt_1', false, t0, t0 + interval '10 min', true);
+  PERFORM public.redeem_tree('hh_ledger', 'claim_c', 'kid_c', 1, 1, 1, 'grv_c|1735000000000|1|20|tiny_seed|Park', false);
+  PERFORM public.resolve_entry('hh_ledger', 'run:run_c:0', true);
+  PERFORM public.record_run('hh_ledger', 'run_c2', 'kid_c', 'rt_1', true, t0 + interval '2 hour', t0 + interval '130 min', true);
+  SELECT * INTO c FROM public.children WHERE household_id = 'hh_ledger' AND id = 'kid_c';
   ASSERT c.on_time_completions = 1 AND c.total_completions = 1, 'RL16 next star counts after the claim';
 
   -- Found-on-one-phone stars are always held
