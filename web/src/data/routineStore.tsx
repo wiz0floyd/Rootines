@@ -478,6 +478,7 @@ export function RoutineStoreProvider({
       }
 
       // 2. Pull authoritative household snapshot & non-destructively merge
+      const sessionsBeforePull = liveSessionsRef.current;
       const remote = await adapter.pullHouseholdSnapshot(hhId);
       const isInitialLocalSeed = seedFromLocalPendingRef.current;
       seedFromLocalPendingRef.current = false;
@@ -654,6 +655,15 @@ export function RoutineStoreProvider({
         } else if (existing) {
           nextSessions[childId] = existing;
         }
+      }
+      // Sessions published or cleared while the pull was in flight are newer than it
+      const current = liveSessionsRef.current;
+      for (const childId of Object.keys({ ...sessionsBeforePull, ...current })) {
+        const session = current[childId];
+        if (session === sessionsBeforePull[childId]) continue;
+        if (session) nextSessions[childId] = session;
+        else delete nextSessions[childId];
+        rerunSyncRef.current = true;
       }
       liveSessionsRef.current = nextSessions;
       setLiveSessions(nextSessions);
@@ -901,9 +911,17 @@ export function RoutineStoreProvider({
         setSyncStatus((prev) => ({ ...prev, state: "offline" }));
       }
     };
+    // A backgrounded phone misses Realtime events, so catch up when it wakes
+    const handleWake = () => {
+      if (document.visibilityState === "visible") handleOnline();
+    };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("pageshow", handleWake);
+    document.addEventListener("visibilitychange", handleWake);
     return () => {
+      window.removeEventListener("pageshow", handleWake);
+      document.removeEventListener("visibilitychange", handleWake);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };

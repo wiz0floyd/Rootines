@@ -1144,7 +1144,16 @@ export function createSupabaseAdapter(
           () => onChange(table)
         );
       }
-      channel.subscribe();
+      // Supabase cannot filter DELETE events, so a cleared run needs its own listener
+      channel.on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "active_sessions" },
+        () => onChange("active_sessions")
+      );
+      // Changes made while the socket was down are not replayed; re-pull on (re)join
+      channel.subscribe((status) => {
+        if (status === "SUBSCRIBED") onChange("active_sessions");
+      });
 
       return () => {
         void client.removeChannel(channel);

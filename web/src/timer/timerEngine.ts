@@ -53,6 +53,8 @@ export interface ActiveTimerState {
   serverClockOffsetMillis: number;
   completionCommitted: boolean;
   excusedStarAwarded: boolean;
+  /** Set once the cloud has confirmed this run, so its later removal can be trusted. */
+  cloudAcknowledged?: boolean;
 }
 
 export interface TimerActor {
