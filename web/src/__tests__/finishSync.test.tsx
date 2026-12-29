@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DefaultRoutines, createDefaultChild, type LiveRoutineSession } from "@rootines/domain";
-import { resetVaultForTests } from "../data/indexedDbVault";
+import { resetVaultForTests, vault } from "../data/indexedDbVault";
 import { createSupabaseAdapter } from "../data/supabaseAdapter";
 import { RoutineStoreProvider, useRoutineStore } from "../data/routineStore";
 import { startRoutineRun, toLiveRoutineSession } from "../timer/timerEngine";
@@ -139,6 +139,23 @@ describe("AC-P1SYNC8: catch-up after sleep and remotely ended runs", () => {
     act(() => void wake());
 
     expect(await screen.findByRole("banner")).toBeInTheDocument();
+  });
+
+  it("closes a minimized timer when another device has moved the child to a new run", async () => {
+    const actor = userEvent.setup();
+    liveSessions = [remoteSession()];
+    render(<App />);
+    await actor.click((await screen.findAllByRole("button", { name: /resume/i }))[0]!);
+    await actor.click(await screen.findByRole("button", { name: "End Early" }));
+    await actor.click(await screen.findByRole("button", { name: /keep running/i }));
+
+    liveSessions = [remoteSession()];
+    act(() => void wake());
+
+    // The banner now offers the new run; resuming must not show the stale one
+    await waitFor(async () =>
+      expect((await vault.loadActiveTimerState())).toBeNull()
+    );
   });
 
   it("re-syncs on remote session deletes and on channel (re)subscribe", () => {

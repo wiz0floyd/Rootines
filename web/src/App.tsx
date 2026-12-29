@@ -487,7 +487,7 @@ function RootinesAppContent() {
     }
   }, [activeTimerState, handleTimerStateChange, liveSessions]);
 
-  // Close a run another device cleared. Checked only after a completed sync, so that
+  // Close a run another device cleared or replaced. Checked only after a completed sync, so that
   // offline starts and sign-out (which also empties liveSessions) never close a timer.
   const checkedSyncRef = useRef<number | null>(null);
   useEffect(() => {
@@ -495,7 +495,9 @@ function RootinesAppContent() {
     if (!timerHydrated || !syncedAt || checkedSyncRef.current === syncedAt) return;
     checkedSyncRef.current = syncedAt;
     if (!activeTimerState?.cloudAcknowledged || activeTimerState.status === "finished") return;
-    if (liveSessions[activeTimerState.childId]) return;
+    const live = liveSessions[activeTimerState.childId];
+    // A different server-confirmed run for this child means ours was ended elsewhere
+    if (live && (live.runId === activeTimerState.runId || !live.serverUpdatedAtMillis)) return;
     setActiveTimerState(null);
     void vault.saveActiveTimerState(null);
     if (view === "timer") {
