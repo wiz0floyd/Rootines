@@ -45,12 +45,22 @@ Each write function: checks membership; locks the household row; returns the sto
 
 ## Phone behavior
 
-- Unsent changes wait in a per-household outbox on the phone, in order.
+- Unsent changes wait in a per-household outbox in the browser, in order (see Browser storage).
 - The screen shows server counters plus unsent changes. The phone never uploads a counter.
 - Watching phones also submit the finish they saw.
 - Sign-out keeps unsent changes for the next sign-in. Leaving a household sends them first and warns if it cannot.
 - Signed-out use is unchanged. When a household is first uploaded, its stars become the opening balance.
 - Backup format is unchanged. Importing stars for an existing child records an `adjust` entry.
+
+## Browser storage
+
+This is a PWA, so unsent changes live in the browser only.
+
+- **Where:** a new `outbox` object store in the app's IndexedDB database (database version bump), one record per entry ID. Two open tabs cannot overwrite each other's entries, and sending an entry twice is harmless.
+- **No silent fallback:** the current vault falls back to `localStorage` and then to memory. The outbox does not use memory: if it cannot be saved and cannot be sent, the phone says so.
+- **Eviction:** browsers may clear site storage, and Safari does so after seven days of browser use without a visit when the app is not on the Home Screen. The app requests persistent storage (`navigator.storage.persist()`) and recommends installing; neither is a guarantee.
+- **No background sending:** Background Sync is not available on iPhone or Firefox, so the outbox is sent when the app opens, returns to the foreground or comes back online. A phone left closed holds its changes until then.
+- **Old app files:** the service worker can serve the previous version until it updates, so step 3 means opening each phone online and letting it reload.
 
 ## Behavior changes to approve
 
@@ -73,7 +83,7 @@ Between steps 2 and 3, a run watched by both an old and a new phone can count tw
 PR B is one release on purpose: once the app stops uploading counters, every star write must use the ledger. It is built in this order, tests first:
 
 1. Domain: entry types, outbox overlay, merge takes server counters.
-2. Adapter and vault: functions, snapshot read, persisted outbox.
+2. Adapter and vault: functions, snapshot read, IndexedDB outbox.
 3. Store: runs, excused stars, adjustments, redemption, import.
 4. UI: alert card, Parent Gate, leave warning. Mock-up update for adjustment and tree-claim conflicts comes first and needs your approval.
 
@@ -93,13 +103,14 @@ Each PR also updates `docs/features/run-log.md`, `docs/STATUS.md` and, for PR B,
 - **AC-RL10:** A change the server refuses stays visible until a parent dismisses it.
 - **AC-RL11:** After lockout, an outdated app's star write fails with a visible error.
 - **AC-RL12:** Running the migration changes no child or routine counter.
+- **AC-RL13:** Unsent changes survive closing and reopening the app while offline, and two open tabs lose none. If the browser cannot save them, the parent is told.
 
 ## Verification
 
 | What | How | Tier |
 | :--- | :--- | :--- |
 | Server rules, AC-RL1–6, 9, 11, 12 | New invariants in `supabase/tests/verify_sync_invariants.sql` (PR CI; no Docker on this workstation) | V1 |
-| Phone behavior, AC-RL1, 5, 7, 8, 10 | Red-first Vitest with a mock adapter | V1 |
+| Phone behavior, AC-RL1, 5, 7, 8, 10, 13 | Red-first Vitest (fake IndexedDB) with a mock adapter | V1 |
 | Alert accessibility | Playwright + axe, 4 themes, 360px, 200% text | V1 |
 | Cloud migration | Export all counters before and after; they must be identical | V2, you confirm |
 | Two real phones: one offline, then reconnect; clash; tree claim | Manual checklist | V2, you confirm |
@@ -117,7 +128,7 @@ No candidate provides the ledger rules; they would replace only the phone's queu
 
 ## Limits
 
-- Changes on a phone that is lost or wiped before sending are gone.
+- Changes on a phone that is lost, wiped or has its browser data cleared before sending are gone.
 - A phone that was never calibrated and has a badly wrong clock can hide an overlap.
 - Overlap detection covers runs, not two parents deliberately making the same manual adjustment.
 
