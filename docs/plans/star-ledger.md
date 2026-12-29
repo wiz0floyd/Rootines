@@ -1,6 +1,6 @@
 # Plan: server-side star ledger
 
-Status: **Proposed, awaiting approval.** Reviewed twice by a data architect agent. Replaces the counter-increment design behind `docs/features/run-log.md`.
+Status: **Approved.** Reviewed twice by a data architect agent. Replaces the counter-increment design behind `docs/features/run-log.md`.
 
 ## Goal
 
@@ -32,7 +32,7 @@ Entry states: `counted`, `held`, `discarded`. Client writes to the ledger are ex
 
 ### Server functions
 
-`record_run`, `set_run_excused`, `adjust_stars`, `redeem_tree`, `resolve_entry`, `get_household_snapshot`.
+`record_run`, `set_run_excused`, `adjust_stars`, `redeem_tree`, `record_legacy`, `resolve_entry`, `get_household_snapshot`.
 
 Each write function: checks membership; locks the household row; returns the stored state if the entry ID already exists; inserts the entry; recalculates the child and routine. `set_run_excused` is the exception to "already exists": the latest value wins, so undo works.
 
@@ -70,7 +70,7 @@ This is a PWA, so unsent changes live in the browser only.
 - **No background sending:** Background Sync is not available on iPhone or Firefox, so the outbox is sent when the app opens, returns to the foreground or comes back online.
 - **Old app files:** the service worker can serve the previous version until it updates, and waits while a timer is open. Parents Corner shows the app version so each phone can be checked.
 
-## Behavior changes to approve
+## Approved behavior changes
 
 1. Stars that reached the server but not the parent's screen at tree-claim time carry over to the new tree (today the claim sets the count to zero).
 2. An outdated app can no longer change stars after the final step.
