@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIGRATIONS_DIR="$ROOT_DIR/supabase/migrations"
 TEST_SQL="$ROOT_DIR/supabase/tests/verify_sync_invariants.sql"
+LEDGER_SQL="$ROOT_DIR/supabase/tests/verify_star_ledger.sql"
+CONCURRENCY_SH="$ROOT_DIR/supabase/tests/verify_ledger_concurrency.sh"
 
 run_against_url() {
   local db_url="$1"
@@ -13,6 +15,9 @@ run_against_url() {
   done
   echo "Running invariant suite: $(basename "$TEST_SQL")"
   psql "$db_url" -v ON_ERROR_STOP=1 -f "$TEST_SQL"
+  psql "$db_url" -v ON_ERROR_STOP=1 -f "$LEDGER_SQL"
+  db_psql() { psql "$db_url" -v ON_ERROR_STOP=1; }
+  source "$CONCURRENCY_SH"
 }
 
 if [[ -n "${DATABASE_URL:-}" ]]; then
@@ -54,3 +59,6 @@ done
 
 echo "Running invariant suite: $(basename "$TEST_SQL")"
 docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_STOP=1 < "$TEST_SQL"
+docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_STOP=1 < "$LEDGER_SQL"
+db_psql() { docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_STOP=1; }
+source "$CONCURRENCY_SH"
