@@ -10,7 +10,7 @@ Rootines is a storybook-inspired visual routine timer for families — growing f
 
 ### Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
 - Active default branch: **`main`** (Phase 1 MVP cut over to `main`, deployed to `https://rootines.wiz0floyd.do`).
-- Node.js 22+ & `pnpm` 10+
+- Node.js 22+ & `pnpm` 12 (exact version in `packageManager`)
 - Docker (for PostgreSQL 16 SQL invariant tests and local `supabase start`)
 
 ```bash
