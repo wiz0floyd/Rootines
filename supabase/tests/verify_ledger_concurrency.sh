@@ -11,7 +11,9 @@ SELECT public.create_household('hh_race', 'Race', 'RAC234', 'Mom');
 INSERT INTO public.children (id, household_id, name) VALUES ('kid_r', 'hh_race', 'Rae');
 SQL
 
-# First session holds its transaction open so the second must wait on the household lock.
+# First session holds its transaction open so the second must wait. Either the
+# household lock or the child row lock is enough here; the test fails only
+# without both.
 db_psql <<SQL &
 $AS_USER
 BEGIN;
