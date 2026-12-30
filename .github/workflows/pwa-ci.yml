@@ -67,12 +67,12 @@ jobs:
         run: pnpm test:e2e
 
   supabase-db-invariants:
-    name: PostgreSQL 16 RLS & Sync Invariants
+    name: PostgreSQL 17 RLS & Sync Invariants
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

@@ -2,16 +2,6 @@
 
 Known local-environment traps. Commands for the test suite are in [`AGENTS.md`](../../AGENTS.md) section 3; the steps are in the `rootines-local-verify` skill.
 
-## Node 25 and Vitest
-
-On Node 25, web Vitest fails with `localStorage.clear is not a function`. Set this first:
-
-```powershell
-$env:NODE_OPTIONS = "--no-experimental-webstorage"
-```
-
-CI runs Node 22 and is not affected.
-
 ## pnpm
 
 - The lockfile needs the pnpm version in `package.json` (`packageManager`). pnpm 10 cannot read it.
@@ -35,7 +25,6 @@ $env:E2E_PORT = "4199"
 
 ## Local Supabase (two-phone tests in `web/e2e-cloud`)
 
-- `supabase/config.toml` sets `major_version = 16`, which local Supabase images do not offer. Start from a temporary copy set to `17`.
 - Read `SUPABASE_URL` and `SUPABASE_ANON_KEY` from `npx supabase status -o env`, then run `pnpm --filter @rootines/web test:e2e:cloud`.
 - Never point these tests at the Cloud project.
 - On Windows, image pulls from a background session can fail with a "logon session does not exist" credential error. Point `DOCKER_CONFIG` at a folder whose `config.json` is `{"auths":{"https://index.docker.io/v1/":{}}}` and set `DOCKER_HOST=npipe:////./pipe/dockerDesktopLinuxEngine`.

@@ -57,7 +57,7 @@ Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline fo
    - **Phase 1 PWA + Supabase (`packages/domain`, `web/`, `supabase/`)**:
      - **Unit, Component & Regression tests (Vitest + Testing Library)** in `packages/domain/` and `web/` covering domain logic, edge cases, bug-fix regressions, 4-theme WCAG contrast ratios, and accessible interactions.
      - **Real Browser E2E & WCAG 2.1 AA audits (Playwright + `@axe-core/playwright`)** in `web/e2e/` verifying real rendering, `>= 48px` touch targets, keyboard/screen-reader semantics, `360×800` & `375×812` layouts, and `200%` text scaling across all 4 themes with zero `axe-core` violations.
-     - **Database Sync & RLS Invariants (PostgreSQL 16)** in `supabase/tests/verify_sync_invariants.sql` whenever schema, RLS, triggers, or RPCs change.
+     - **Database Sync & RLS Invariants (PostgreSQL 17)** in `supabase/tests/verify_sync_invariants.sql` whenever schema, RLS, triggers, or RPCs change.
      - Run the full PWA verification suite before finishing:
        ```bash
        pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e && pnpm test:db

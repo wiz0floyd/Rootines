@@ -32,25 +32,25 @@ if [[ -n "${DATABASE_URL:-}" ]]; then
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Error: neither DATABASE_URL nor docker is available to run PostgreSQL 16 invariant tests." >&2
+  echo "Error: neither DATABASE_URL nor docker is available to run PostgreSQL 17 invariant tests." >&2
   exit 1
 fi
 
-CONTAINER_NAME="rootines-pg16-test-$$"
+CONTAINER_NAME="rootines-pg17-test-$$"
 cleanup() {
   docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-echo "Starting ephemeral PostgreSQL 16 container ($CONTAINER_NAME)..."
+echo "Starting ephemeral PostgreSQL 17 container ($CONTAINER_NAME)..."
 docker run -d --rm \
   --name "$CONTAINER_NAME" \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=rootines_test \
-  postgres:16-alpine >/dev/null
+  postgres:17-alpine >/dev/null
 
-echo "Waiting for PostgreSQL 16 to accept connections..."
+echo "Waiting for PostgreSQL 17 to accept connections..."
 for _ in $(seq 1 30); do
   if docker exec "$CONTAINER_NAME" pg_isready -U postgres -d rootines_test >/dev/null 2>&1; then
     break

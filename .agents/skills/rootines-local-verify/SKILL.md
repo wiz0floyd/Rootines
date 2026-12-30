@@ -8,7 +8,7 @@ description: >-
 
 # Verify Rootines locally
 
-Read `docs/reference/local-dev.md` first; it covers the Node 25, pnpm, port, and Docker traps.
+Read `docs/reference/local-dev.md` first; it covers the pnpm, port, and Docker traps.
 
 1. In a new worktree: `pnpm install --frozen-lockfile`.
 2. `pnpm typecheck`
