@@ -19,6 +19,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      # Pull requests run Playwright only when they touch the UI. Pushes and
+      # manual runs always do. HEAD^1 is the base of the PR merge commit.
+      - name: Detect UI changes
+        id: ui
+        run: |
+          set -euo pipefail
+          changed=true
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            ui_paths='^(web/(e2e/|public/|index\.html$|vite\.config\.ts$|playwright\.config\.ts$|src/(App\.tsx$|main\.tsx$|assets/|components/|features/|styles/|theme/))|packages/domain/src/(theme|defaults)\.ts$|pnpm-lock\.yaml$)'
+            if ! grep -v '/__tests__/' <<<"${files}" | grep -E "${ui_paths}"; then
+              changed=false
+              echo "No UI changes: skipping Playwright."
+            fi
+          fi
+          echo "changed=${changed}" >> "${GITHUB_OUTPUT}"
 
       - uses: pnpm/action-setup@v4
 
@@ -40,9 +59,11 @@ jobs:
         run: pnpm build
 
       - name: Install Playwright Chromium
+        if: steps.ui.outputs.changed == 'true'
         run: pnpm --filter @rootines/web exec playwright install --with-deps chromium
 
       - name: Playwright + axe-core WCAG 2.1 AA E2E suite
+        if: steps.ui.outputs.changed == 'true'
         run: pnpm test:e2e
 
   supabase-db-invariants:
