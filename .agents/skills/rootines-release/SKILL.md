@@ -1,41 +1,25 @@
 ---
 name: rootines-release
 description: >-
-  Use when cutting a Rootines release candidate branch, bumping app version,
-  creating an annotated v<N>.0 tag, or publishing a GitHub dev build release
-  with an attached debug APK.
+  Use when cutting a Rootines web release: writing release notes, tagging
+  web-v<semver> on main, and publishing the GitHub release. Not for the frozen
+  Android app (AGENTS.md section 5).
 ---
 
-# Rootines Release & Tagging Runbook
+# Release Rootines web
 
-## 1. Pre-Flight & Version Bump
-1. Check latest tag and current version:
+1. Find the last release and what has merged since:
    ```powershell
-   git tag --sort=-v:refname | Select-Object -First 5
+   gh release list --limit 5
+   git fetch origin main --tags
+   git log --oneline "<last-web-tag>..origin/main"
    ```
-2. Bump `versionCode` (+1) and `versionName` (e.g., `"21.0"`) in `app/build.gradle.kts`.
-3. Verify `firestore.rules` changes (if any) are deployed to Firebase before shipping to Cloud Sync users.
-
-## 2. Full Verification & APK Build
-```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
-```
-Confirm 100% of unit & Robolectric tests pass and `app/build/outputs/apk/debug/app-debug.apk` is freshly built.
-
-## 3. Branch Hygiene, Commit & Tag
-- For RC builds, work on `rc/<slug>` and keep `main` untouched at `origin/main` unless explicitly asked to merge.
-- Never stage untracked local folders/secrets (`.claude/`, `app/google-services.json`, `graphify-out/`).
-```powershell
-git add app/build.gradle.kts
-git commit -m "chore: bump version to <versionName>"
-git push -u origin <current-branch>
-git tag -a v<versionName> -m "Rootines v<versionName>"
-git push origin v<versionName>
-```
-
-## 4. Publish GitHub Release with APK Asset
-Copy the built APK into a temporary/scratch folder (outside the repo) named `rootines-v<versionName>-debug.apk` and publish via `gh`:
-```powershell
-gh release create v<versionName> "<scratch>\rootines-v<versionName>-debug.apk" --title "Rootines v<versionName> (dev build)" --notes "<release notes>"
-```
-Verify the returned GitHub release URL shows the tag and attached APK asset.
+2. Confirm the newest `pwa-ci.yml` run on `main` passed and the live site serves it (version at the bottom of Parents Corner).
+3. Confirm Cloud has every migration the release needs (`rootines-ship-cloud`).
+4. Draft notes for families: **Fixed** / **New**, **Good to know** (include anything not yet checked on real phones), and **For developers** (PRs, migrations).
+5. Show the version number and notes to the user and wait for approval.
+6. Publish (this creates the tag):
+   ```powershell
+   gh release create web-v<semver> --target <main-commit-sha> --title "Rootines Web v<semver>" --notes-file <notes-file-outside-repo>
+   ```
+7. Open the returned URL and check the tag and title.
