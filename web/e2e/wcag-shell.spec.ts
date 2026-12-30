@@ -428,3 +428,292 @@ test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", (
     }
   }
 });
+
+const DARK_THEMES = ["bedtime-dark", "christmas-dark"] as const;
+const HOME_CARDS = ".home-tree-hero, .home-drawing-card, .home-routine-card";
+
+/** Background layers of the Home surfaces, with empty (`none`) layers dropped. */
+async function readBackgrounds(page: Page) {
+  return page.evaluate(() => {
+    const layers = (value: string) => {
+      const out: string[] = [];
+      let depth = 0;
+      let current = "";
+      for (const ch of value) {
+        if (ch === "(") depth++;
+        if (ch === ")") depth--;
+        if (ch === "," && depth === 0) {
+          out.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      out.push(current.trim());
+      return out.filter((l) => l && l !== "none");
+    };
+    const read = (selector: string) => {
+      const cs = getComputedStyle(document.querySelector(selector)!);
+      return { color: cs.backgroundColor, layers: layers(cs.backgroundImage), size: cs.backgroundSize };
+    };
+    return {
+      backdrop: read(".sketchbook-backdrop"),
+      grain: read(".sketchbook-paper-grain"),
+      washTop: read(".sketchbook-wash--top"),
+      washBottom: read(".sketchbook-wash--bottom"),
+      routine: read(".home-routine-card"),
+      tree: read(".home-tree-hero"),
+      drawing: read(".home-drawing-card")
+    };
+  });
+}
+
+/** Freezes motion and hides decoration so that only the paper itself is painted. */
+async function stillPaper(page: Page) {
+  await page.addStyleTag({
+    content:
+      "*,*::before,*::after{animation:none!important;transition:none!important}" +
+      ".sketchbook-snowfall,.sketchbook-doodle{display:none!important}"
+  });
+  await page.evaluate(() => document.fonts.ready);
+}
+
+/** Tone drift (CIE L* spread of `cell`px patch averages) and brightest pixel of a screenshot. */
+async function paintStats(page: Page, png: Buffer, cell: number) {
+  return page.evaluate(
+    async ({ data, cell }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const linear = (v: number) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      };
+      const luminance = (r: number, g: number, b: number) =>
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      const lightness = (y: number) => (y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y);
+
+      let brightest = 0;
+      for (let q = 0; q < pixels.length; q += 4) {
+        brightest = Math.max(brightest, luminance(pixels[q]!, pixels[q + 1]!, pixels[q + 2]!));
+      }
+      let low = Infinity;
+      let high = -Infinity;
+      for (let y = 0; y + cell <= canvas.height; y += cell) {
+        for (let x = 0; x + cell <= canvas.width; x += cell) {
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          for (let j = 0; j < cell; j++) {
+            for (let i = 0; i < cell; i++) {
+              const q = ((y + j) * canvas.width + x + i) * 4;
+              r += pixels[q]!;
+              g += pixels[q + 1]!;
+              b += pixels[q + 2]!;
+            }
+          }
+          const area = cell * cell;
+          const l = lightness(luminance(r / area, g / area, b / area));
+          low = Math.min(low, l);
+          high = Math.max(high, l);
+        }
+      }
+      return { drift: high - low, brightest };
+    },
+    { data: png.toString("base64"), cell }
+  );
+}
+
+function hexLuminance(hex: string) {
+  const n = parseInt(hex.slice(1), 16);
+  const linear = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(n >> 16) + 0.7152 * linear((n >> 8) & 255) + 0.0722 * linear(n & 255);
+}
+
+const TRANSPARENT = "rgba(0, 0, 0, 0)";
+const hatch = (angle: number, gap: number, width: number, color: string) =>
+  `repeating-linear-gradient(${angle}deg, ${TRANSPARENT} 0px, ${TRANSPARENT} ${gap}px, ${color} ${gap}px, ${color} ${width}px)`;
+const corner = (at: string, color: string, stop: number) =>
+  `radial-gradient(circle${at}, ${color} 0%, ${TRANSPARENT} ${stop}%)`;
+const grainLayers = (dot: string, line: string) => [
+  `radial-gradient(${dot} 1px, ${TRANSPARENT} 1px)`,
+  `radial-gradient(${dot} 0.85px, ${TRANSPARENT} 0.85px)`,
+  hatch(-28, 28, 29, line),
+  hatch(64, 46, 47, line)
+];
+const SHEEN = corner(" at 92% 14%", "rgba(255, 255, 255, 0.22)", 48);
+
+// Light backgrounds as they were before the dark themes moved to flat paper (AC-DS12)
+const LIGHT_BACKGROUNDS = {
+  daylight: {
+    backdrop: "linear-gradient(rgb(251, 246, 233) 0%, rgb(245, 236, 215) 52%, rgb(251, 246, 233) 100%)",
+    dot: "rgba(139, 94, 60, 0.08)",
+    line: "rgba(139, 94, 60, 0.043)",
+    washTop: "rgba(87, 184, 107, 0.12)",
+    washBottom: "rgba(242, 201, 76, 0.14)",
+    treeWash: "rgba(87, 184, 107, 0.12)",
+    treeHatch: "rgba(67, 142, 78, 0.067)",
+    treeColor: "rgb(255, 253, 247)"
+  },
+  "christmas-daylight": {
+    backdrop: "linear-gradient(rgb(249, 247, 241) 0%, rgb(242, 236, 224) 52%, rgb(249, 247, 241) 100%)",
+    dot: "rgba(107, 98, 91, 0.08)",
+    line: "rgba(107, 98, 91, 0.043)",
+    washTop: "rgba(30, 107, 67, 0.11)",
+    washBottom: "rgba(198, 58, 58, 0.1)",
+    treeWash: "rgb(253, 226, 226)",
+    treeHatch: "rgba(198, 58, 58, 0.06)",
+    treeColor: "rgb(255, 253, 249)"
+  }
+} as const;
+
+test.describe("Paper surfaces & compact Home layout (AC-DS9..DS13)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+  });
+
+  for (const theme of DARK_THEMES) {
+    test(`AC-DS9 ${theme}: backdrop is flat textured paper`, async ({ page }) => {
+      await selectTheme(page, theme, 100);
+      const bg = await readBackgrounds(page);
+      const paper = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+      expect(bg.backdrop.layers).toEqual([]);
+      expect(bg.backdrop.color).toBe(paper);
+      expect(bg.washTop.layers).toEqual([]);
+      expect(bg.washBottom.layers).toEqual([]);
+      expect(bg.grain.layers).toHaveLength(1);
+      expect(bg.grain.layers[0]).toMatch(/^url\(".*paper-tooth[^"]*\.webp"\)$/);
+      expect(bg.grain.size).toBe("256px 256px");
+
+      const tile = /url\("(.*)"\)/.exec(bg.grain.layers[0]!)![1]!;
+      expect((await page.request.get(tile)).status()).toBe(200);
+      expect(await (await page.request.get("/sw.js")).text()).toContain(tile.split("/").pop()!);
+    });
+
+    test(`AC-DS10 ${theme}: cards have no glow and every sheet has one even tone`, async ({ page }) => {
+      await selectTheme(page, theme, 100);
+      const images = await page
+        .locator(HOME_CARDS)
+        .evaluateAll((cards) => cards.map((card) => getComputedStyle(card).backgroundImage));
+      expect(images.length).toBeGreaterThanOrEqual(4);
+      for (const image of images) {
+        expect.soft(image).not.toContain("radial-gradient");
+        expect.soft(image).toContain("paper-tooth");
+      }
+      const buttonImages = await page
+        .locator("button:not(.home-tree-hero):not(.home-drawing-card)")
+        .evaluateAll((buttons) => buttons.map((b) => getComputedStyle(b).backgroundImage));
+      expect(buttonImages.filter((image) => image.includes("url("))).toEqual([]);
+
+      await stillPaper(page);
+      const hideShell = await page.addStyleTag({ content: ".app-shell{visibility:hidden}" });
+      const pageStats = await paintStats(page, await page.screenshot(), 50);
+      await hideShell.evaluate((node) => (node as HTMLElement).remove());
+      expect.soft(pageStats.drift, "page tone drift (L*)").toBeLessThanOrEqual(2);
+    });
+
+    test(`AC-DS10/DS11 ${theme}: painted card tone is even and muted text stays readable`, async ({ page }) => {
+      await selectTheme(page, theme, 100);
+      await stillPaper(page);
+      const muted = await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue("--color-ink-muted").trim()
+      );
+      const cards = await page.locator(HOME_CARDS).all();
+      expect(cards.length).toBeGreaterThanOrEqual(4);
+
+      for (const [index, card] of cards.entries()) {
+        await card.evaluate((el) => el.setAttribute("data-paint-probe", ""));
+        const hideContents = await page.addStyleTag({
+          content: "[data-paint-probe] *{visibility:hidden!important}"
+        });
+        await card.scrollIntoViewIfNeeded();
+        const box = (await card.boundingBox())!;
+        const stats = await paintStats(
+          page,
+          await page.screenshot({
+            clip: { x: box.x + 10, y: box.y + 14, width: box.width - 20, height: box.height - 24 }
+          }),
+          24
+        );
+        await hideContents.evaluate((node) => (node as HTMLElement).remove());
+        await card.evaluate((el) => el.removeAttribute("data-paint-probe"));
+
+        const contrast = (hexLuminance(muted) + 0.05) / (stats.brightest + 0.05);
+        expect.soft(stats.drift, `card ${index} tone drift (L*)`).toBeLessThanOrEqual(2);
+        expect.soft(contrast, `card ${index} muted text contrast`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+
+  for (const theme of ["daylight", "christmas-daylight"] as const) {
+    test(`AC-DS12 ${theme}: light backgrounds are unchanged`, async ({ page }) => {
+      await selectTheme(page, theme, 100);
+      const want = LIGHT_BACKGROUNDS[theme];
+      const bg = await readBackgrounds(page);
+
+      expect(bg.backdrop.layers).toEqual([want.backdrop]);
+      expect(bg.grain.layers).toEqual(grainLayers(want.dot, want.line));
+      expect(bg.grain.size).toBe("38px 38px, 54px 54px, 100% 100%, 100% 100%");
+      expect(bg.washTop.layers).toEqual([corner("", want.washTop, 68)]);
+      expect(bg.washBottom.layers).toEqual([corner("", want.washBottom, 68)]);
+      expect(bg.routine.color).toBe("rgb(255, 242, 230)");
+      expect(bg.routine.layers).toEqual([SHEEN, hatch(-32, 15, 17, want.line)]);
+      expect(bg.tree.color).toBe(want.treeColor);
+      expect(bg.tree.layers).toEqual([
+        corner(" at 88% 12%", want.treeWash, 55),
+        hatch(-32, 14, 16, want.treeHatch)
+      ]);
+      expect(bg.drawing.color).toBe("rgb(242, 235, 252)");
+      expect(bg.drawing.layers).toEqual([
+        corner(" at 12% 85%", want.washBottom, 55),
+        hatch(-32, 14, 16, want.line)
+      ]);
+    });
+  }
+
+  for (const theme of ALL_THEME_KEYS) {
+    test(`AC-DS13 ${theme}: one-line header and star pill beside the step count`, async ({ page }) => {
+      await selectTheme(page, theme, 100);
+      const layout = await page.evaluate(() => {
+        const middle = (el: Element) => {
+          const r = el.getBoundingClientRect();
+          return r.top + r.height / 2;
+        };
+        const brand = document.querySelector(".app-brand")!;
+        const actions = document.querySelector(".app-header-actions")!;
+        return {
+          headerOffset: Math.abs(middle(brand) - middle(actions)),
+          actionRows: new Set(Array.from(actions.querySelectorAll("button"), (b) => Math.round(middle(b)))).size,
+          pills: Array.from(document.querySelectorAll(".home-routine-card"), (card) => {
+            const pill = card.querySelector(".home-routine-star-pill")!;
+            const meta = card.querySelector(".home-routine-meta")!;
+            const title = card.querySelector(".home-routine-title")!.getBoundingClientRect();
+            return {
+              offset: Math.abs(middle(pill) - middle(meta)),
+              belowTitle: pill.getBoundingClientRect().top >= title.bottom - 1
+            };
+          })
+        };
+      });
+
+      expect(layout.headerOffset, "brand and header buttons share one line").toBeLessThanOrEqual(2);
+      expect(layout.actionRows).toBe(1);
+      expect(layout.pills.length).toBe(2);
+      for (const pill of layout.pills) {
+        expect(pill.offset, "star pill shares the step-count line").toBeLessThanOrEqual(2);
+        expect(pill.belowTitle).toBe(true);
+      }
+    });
+  }
+});
