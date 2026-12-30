@@ -1,12 +1,13 @@
 import "fake-indexeddb/auto";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { resetVaultForTests, vault } from "../../data/indexedDbVault";
 
 describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", () => {
   beforeEach(async () => {
+    vi.restoreAllMocks();
     window.localStorage.clear();
     window.history.replaceState({}, "", "/");
     await resetVaultForTests();
@@ -34,6 +35,34 @@ describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", 
         "true"
       );
     });
+  });
+
+  it("keeps an At start tap made while saved settings are still loading (AC-SSR9)", async () => {
+    let finishLoading!: () => void;
+    const loading = new Promise<void>((resolve) => (finishLoading = resolve));
+    const load = vault.loadParentSettings.bind(vault);
+    vi.spyOn(vault, "loadParentSettings").mockImplementation(async () => {
+      const stored = await load();
+      await loading;
+      return stored;
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Notification settings/i }));
+    await user.click(await screen.findByRole("button", { name: /At start/i }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    finishLoading();
+
+    // The routines appear only after loading, so a tap that loading overwrote would show by now
+    await screen.findByRole("heading", { name: /morning preschool/i, hidden: true });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /At start/i })).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      )
+    );
+    expect((await load()).defaultReminderLeadMinutes).toBe(0);
   });
 
   it("launches matching routine from ?startRoutine=<id> deep-link and cleans URL", async () => {

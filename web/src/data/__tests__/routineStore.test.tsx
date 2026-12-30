@@ -93,6 +93,59 @@ describe("routineStore", () => {
     expect(saved?.routines.map((r) => r.title)).toEqual(["First edit", "Second edit"]);
   });
 
+  it("keeps a setting changed before saved settings load, and the other saved settings (AC-SSR9)", async () => {
+    await vault.saveParentSettings({
+      requireParentGate: false,
+      chimesEnabled: false,
+      defaultReminderLeadMinutes: 30,
+      selectedChildId: "child_saved",
+      showReorderButtons: true
+    });
+    let finishLoading!: () => void;
+    const loading = new Promise<void>((resolve) => (finishLoading = resolve));
+    const load = vault.loadParentSettings.bind(vault);
+    vi.spyOn(vault, "loadParentSettings").mockImplementation(async () => {
+      const stored = await load();
+      await loading;
+      return stored;
+    });
+
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await act(async () => {
+      const change = result.current.updateParentSettings({ defaultReminderLeadMinutes: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      finishLoading();
+      await change;
+    });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    const expected = {
+      requireParentGate: false,
+      chimesEnabled: false,
+      defaultReminderLeadMinutes: 0,
+      selectedChildId: "child_saved",
+      showReorderButtons: true
+    };
+    expect(result.current.parentSettings).toEqual(expected);
+    expect(await load()).toEqual(expected);
+  });
+
+  it("loses neither of two settings changed at once (AC-SSR9)", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+
+    await act(async () => {
+      await Promise.all([
+        result.current.updateParentSettings({ chimesEnabled: false }),
+        result.current.updateParentSettings({ defaultReminderLeadMinutes: 0 })
+      ]);
+    });
+
+    const expected = { chimesEnabled: false, defaultReminderLeadMinutes: 0 };
+    expect(result.current.parentSettings).toMatchObject(expected);
+    expect(await vault.loadParentSettings()).toMatchObject(expected);
+  });
+
   it("supports child CRUD while enforcing at least 1 child", async () => {
     const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isReady).toBe(true));
