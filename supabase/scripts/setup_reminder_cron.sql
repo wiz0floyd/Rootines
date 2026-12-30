@@ -28,3 +28,14 @@ SELECT cron.schedule(
   ) AS request_id;
   $$
 );
+
+-- 4. Check every 2 seconds for steps that just ended, and trim that check's run log hourly.
+--    Migration 20261230000003 schedules both when pg_cron already exists; this covers a new project.
+--    The check runs inside Postgres, so only an actual alert counts as an Edge Function invocation.
+SELECT cron.schedule('rootines-step-overtime', '2 seconds',
+  'SELECT public.queue_step_overtime_alerts(true)');
+SELECT cron.schedule('rootines-trim-overtime-run-log', '17 * * * *', $$
+  DELETE FROM cron.job_run_details d USING cron.job j
+  WHERE d.jobid = j.jobid AND j.jobname = 'rootines-step-overtime'
+    AND d.end_time < now() - interval '1 hour'
+$$);

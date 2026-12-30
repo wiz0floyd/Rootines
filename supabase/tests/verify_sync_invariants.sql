@@ -687,6 +687,9 @@ BEGIN
   WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
   RESET ROLE;
   UPDATE public.push_subscriptions SET step_overtime_enabled = true WHERE device_id = 'quiet_b';
+  -- The every-2-seconds check queues a step that just ended, once, without claiming it
+  ASSERT public.queue_step_overtime_alerts(true) = 2, 'The quick check MUST queue a step as soon as it ends';
+  ASSERT public.queue_step_overtime_alerts(true) = 0, 'The quick check MUST NOT wake the sender twice for one step';
   SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts() c
   WHERE c.step_title = 'Story' AND c.segment_id = 's3' AND c.child_name = 'Ava' AND c.step_number = 3;
   ASSERT v_count = 2, 'Overtime MUST alert the phone running it and the follower, not an uninvolved device';
@@ -723,6 +726,10 @@ BEGIN
   BEGIN PERFORM count(*) FROM public.claim_step_overtime_alerts();
   EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
   ASSERT v_failed, 'Signed-in users MUST NOT claim overtime alerts';
+  v_failed := false;
+  BEGIN PERFORM public.queue_step_overtime_alerts(true);
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT trigger overtime alerts';
 
   -- Finish reaches Apple devices too; a finished run that is cleared later says nothing more
   UPDATE public.active_sessions

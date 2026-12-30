@@ -23,10 +23,10 @@ import { sendWebPushNotification } from "../_shared/webPush.ts";
  * 4. Deletes stale `404`/`410 Gone` subscriptions automatically.
  * 5. Prunes delivery ledger rows older than 7 days.
  *
- * Every call first sends queued routine start alerts and running routine updates. The
- * `active_sessions` triggers call with `{ mode: "routine-start-alerts" }` to send only those,
- * so they can never race the scheduled run into sending a start-time reminder twice.
- * Step overtime alerts go out with the scheduled run.
+ * Every call first sends queued routine start alerts, running routine updates, and step overtime
+ * alerts. The `active_sessions` triggers and the 2-second overtime check call with
+ * `{ mode: "routine-start-alerts" }` to send only those, so they can never race the scheduled
+ * run into sending a start-time reminder twice.
  */
 interface SendTotals {
   delivered: number;
@@ -141,15 +141,18 @@ export default {
 
     const admin = ctx.supabaseAdmin;
     const body = (await req.json().catch(() => null)) as { mode?: unknown } | null;
-    const startAlerts = await sendRoutineStartAlerts(admin);
-    const runningUpdates = await sendRunningRoutineUpdates(admin);
+    const [startAlerts, runningUpdates, overtimeAlerts] = await Promise.all([
+      sendRoutineStartAlerts(admin),
+      sendRunningRoutineUpdates(admin),
+      sendStepOvertimeAlerts(admin)
+    ]);
     if (body?.mode === "routine-start-alerts") {
+      const failed = startAlerts.error || runningUpdates.error || overtimeAlerts.error;
       return Response.json(
-        { startAlerts, runningUpdates },
-        { status: startAlerts.error || runningUpdates.error ? 500 : 200 }
+        { startAlerts, runningUpdates, overtimeAlerts },
+        { status: failed ? 500 : 200 }
       );
     }
-    const overtimeAlerts = await sendStepOvertimeAlerts(admin);
 
     const { data: dueRows, error: dueError } = await admin.rpc("get_due_start_reminders");
     if (dueError) {
