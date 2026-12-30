@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { resetVaultForTests } from "../data/indexedDbVault";
 import { App } from "../App";
@@ -424,7 +424,7 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
     expect(screen.queryByRole("heading", { level: 1, name: /parents corner/i })).not.toBeInTheDocument();
   });
 
-  it("credits the assigned child when starting a child-specific routine while another child is selected", async () => {
+  it("shows only the selected child's and All Kids routines, keeping hidden ones in place on reorder", async () => {
     const user = userEvent.setup();
     const { vault } = await import("../data/indexedDbVault");
     const { DefaultRoutines } = await import("@rootines/domain");
@@ -460,10 +460,25 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
       routines: [
         {
           ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+          id: "r_maya_only",
+          title: "Maya Morning",
+          sortOrder: 0,
+          assignedChildIds: ["child_maya"]
+        },
+        {
+          ...DefaultRoutines.morningPreschool("local_household", "local_user"),
           id: "r_leo_only",
           title: "Leo Morning",
           targetTimeEnabled: false,
+          sortOrder: 1,
           assignedChildIds: ["child_leo"]
+        },
+        {
+          ...DefaultRoutines.morningPreschool("local_household", "local_user"),
+          id: "r_shared",
+          title: "Shared Tidy",
+          sortOrder: 2,
+          assignedChildIds: []
         }
       ],
       customIcons: [],
@@ -478,10 +493,24 @@ describe("AC-P1S4: Accessible Phase 1 Multi-View PWA Shell & 4-Theme Switching",
       chimesEnabled: true,
       defaultReminderLeadMinutes: 10,
       selectedChildId: "child_maya",
-      showReorderButtons: false
+      showReorderButtons: true
     });
 
     render(<App />);
+    await screen.findByRole("button", { name: "Start Maya Morning" });
+    expect(screen.getByRole("button", { name: "Start Shared Tidy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start Leo Morning" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Move Shared Tidy up" }));
+    await waitFor(async () => {
+      const snapshot = await vault.loadVaultSnapshot();
+      const ids = [...(snapshot?.routines ?? [])]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((r) => r.id);
+      expect(ids).toEqual(["r_shared", "r_leo_only", "r_maya_only"]);
+    });
+
+    await user.click(screen.getByRole("button", { name: /^Leo/ }));
     await user.click(await screen.findByRole("button", { name: "Start Leo Morning" }));
     await screen.findByTestId("timer-clock");
 

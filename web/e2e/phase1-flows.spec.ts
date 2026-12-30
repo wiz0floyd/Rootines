@@ -611,6 +611,9 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     const spaceRoutineCard = page.locator("article.home-routine-card", {
       hasText: "Space Bedtime"
     });
+    // Assigned only to Zoe: hidden until Zoe is selected
+    await expect(spaceRoutineCard).toHaveCount(0);
+    await zoeChip.click();
     await expect(spaceRoutineCard).toBeVisible();
     await expect(spaceRoutineCard.locator("svg.icon-preview-svg")).toBeVisible();
 
