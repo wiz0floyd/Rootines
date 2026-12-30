@@ -50,6 +50,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)
 - [Server-Side Start-Time Reminders (Web Push)](docs/features/server-side-reminders.md) — background Web Push start-time alerts via Supabase `pg_cron` + Edge Functions, per-device opt-in, active-session suppression, and 1-tap launch.
 - [Alerts When a Family Member Starts a Routine](docs/features/routine-start-alerts.md) — opt-in, per-device notification when another household member starts a routine; tapping opens the live timer.
+- [Running Routine Notifications](docs/features/running-routine-notification.md) — opt-in, per-device current-step notification after leaving the app, following a routine from another device, and one overtime alert per step.
 - [Notification Settings](docs/features/notification-settings.md)
 - [Drawing Space & Custom Icons](docs/features/drawing-space.md)
 - [Accessibility Standards (WCAG 2.1 AA)](docs/features/accessibility-wcag-aa.md)
