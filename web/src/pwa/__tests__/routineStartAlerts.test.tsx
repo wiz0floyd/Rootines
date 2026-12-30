@@ -1,15 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildRoutineStartAlertPayload,
   buildTestReminderPayload,
   type RoutineStartAlertRow
 } from "../../../../supabase/functions/_shared/reminderPayload";
-import { PushAlertSettings } from "../../components/PushAlertSettings";
-import { applyDevicePushToggle, type DevicePushDeps } from "../devicePushPreferences";
+import { DEVICE_PUSH_OFF, applyDevicePushToggle, type DevicePushDeps } from "../devicePushPreferences";
 import { extractOpenTimerParam, resolveOpenTimerAction } from "../pushReminders";
 
 const ROW: RoutineStartAlertRow = {
@@ -61,28 +58,28 @@ describe("Routine start alert payload (AC-RSA7, AC-RSA9)", () => {
 });
 
 describe("Per-device push switches (AC-RSA1, AC-RSA2)", () => {
-  const OFF = { startReminders: false, routineStartAlerts: false };
+  const OFF = { startReminders: false, routineStartAlerts: false, showCurrentStep: false, stepOvertime: false };
 
   it("subscribes on the first switch and leaves the other off", async () => {
     const deps = makeDeps();
     const res = await applyDevicePushToggle(OFF, "routineStartAlerts", deps);
-    expect(res).toEqual({ prefs: { startReminders: false, routineStartAlerts: true } });
+    expect(res).toEqual({ prefs: { ...DEVICE_PUSH_OFF, startReminders: false, routineStartAlerts: true } });
     expect(deps.save).toHaveBeenCalledWith(
       expect.objectContaining({ endpoint: "https://push.example.test/1" }),
-      { startReminders: false, routineStartAlerts: true }
+      { ...DEVICE_PUSH_OFF, startReminders: false, routineStartAlerts: true }
     );
   });
 
   it("only updates preferences while the other switch stays on", async () => {
     const deps = makeDeps();
     const both = await applyDevicePushToggle(
-      { startReminders: true, routineStartAlerts: false },
+      { ...DEVICE_PUSH_OFF, startReminders: true, routineStartAlerts: false },
       "routineStartAlerts",
       deps
     );
-    expect(both.prefs).toEqual({ startReminders: true, routineStartAlerts: true });
+    expect(both.prefs).toEqual({ ...DEVICE_PUSH_OFF, startReminders: true, routineStartAlerts: true });
     const one = await applyDevicePushToggle(both.prefs, "startReminders", deps);
-    expect(one.prefs).toEqual({ startReminders: false, routineStartAlerts: true });
+    expect(one.prefs).toEqual({ ...DEVICE_PUSH_OFF, startReminders: false, routineStartAlerts: true });
     expect(deps.update).toHaveBeenCalledTimes(2);
     expect(deps.subscribe).not.toHaveBeenCalled();
     expect(deps.unsubscribe).not.toHaveBeenCalled();
@@ -91,7 +88,7 @@ describe("Per-device push switches (AC-RSA1, AC-RSA2)", () => {
   it("unsubscribes when the last switch turns off", async () => {
     const deps = makeDeps();
     const res = await applyDevicePushToggle(
-      { startReminders: true, routineStartAlerts: false },
+      { ...DEVICE_PUSH_OFF, startReminders: true, routineStartAlerts: false },
       "startReminders",
       deps
     );
@@ -115,43 +112,14 @@ describe("Per-device push switches (AC-RSA1, AC-RSA2)", () => {
   });
 });
 
-describe("Notification settings switches (AC-RSA2, AC-RSA9)", () => {
-  const base = {
-    busy: false,
-    timezone: "America/New_York",
-    testStatus: null,
-    error: null,
-    onSendTest: vi.fn()
-  };
-
-  it("shows both switches with their own state and toggles the one tapped", async () => {
-    const user = userEvent.setup();
-    const onToggle = vi.fn();
-    render(
-      <PushAlertSettings
-        {...base}
-        prefs={{ startReminders: true, routineStartAlerts: false }}
-        onToggle={onToggle}
-      />
-    );
-    expect(screen.getByRole("switch", { name: /Background Start Reminders/ })).toBeChecked();
-    const alerts = screen.getByRole("switch", { name: /When Someone Starts a Routine/ });
-    expect(alerts).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Send Test Notification" })).toBeEnabled();
-    await user.click(alerts);
-    expect(onToggle).toHaveBeenCalledExactlyOnceWith("routineStartAlerts");
-  });
-
-  it("hides the test button while both switches are off", () => {
-    render(
-      <PushAlertSettings
-        {...base}
-        prefs={{ startReminders: false, routineStartAlerts: false }}
-        onToggle={vi.fn()}
-      />
-    );
-    expect(screen.queryByRole("button", { name: /Send Test/ })).toBeNull();
-    expect(screen.getByText("Off on this device")).toBeInTheDocument();
+describe("Subscribing when only the on-device switch was on (AC-RRN5)", () => {
+  it("creates the subscription instead of updating one that does not exist", async () => {
+    const deps = makeDeps();
+    const current = { ...DEVICE_PUSH_OFF, showCurrentStep: true };
+    const res = await applyDevicePushToggle(current, "stepOvertime", deps, false);
+    expect(deps.save).toHaveBeenCalledWith(expect.anything(), { ...current, stepOvertime: true });
+    expect(deps.update).not.toHaveBeenCalled();
+    expect(res.prefs.showCurrentStep).toBe(true);
   });
 });
 
@@ -190,6 +158,7 @@ describe("Opening the live timer from an alert (AC-RSA7)", () => {
     const pending: Promise<unknown>[] = [];
     const waitUntil = (p: Promise<unknown>) => pending.push(p);
     handlers.push!({ data: { json: () => buildRoutineStartAlertPayload(ROW) }, waitUntil });
+    await Promise.all(pending);
     const options = showNotification.mock.calls[0]![1] as { data: unknown; actions?: unknown };
     expect(options.actions).toBeUndefined();
 

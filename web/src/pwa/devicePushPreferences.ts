@@ -3,14 +3,20 @@ import type { BrowserPushSubscriptionKeys } from "./pushReminders";
 /** Notifications this device has opted in to. */
 export interface DevicePushPrefs {
   startReminders: boolean;
+  /** "Follow Other Devices": the start alert, then silent step updates. */
   routineStartAlerts: boolean;
+  /** Also works without an account, so the switch itself is kept on the device. */
+  showCurrentStep: boolean;
+  stepOvertime: boolean;
 }
 
 export type DevicePushKind = keyof DevicePushPrefs;
 
 export const DEVICE_PUSH_OFF: DevicePushPrefs = {
   startReminders: false,
-  routineStartAlerts: false
+  routineStartAlerts: false,
+  showCurrentStep: false,
+  stepOvertime: false
 };
 
 export interface DevicePushDeps {
@@ -26,17 +32,19 @@ export interface DevicePushDeps {
 }
 
 export function isAnyDevicePushOn(prefs: DevicePushPrefs): boolean {
-  return prefs.startReminders || prefs.routineStartAlerts;
+  return Object.values(prefs).some(Boolean);
 }
 
 /**
  * Flips one notification switch for this device. The browser subscription is created by
  * the first switch turned on and removed with the last one turned off (AC-RSA2).
+ * `isSubscribed` can be false with a switch on: Show Current Step may predate sign-in.
  */
 export async function applyDevicePushToggle(
   current: DevicePushPrefs,
   kind: DevicePushKind,
-  deps: DevicePushDeps
+  deps: DevicePushDeps,
+  isSubscribed: boolean = isAnyDevicePushOn(current)
 ): Promise<{ prefs: DevicePushPrefs; error?: string }> {
   const next: DevicePushPrefs = { ...current, [kind]: !current[kind] };
 
@@ -45,7 +53,7 @@ export async function applyDevicePushToggle(
     await deps.remove();
     return { prefs: next };
   }
-  if (isAnyDevicePushOn(current)) {
+  if (isSubscribed) {
     await deps.update(next);
     return { prefs: next };
   }

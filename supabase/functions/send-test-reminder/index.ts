@@ -29,7 +29,9 @@ const authedFetch = withSupabase({ auth: "user" }, async (req, ctx) => {
 
   const { data: sub, error: lookupError } = await ctx.supabase
     .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth, start_reminders_enabled, routine_start_alerts_enabled")
+    .select(
+      "id, endpoint, p256dh, auth, start_reminders_enabled, routine_start_alerts_enabled, show_current_step_enabled, step_overtime_enabled"
+    )
     .eq("device_id", deviceId)
     .maybeSingle();
 
@@ -37,7 +39,12 @@ const authedFetch = withSupabase({ auth: "user" }, async (req, ctx) => {
     return Response.json({ error: lookupError.message }, { status: 500, headers: CORS_HEADERS });
   }
 
-  if (!sub || !(sub.start_reminders_enabled || sub.routine_start_alerts_enabled)) {
+  if (!sub || !(
+    sub.start_reminders_enabled ||
+    sub.routine_start_alerts_enabled ||
+    sub.show_current_step_enabled ||
+    sub.step_overtime_enabled
+  )) {
     return Response.json(
       { error: "Notifications are not active on this device yet." },
       { status: 404, headers: CORS_HEADERS }

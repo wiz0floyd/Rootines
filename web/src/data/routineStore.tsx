@@ -58,8 +58,10 @@ import {
   detectDeviceTimezone,
   getConfiguredVapidPublicKey,
   getExistingBrowserPushSubscription,
+  getNotificationPermissionSafe,
   subscribeBrowserPush,
-  unsubscribeBrowserPush
+  unsubscribeBrowserPush,
+  type BrowserPushSubscriptionKeys
 } from "../pwa/pushReminders";
 import {
   DEVICE_PUSH_OFF,
@@ -68,6 +70,7 @@ import {
   type DevicePushKind,
   type DevicePushPrefs
 } from "../pwa/devicePushPreferences";
+import { readShowCurrentStep, writeShowCurrentStep } from "../pwa/runningRoutineNotification";
 
 export type CloudSyncState = "local" | "synced" | "syncing" | "offline" | "error";
 
@@ -204,7 +207,6 @@ export interface RoutineStoreContextValue {
   pushPrefs: DevicePushPrefs;
   pushBusy: boolean;
   pushError: string | null;
-  pushTimezone: string;
   toggleDevicePush(kind: DevicePushKind): Promise<void>;
   sendTestPushReminder(): Promise<TestReminderResult>;
 }
@@ -212,6 +214,19 @@ export interface RoutineStoreContextValue {
 const LOCAL_HOUSEHOLD_ID = "local_household";
 const LOCAL_USER_ID = "local_user";
 const RUN_CONFIRM_TIMEOUT_MS = 5_000;
+
+function localPushPrefs(): DevicePushPrefs {
+  return { ...DEVICE_PUSH_OFF, showCurrentStep: readShowCurrentStep() };
+}
+
+function toServerPushPrefs(prefs: DevicePushPrefs) {
+  return {
+    startRemindersEnabled: prefs.startReminders,
+    routineStartAlertsEnabled: prefs.routineStartAlerts,
+    showCurrentStepEnabled: prefs.showCurrentStep,
+    stepOvertimeEnabled: prefs.stepOvertime
+  };
+}
 
 interface CloudIdentity {
   user: AuthUser;
@@ -956,21 +971,43 @@ export function RoutineStoreProvider({
     );
   }, [parentSettings.selectedChildId, shown.children]);
 
-  const [pushPrefs, setPushPrefs] = useState<DevicePushPrefs>(DEVICE_PUSH_OFF);
+  const [pushPrefs, setPushPrefs] = useState<DevicePushPrefs>(localPushPrefs);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
-  const [pushTimezone, setPushTimezone] = useState<string>(() => detectDeviceTimezone());
-  const pushPrefsRef = useRef<DevicePushPrefs>(DEVICE_PUSH_OFF);
+  const pushPrefsRef = useRef<DevicePushPrefs>(pushPrefs);
   pushPrefsRef.current = pushPrefs;
+  /** True while the server holds a push subscription for this device. */
+  const pushSubscribedRef = useRef(false);
+
+  const savePushSubscription = useCallback(
+    async (keys: BrowserPushSubscriptionKeys, prefs: DevicePushPrefs) => {
+      if (!authUser || !household) return;
+      const tz = detectDeviceTimezone();
+      await adapter.upsertPushSubscription?.({
+        userId: authUser.id,
+        householdId: household.id,
+        deviceId,
+        endpoint: keys.endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+        timezone: tz,
+        ...toServerPushPrefs(prefs),
+        defaultReminderLeadMinutes: settingsRef.current.defaultReminderLeadMinutes,
+        deviceLabel: detectDeviceLabel()
+      });
+      pushSubscribedRef.current = true;
+    },
+    [adapter, authUser, deviceId, household]
+  );
 
   // Refresh & auto-sync active device push subscription on sign-in / app open (AC-SSR8)
   useEffect(() => {
     let cancelled = false;
     const tz = detectDeviceTimezone();
-    setPushTimezone(tz);
+    pushSubscribedRef.current = false;
 
     if (!authUser || !household || !adapter.isConfigured) {
-      setPushPrefs(DEVICE_PUSH_OFF);
+      setPushPrefs(localPushPrefs());
       return;
     }
 
@@ -981,22 +1018,41 @@ export function RoutineStoreProvider({
           adapter.getPushSubscription?.(deviceId) ?? Promise.resolve(null)
         ]);
         if (cancelled) return;
-        const prefs: DevicePushPrefs =
-          browserSub && serverSub
-            ? {
-                startReminders: serverSub.startRemindersEnabled,
-                routineStartAlerts: serverSub.routineStartAlertsEnabled
-              }
-            : DEVICE_PUSH_OFF;
-        setPushPrefs(prefs);
-        if (isAnyDevicePushOn(prefs) && serverSub) {
-          const lead = settingsRef.current.defaultReminderLeadMinutes;
-          if (serverSub.timezone !== tz || serverSub.defaultReminderLeadMinutes !== lead) {
-            await adapter.updatePushSubscriptionPreferences?.(deviceId, {
-              timezone: tz,
-              defaultReminderLeadMinutes: lead
-            });
+        const local = localPushPrefs();
+        if (!browserSub || !serverSub) {
+          setPushPrefs(local);
+          // Show Current Step was turned on before signing in: register it, without prompting.
+          // With a browser subscription, a missing row may be a failed lookup: saving would turn
+          // the other switches off.
+          if (
+            !browserSub &&
+            local.showCurrentStep &&
+            getNotificationPermissionSafe() === "granted" &&
+            getConfiguredVapidPublicKey()
+          ) {
+            const result = await subscribeBrowserPush(getConfiguredVapidPublicKey());
+            if (!cancelled && result.keys) await savePushSubscription(result.keys, local);
           }
+          return;
+        }
+        pushSubscribedRef.current = true;
+        setPushPrefs({
+          ...local,
+          startReminders: serverSub.startRemindersEnabled,
+          routineStartAlerts: serverSub.routineStartAlertsEnabled,
+          stepOvertime: serverSub.stepOvertimeEnabled
+        });
+        const lead = settingsRef.current.defaultReminderLeadMinutes;
+        if (
+          serverSub.timezone !== tz ||
+          serverSub.defaultReminderLeadMinutes !== lead ||
+          serverSub.showCurrentStepEnabled !== local.showCurrentStep
+        ) {
+          await adapter.updatePushSubscriptionPreferences?.(deviceId, {
+            timezone: tz,
+            defaultReminderLeadMinutes: lead,
+            showCurrentStepEnabled: local.showCurrentStep
+          });
         }
       } catch {
         // Non-fatal: push status stays false until user retries
@@ -1006,50 +1062,61 @@ export function RoutineStoreProvider({
     return () => {
       cancelled = true;
     };
-  }, [adapter, authUser, deviceId, household]);
+  }, [adapter, authUser, deviceId, household, savePushSubscription]);
 
   const toggleDevicePush = useCallback(
     async (kind: DevicePushKind) => {
-      if (!authUser || !household) {
+      const isLocalKind = kind === "showCurrentStep";
+      const isSignedIn = Boolean(authUser && household);
+      if (!isLocalKind && !isSignedIn) {
         setPushError("Sign in to Family Sync to turn on notifications on this device.");
         return;
       }
       setPushBusy(true);
       setPushError(null);
       try {
-        const result = await applyDevicePushToggle(pushPrefsRef.current, kind, {
-          subscribe: () => subscribeBrowserPush(getConfiguredVapidPublicKey()),
-          unsubscribe: unsubscribeBrowserPush,
-          save: async (keys, prefs) => {
-            const tz = detectDeviceTimezone();
-            setPushTimezone(tz);
-            await adapter.upsertPushSubscription?.({
-              userId: authUser.id,
-              householdId: household.id,
-              deviceId,
-              endpoint: keys.endpoint,
-              p256dh: keys.p256dh,
-              auth: keys.auth,
-              timezone: tz,
-              startRemindersEnabled: prefs.startReminders,
-              routineStartAlertsEnabled: prefs.routineStartAlerts,
-              defaultReminderLeadMinutes: settingsRef.current.defaultReminderLeadMinutes,
-              deviceLabel: detectDeviceLabel()
-            });
-          },
-          update: async (prefs) => {
-            await adapter.updatePushSubscriptionPreferences?.(deviceId, {
-              startRemindersEnabled: prefs.startReminders,
-              routineStartAlertsEnabled: prefs.routineStartAlerts
-            });
-          },
-          remove: async () => {
-            await adapter.deletePushSubscription?.(deviceId);
+        if (isLocalKind) {
+          const turnOn = !pushPrefsRef.current.showCurrentStep;
+          if (turnOn) {
+            const permission =
+              Notification.permission === "default"
+                ? await Notification.requestPermission()
+                : Notification.permission;
+            if (permission !== "granted") {
+              setPushError("Allow notifications for Rootines to show the current step.");
+              return;
+            }
           }
-        });
+          writeShowCurrentStep(turnOn);
+          setPushPrefs({ ...pushPrefsRef.current, showCurrentStep: turnOn });
+          if (!isSignedIn || !getConfiguredVapidPublicKey()) return;
+        }
+        const result = await applyDevicePushToggle(
+          pushPrefsRef.current,
+          kind,
+          {
+            subscribe: () => subscribeBrowserPush(getConfiguredVapidPublicKey()),
+            unsubscribe: unsubscribeBrowserPush,
+            save: savePushSubscription,
+            update: async (prefs) => {
+              await adapter.updatePushSubscriptionPreferences?.(
+                deviceId,
+                toServerPushPrefs(prefs)
+              );
+            },
+            remove: async () => {
+              await adapter.deletePushSubscription?.(deviceId);
+              pushSubscribedRef.current = false;
+            }
+          },
+          pushSubscribedRef.current
+        );
+        // Show Current Step already works on this device, whatever the server said
+        if (isLocalKind) return;
         setPushPrefs(result.prefs);
         if (result.error) setPushError(result.error);
       } catch (err) {
+        if (isLocalKind) return;
         setPushError(
           err instanceof Error ? err.message : "Could not update notification settings."
         );
@@ -1057,7 +1124,7 @@ export function RoutineStoreProvider({
         setPushBusy(false);
       }
     },
-    [adapter, authUser, deviceId, household]
+    [adapter, authUser, deviceId, household, savePushSubscription]
   );
 
   const sendTestPushReminder = useCallback(async (): Promise<TestReminderResult> => {
@@ -1072,7 +1139,8 @@ export function RoutineStoreProvider({
         error: "Push reminders are not available in this environment."
       };
       if (res.pruned) {
-        setPushPrefs(DEVICE_PUSH_OFF);
+        pushSubscribedRef.current = false;
+        setPushPrefs(localPushPrefs());
       }
       if (!res.sent && res.error) {
         setPushError(res.error);
@@ -2291,7 +2359,6 @@ export function RoutineStoreProvider({
       pushPrefs,
       pushBusy,
       pushError,
-      pushTimezone,
       toggleDevicePush,
       sendTestPushReminder
     }),
@@ -2356,7 +2423,6 @@ export function RoutineStoreProvider({
       pushPrefs,
       pushBusy,
       pushError,
-      pushTimezone,
       toggleDevicePush,
       sendTestPushReminder
     ]

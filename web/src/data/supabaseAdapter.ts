@@ -761,6 +761,8 @@ export interface PushSubscriptionRecord {
   timezone: string;
   startRemindersEnabled: boolean;
   routineStartAlertsEnabled: boolean;
+  showCurrentStepEnabled: boolean;
+  stepOvertimeEnabled: boolean;
   defaultReminderLeadMinutes: number;
   deviceLabel?: string;
 }
@@ -768,6 +770,8 @@ export interface PushSubscriptionRecord {
 export interface PushSubscriptionSummary {
   startRemindersEnabled: boolean;
   routineStartAlertsEnabled: boolean;
+  showCurrentStepEnabled: boolean;
+  stepOvertimeEnabled: boolean;
   timezone: string;
   defaultReminderLeadMinutes: number;
 }
@@ -836,6 +840,8 @@ export interface SupabaseAdapter {
       defaultReminderLeadMinutes?: number;
       startRemindersEnabled?: boolean;
       routineStartAlertsEnabled?: boolean;
+      showCurrentStepEnabled?: boolean;
+      stepOvertimeEnabled?: boolean;
     }
   ): Promise<void>;
   deletePushSubscription?(deviceId: string): Promise<void>;
@@ -1485,7 +1491,7 @@ export function createSupabaseAdapter(
       const { data, error } = await client
         .from("push_subscriptions")
         .select(
-          "start_reminders_enabled, routine_start_alerts_enabled, timezone, default_reminder_lead_minutes"
+          "start_reminders_enabled, routine_start_alerts_enabled, show_current_step_enabled, step_overtime_enabled, timezone, default_reminder_lead_minutes"
         )
         .eq("device_id", deviceId)
         .maybeSingle();
@@ -1493,6 +1499,8 @@ export function createSupabaseAdapter(
       return {
         startRemindersEnabled: Boolean(data.start_reminders_enabled),
         routineStartAlertsEnabled: Boolean(data.routine_start_alerts_enabled),
+        showCurrentStepEnabled: Boolean(data.show_current_step_enabled),
+        stepOvertimeEnabled: Boolean(data.step_overtime_enabled),
         timezone: typeof data.timezone === "string" ? data.timezone : "UTC",
         defaultReminderLeadMinutes: clampInt(Number(data.default_reminder_lead_minutes ?? 5), 0, 120)
       };
@@ -1511,6 +1519,8 @@ export function createSupabaseAdapter(
           timezone: (record.timezone || "UTC").slice(0, 64),
           start_reminders_enabled: Boolean(record.startRemindersEnabled),
           routine_start_alerts_enabled: Boolean(record.routineStartAlertsEnabled),
+          show_current_step_enabled: Boolean(record.showCurrentStepEnabled),
+          step_overtime_enabled: Boolean(record.stepOvertimeEnabled),
           default_reminder_lead_minutes: clampInt(record.defaultReminderLeadMinutes, 0, 120),
           device_label: (record.deviceLabel ?? "").slice(0, 80),
           failure_count: 0,
@@ -1530,6 +1540,8 @@ export function createSupabaseAdapter(
         defaultReminderLeadMinutes?: number;
         startRemindersEnabled?: boolean;
         routineStartAlertsEnabled?: boolean;
+        showCurrentStepEnabled?: boolean;
+        stepOvertimeEnabled?: boolean;
       }
     ): Promise<void> {
       if (!client) return;
@@ -1551,6 +1563,12 @@ export function createSupabaseAdapter(
       }
       if (typeof patch.routineStartAlertsEnabled === "boolean") {
         updatePayload.routine_start_alerts_enabled = patch.routineStartAlertsEnabled;
+      }
+      if (typeof patch.showCurrentStepEnabled === "boolean") {
+        updatePayload.show_current_step_enabled = patch.showCurrentStepEnabled;
+      }
+      if (typeof patch.stepOvertimeEnabled === "boolean") {
+        updatePayload.step_overtime_enabled = patch.stepOvertimeEnabled;
       }
       const { error } = await client
         .from("push_subscriptions")

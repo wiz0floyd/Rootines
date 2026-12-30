@@ -35,7 +35,8 @@ function ensureVapidConfigured(): void {
 
 export async function sendWebPushNotification(
   target: WebPushSubscriptionTarget,
-  payload: RootinesPushPayload
+  payload: RootinesPushPayload,
+  topic?: string
 ): Promise<WebPushSendResult> {
   ensureVapidConfigured();
 
@@ -51,7 +52,8 @@ export async function sendWebPushNotification(
       JSON.stringify(payload),
       {
         TTL: 300,
-        urgency: "high"
+        urgency: "high",
+        ...(topic ? { topic } : {})
       }
     );
     const statusCode = typeof response?.statusCode === "number" ? response.statusCode : 201;

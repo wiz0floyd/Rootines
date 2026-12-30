@@ -596,6 +596,182 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.routine_start_alerts WHERE run_id = 'run_alert_3';
   ASSERT v_count = 0, 'A run synced more than 5 minutes late MUST NOT queue an alert';
 
+  -- 16a-2. Running routine notifications (AC-RRN1, AC-RRN7..AC-RRN15)
+  -- Parent A runs on a phone; also has a tablet. Parent B follows; B's iPhone uses Apple push.
+  SELECT count(*) INTO v_count FROM public.push_subscriptions
+  WHERE show_current_step_enabled OR step_overtime_enabled;
+  ASSERT v_count = 0, 'Show Current Step and Step Overtime MUST be off by default';
+  INSERT INTO public.push_subscriptions (user_id, household_id, device_id, endpoint, p256dh, auth, timezone, routine_start_alerts_enabled, step_overtime_enabled)
+  VALUES
+    (parent_a, 'hh_family_1', 'tablet_a', 'https://push.example.test/tablet-a-000', 'p256dh-tablet-a-0000', 'auth-tablet-a', 'America/New_York', true, false),
+    (parent_b, 'hh_family_1', 'iphone_b', 'https://web.push.apple.com/iphone-b-000', 'p256dh-iphone-b-0000', 'auth-iphone-b', 'America/New_York', true, true),
+    (parent_b, 'hh_family_1', 'quiet_b', 'https://push.example.test/quiet-b-0000', 'p256dh-quiet-b-00000', 'auth-quiet-b', 'America/New_York', false, false);
+  UPDATE public.push_subscriptions
+  SET show_current_step_enabled = true, step_overtime_enabled = true, routine_start_alerts_enabled = false
+  WHERE device_id = 'device_parent_a';
+  DELETE FROM public.running_routine_updates;
+
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
+  v_now := public.server_now_epoch_millis();
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'c_run', 'Ava',
+    '{"id":"r_bed","title":"Bedtime","segments":[{"segmentId":"s1","title":"Bath","durationSeconds":600},{"segmentId":"s2","title":"Brush Teeth","durationSeconds":300},{"segmentId":"s3","title":"Story","durationSeconds":300}]}'::jsonb,
+    'running', 0, 600000, v_now + 600000, v_now, 'device_parent_a', 'Parent A', 1, 'run_live_1', v_now
+  );
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.running_routine_updates;
+  ASSERT v_count = 1, 'A start MUST reach only the starter''s other following devices here (others get the start alert)';
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates() c
+  WHERE c.endpoint LIKE '%tablet-a%' AND c.kind = 'step' AND c.child_name = 'Ava' AND c.routine_title = 'Bedtime'
+    AND c.step_title = 'Bath' AND c.step_number = 1 AND c.step_count = 3 AND c.status = 'running'
+    AND c.segment_end_epoch_millis = v_now + 600000 AND c.seq > 0;
+  ASSERT v_count = 1, 'The claimed update MUST carry the current step';
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates();
+  ASSERT v_count = 0, 'A claimed update MUST NOT be returned again';
+
+  -- A step change reaches followers, not the acting device, not opted-out devices, and not Apple devices
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 2, current_segment_index = 1, completed_segment_ids = ARRAY['s1'],
+      segment_end_epoch_millis = v_now + 300000, watermark_epoch_millis = v_now + 1
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.running_routine_updates u
+  JOIN public.push_subscriptions s ON s.id = u.subscription_id
+  WHERE s.device_id IN ('tablet_a', 'device_parent_b') AND u.step_title = 'Brush Teeth' AND u.step_number = 2 AND u.claimed_at IS NULL;
+  ASSERT v_count = 2, 'A step change MUST reach the other following devices, including the same account';
+  SELECT count(*) INTO v_count FROM public.running_routine_updates;
+  ASSERT v_count = 2, 'The acting, opted-out and Apple devices MUST NOT get a step update';
+
+  -- Saving the same state again is not an update
+  DELETE FROM public.running_routine_updates;
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions SET revision = 3, watermark_epoch_millis = v_now + 2
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.running_routine_updates;
+  ASSERT v_count = 0, 'An unchanged step MUST NOT send an update';
+
+  -- Another device changes the run: Show Current Step keeps up on the phone that ran it. Newest state wins.
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 4, status = 'paused', updated_by_device_id = 'tablet_a', watermark_epoch_millis = v_now + 3
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  UPDATE public.active_sessions
+  SET revision = 5, status = 'running', current_segment_index = 2, completed_segment_ids = ARRAY['s1','s2'],
+      watermark_epoch_millis = v_now + 4
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates() c
+  WHERE c.step_title = 'Story' AND c.status = 'running'
+    AND (c.endpoint LIKE '%tablet-a%') IS FALSE;
+  ASSERT v_count = 2, 'Quick changes MUST collapse to the newest state for the phone and the follower';
+
+  -- A failed send may be retried only while it is still the newest state
+  UPDATE public.running_routine_updates SET claimed_at = NULL;
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates();
+  ASSERT v_count = 2, 'A released update MUST be claimable again';
+
+  -- Overtime: once per step, for devices that run or follow the routine, never when long past
+  SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts();
+  ASSERT v_count = 0, 'A step still inside its time MUST NOT alert';
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 6, segment_end_epoch_millis = v_now - 1000, watermark_epoch_millis = v_now + 5
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  UPDATE public.push_subscriptions SET step_overtime_enabled = true WHERE device_id = 'quiet_b';
+  SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts() c
+  WHERE c.step_title = 'Story' AND c.segment_id = 's3' AND c.child_name = 'Ava' AND c.step_number = 3;
+  ASSERT v_count = 2, 'Overtime MUST alert the phone running it and the follower, not an uninvolved device';
+  SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts();
+  ASSERT v_count = 0, 'Overtime MUST alert once per step';
+  DELETE FROM public.step_overtime_alerts;
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 7, segment_end_epoch_millis = v_now - 301000, watermark_epoch_millis = v_now + 6
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts();
+  ASSERT v_count = 0, 'A step that ended more than 5 minutes ago MUST stay quiet';
+
+  -- Server-only queues
+  SET LOCAL ROLE authenticated;
+  v_failed := false;
+  BEGIN PERFORM count(*) FROM public.running_routine_updates;
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT read running routine updates';
+  v_failed := false;
+  BEGIN PERFORM count(*) FROM public.step_overtime_alerts;
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT read overtime alerts';
+  v_failed := false;
+  BEGIN PERFORM count(*) FROM public.active_run_devices;
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT read which devices took part';
+  v_failed := false;
+  BEGIN PERFORM count(*) FROM public.claim_running_routine_updates();
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT claim running routine updates';
+  v_failed := false;
+  BEGIN PERFORM count(*) FROM public.claim_step_overtime_alerts();
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT claim overtime alerts';
+
+  -- Finish reaches Apple devices too; a finished run that is cleared later says nothing more
+  UPDATE public.active_sessions
+  SET revision = 8, status = 'finished', updated_by_device_id = 'device_parent_a', watermark_epoch_millis = v_now + 7
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates() c WHERE c.kind = 'finished';
+  ASSERT v_count = 3, 'A finish MUST reach every follower, including Apple devices';
+  DELETE FROM public.running_routine_updates;
+  SET LOCAL ROLE authenticated;
+  DELETE FROM public.active_sessions WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.running_routine_updates;
+  ASSERT v_count = 0, 'Clearing a finished run MUST stay quiet';
+
+  -- Ending early says so. A queueing failure never blocks the timer.
+  SET LOCAL ROLE authenticated;
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'c_run', 'Ava', '{"id":"r_bed","title":"Bedtime","segments":[{"segmentId":"s1","title":"Bath"}]}'::jsonb,
+    'running', 0, 600000, v_now + 600000, v_now, 'device_parent_a', 'Parent A', 1, 'run_live_2', v_now
+  );
+  DELETE FROM public.active_sessions WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  SELECT count(*) INTO v_count FROM public.claim_running_routine_updates() c WHERE c.kind = 'ended' AND c.child_name = 'Ava';
+  ASSERT v_count >= 3, 'Ending early MUST tell every follower';
+
+  ALTER TABLE public.running_routine_updates RENAME TO running_routine_updates_broken;
+  SET LOCAL ROLE authenticated;
+  INSERT INTO public.active_sessions (
+    household_id, child_id, child_name, routine_snapshot, status,
+    current_segment_index, total_millis_in_segment, segment_end_epoch_millis,
+    routine_start_epoch_millis, updated_by_device_id, updated_by_name,
+    revision, run_id, watermark_epoch_millis
+  ) VALUES (
+    'hh_family_1', 'c_run', 'Ava', '{"id":"r_bed","title":"Bedtime","segments":"not a list"}'::jsonb,
+    'running', 0, 600000, v_now + 600000, v_now, 'device_parent_a', 'Parent A', 1, 'run_live_3', v_now
+  );
+  SELECT count(*) INTO v_count FROM public.active_sessions WHERE run_id = 'run_live_3';
+  ASSERT v_count = 1, 'A routine MUST start even when notifications cannot be queued';
+  DELETE FROM public.active_sessions WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  ALTER TABLE public.running_routine_updates_broken RENAME TO running_routine_updates;
+  DELETE FROM public.push_subscriptions WHERE device_id IN ('tablet_a', 'iphone_b', 'quiet_b');
+
   -- Restore authenticated role for Tree Incentive & Grove + account deletion tests below
   SET LOCAL ROLE authenticated;
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
