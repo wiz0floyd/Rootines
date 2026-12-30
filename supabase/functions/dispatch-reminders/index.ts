@@ -2,9 +2,14 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { withSupabase } from "npm:@supabase/server@1";
 import {
   buildRoutineStartAlertPayload,
+  buildRunningRoutinePayload,
   buildStartReminderPayload,
+  buildStepOvertimePayload,
+  pushTopicForChild,
   type DueStartReminderRow,
-  type RoutineStartAlertRow
+  type RoutineStartAlertRow,
+  type RunningRoutineUpdateRow,
+  type StepOvertimeRow
 } from "../_shared/reminderPayload.ts";
 import { sendWebPushNotification } from "../_shared/webPush.ts";
 
@@ -18,14 +23,85 @@ import { sendWebPushNotification } from "../_shared/webPush.ts";
  * 4. Deletes stale `404`/`410 Gone` subscriptions automatically.
  * 5. Prunes delivery ledger rows older than 7 days.
  *
- * Every call first sends queued routine start alerts. The `active_sessions` trigger
- * calls with `{ mode: "routine-start-alerts" }` to send only those, so it can never
- * race the scheduled run into sending a start-time reminder twice.
+ * Every call first sends queued routine start alerts and running routine updates. The
+ * `active_sessions` triggers call with `{ mode: "routine-start-alerts" }` to send only those,
+ * so they can never race the scheduled run into sending a start-time reminder twice.
+ * Step overtime alerts go out with the scheduled run.
  */
-async function sendRoutineStartAlerts(
-  admin: SupabaseClient
-): Promise<{ delivered: number; pruned: number; retried: number; error?: string }> {
-  const totals = { delivered: 0, pruned: 0, retried: 0 };
+interface SendTotals {
+  delivered: number;
+  pruned: number;
+  retried: number;
+  error?: string;
+}
+
+async function sendRunningRoutineUpdates(admin: SupabaseClient): Promise<SendTotals> {
+  const totals: SendTotals = { delivered: 0, pruned: 0, retried: 0 };
+  const { data, error } = await admin.rpc("claim_running_routine_updates");
+  if (error) {
+    console.error("claim_running_routine_updates failed:", error.message);
+    return { ...totals, error: error.message };
+  }
+  await Promise.all(
+    ((data ?? []) as RunningRoutineUpdateRow[]).map(async (row) => {
+      const result = await sendWebPushNotification(
+        row,
+        buildRunningRoutinePayload(row),
+        pushTopicForChild(row.child_id)
+      );
+      if (result.outcome === "gone") {
+        await admin.from("push_subscriptions").delete().eq("id", row.subscription_id);
+        totals.pruned += 1;
+        return;
+      }
+      // Matching seq: leave the row alone if a newer step replaced it while this one was sending
+      const queue = admin.from("running_routine_updates");
+      const key = { subscription_id: row.subscription_id, child_id: row.child_id, seq: row.seq };
+      if (result.outcome === "delivered") {
+        await queue.delete().match(key);
+        totals.delivered += 1;
+      } else {
+        await queue.update({ claimed_at: null }).match(key);
+        totals.retried += 1;
+        console.warn(`Transient running update failure (status ${result.statusCode ?? "unknown"})`);
+      }
+    })
+  );
+  return totals;
+}
+
+async function sendStepOvertimeAlerts(admin: SupabaseClient): Promise<SendTotals> {
+  const totals: SendTotals = { delivered: 0, pruned: 0, retried: 0 };
+  const { data, error } = await admin.rpc("claim_step_overtime_alerts");
+  if (error) {
+    console.error("claim_step_overtime_alerts failed:", error.message);
+    return { ...totals, error: error.message };
+  }
+  await Promise.all(
+    ((data ?? []) as StepOvertimeRow[]).map(async (row) => {
+      const result = await sendWebPushNotification(row, buildStepOvertimePayload(row));
+      if (result.outcome === "delivered") {
+        totals.delivered += 1;
+      } else if (result.outcome === "gone") {
+        await admin.from("push_subscriptions").delete().eq("id", row.subscription_id);
+        totals.pruned += 1;
+      } else {
+        await admin
+          .from("step_overtime_alerts")
+          .update({ claimed_at: null })
+          .eq("subscription_id", row.subscription_id)
+          .eq("run_id", row.run_id)
+          .eq("segment_id", row.segment_id);
+        totals.retried += 1;
+        console.warn(`Transient overtime alert failure (status ${result.statusCode ?? "unknown"})`);
+      }
+    })
+  );
+  return totals;
+}
+
+async function sendRoutineStartAlerts(admin: SupabaseClient): Promise<SendTotals> {
+  const totals: SendTotals = { delivered: 0, pruned: 0, retried: 0 };
   const { data, error } = await admin.rpc("claim_routine_start_alerts");
   if (error) {
     console.error("claim_routine_start_alerts failed:", error.message);
@@ -66,9 +142,14 @@ export default {
     const admin = ctx.supabaseAdmin;
     const body = (await req.json().catch(() => null)) as { mode?: unknown } | null;
     const startAlerts = await sendRoutineStartAlerts(admin);
+    const runningUpdates = await sendRunningRoutineUpdates(admin);
     if (body?.mode === "routine-start-alerts") {
-      return Response.json({ startAlerts }, { status: startAlerts.error ? 500 : 200 });
+      return Response.json(
+        { startAlerts, runningUpdates },
+        { status: startAlerts.error || runningUpdates.error ? 500 : 200 }
+      );
     }
+    const overtimeAlerts = await sendStepOvertimeAlerts(admin);
 
     const { data: dueRows, error: dueError } = await admin.rpc("get_due_start_reminders");
     if (dueError) {
@@ -133,7 +214,9 @@ export default {
       delivered,
       pruned,
       retried,
-      startAlerts
+      startAlerts,
+      runningUpdates,
+      overtimeAlerts
     });
   })
 };

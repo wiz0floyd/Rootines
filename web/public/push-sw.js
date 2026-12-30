@@ -1,4 +1,69 @@
-/* Rootines v1.1 Server-Side Start-Time Reminders — Service Worker Push Handler */
+/* Rootines notifications — Service Worker push, message, and click handlers */
+
+// One at a time, so a clear that follows a show always finds the notification it must remove.
+let notificationQueue = Promise.resolve();
+
+function enqueue(work) {
+  notificationQueue = notificationQueue.then(work, work);
+  return notificationQueue;
+}
+
+async function getShown(tag) {
+  if (typeof self.registration.getNotifications !== "function") return [];
+  return self.registration.getNotifications({ tag });
+}
+
+function seqOf(notification) {
+  const seq = notification.data && notification.data.seq;
+  return typeof seq === "number" ? seq : 0;
+}
+
+/** Shows one running routine notification per child, never going back to an older step. */
+async function showRun(title, options) {
+  const before = await getShown(options.tag);
+  if (before.some((shown) => seqOf(shown) > options.data.seq)) return;
+  await self.registration.showNotification(title, options);
+  // Some devices ignore the tag and stack notifications instead of replacing them
+  const after = await getShown(options.tag);
+  for (const shown of after) {
+    if (seqOf(shown) < options.data.seq) shown.close();
+  }
+}
+
+async function isRootinesVisible() {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return windows.some(
+    (client) =>
+      client.url.startsWith(self.registration.scope) && client.visibilityState === "visible"
+  );
+}
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "ROOTINES_SHOW_STEP" && data.notification) {
+    const { title, body, tag, childId, url, seq } = data.notification;
+    event.waitUntil(
+      enqueue(() =>
+        showRun(title, {
+          body,
+          icon: "icons/icon-192.png",
+          badge: "icons/icon-192.png",
+          tag,
+          silent: true,
+          renotify: false,
+          data: { url, routineId: null, childId, seq }
+        })
+      )
+    );
+  } else if (data.type === "ROOTINES_CLEAR_STEP" && typeof data.childId === "string") {
+    event.waitUntil(
+      enqueue(async () => {
+        for (const shown of await getShown(`rootines-run-${data.childId}`)) shown.close();
+      })
+    );
+  }
+});
 
 self.addEventListener("push", (event) => {
   let payload = {
@@ -20,7 +85,10 @@ self.addEventListener("push", (event) => {
           routineId: typeof parsed.routineId === "string" && parsed.routineId ? parsed.routineId : null,
           childId: typeof parsed.childId === "string" && parsed.childId ? parsed.childId : null,
           url: typeof parsed.url === "string" && parsed.url ? parsed.url : payload.url,
-          tag: typeof parsed.tag === "string" && parsed.tag ? parsed.tag : payload.tag
+          tag: typeof parsed.tag === "string" && parsed.tag ? parsed.tag : payload.tag,
+          silent: parsed.silent === true,
+          hideWhenOpen: parsed.hideWhenOpen === true,
+          seq: typeof parsed.seq === "number" ? parsed.seq : null
         };
       }
     } catch {
@@ -34,7 +102,8 @@ self.addEventListener("push", (event) => {
     icon: "icons/icon-192.png",
     badge: "icons/icon-192.png",
     tag: payload.tag,
-    renotify: true,
+    silent: payload.silent === true,
+    renotify: payload.silent !== true,
     data: {
       url: payload.url,
       routineId: payload.routineId,
@@ -44,6 +113,17 @@ self.addEventListener("push", (event) => {
 
   if (payload.routineId) {
     options.actions = [{ action: "start", title: "Start Now" }];
+  }
+
+  if (typeof payload.seq === "number") {
+    options.data.seq = payload.seq;
+    event.waitUntil(
+      enqueue(async () => {
+        if (payload.hideWhenOpen && (await isRootinesVisible())) return;
+        await showRun(payload.title, options);
+      })
+    );
+    return;
   }
 
   event.waitUntil(self.registration.showNotification(payload.title, options));

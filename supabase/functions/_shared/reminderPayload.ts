@@ -31,7 +31,41 @@ export interface RoutineStartAlertRow {
   started_by_name: string;
   step_count: number;
   expected_finish_at: string;
+  queued_at?: string;
 }
+
+export interface RunningRoutineUpdateRow {
+  subscription_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezone: string;
+  child_id: string;
+  kind: "step" | "finished" | "ended";
+  child_name: string;
+  routine_title: string;
+  step_title: string;
+  step_number: number;
+  step_count: number;
+  status: string;
+  segment_end_epoch_millis: number;
+  seq: number;
+}
+
+export type StepOvertimeRow = Pick<
+  RunningRoutineUpdateRow,
+  | "subscription_id"
+  | "endpoint"
+  | "p256dh"
+  | "auth"
+  | "child_id"
+  | "child_name"
+  | "routine_title"
+  | "step_title"
+  | "step_number"
+  | "step_count"
+  | "seq"
+> & { run_id: string; segment_id: string };
 
 export interface RootinesPushPayload {
   title: string;
@@ -42,6 +76,12 @@ export interface RootinesPushPayload {
   url: string;
   tag: string;
   isTest: boolean;
+  /** Replaces the text without sound. */
+  silent?: boolean;
+  /** Skipped while Rootines is open on the device. Never set for Apple, which must show every push. */
+  hideWhenOpen?: boolean;
+  /** Server time in milliseconds. A push older than the notification on screen is ignored. */
+  seq?: number;
 }
 
 export type PushDeliveryOutcome = "delivered" | "gone" | "retry";
@@ -100,8 +140,73 @@ export function buildRoutineStartAlertPayload(row: RoutineStartAlertRow): Rootin
     childId: row.child_id,
     url: `/?openTimer=${encodeURIComponent(row.child_id)}`,
     tag: `rootines-run-${row.child_id}`,
-    isTest: false
+    isTest: false,
+    ...(row.queued_at ? { seq: Date.parse(row.queued_at) } : {})
   };
+}
+
+function runningRoutineBase(row: RunningRoutineUpdateRow | StepOvertimeRow) {
+  return {
+    body: `Step ${row.step_number} of ${row.step_count} · ${row.routine_title}`,
+    routineId: null,
+    childId: row.child_id,
+    url: `/?openTimer=${encodeURIComponent(row.child_id)}`,
+    tag: `rootines-run-${row.child_id}`,
+    isTest: false,
+    hideWhenOpen: !row.endpoint.startsWith("https://web.push.apple.com/"),
+    seq: Number(row.seq)
+  };
+}
+
+/** Keep the wording in step with web/src/pwa/runningRoutineNotification.ts. */
+export function buildRunningRoutinePayload(
+  row: RunningRoutineUpdateRow,
+  nowEpochMillis: number = Date.now()
+): RootinesPushPayload {
+  const base = { ...runningRoutineBase(row), silent: true };
+  const child = row.child_name === "Kiddo" ? "" : row.child_name;
+  if (row.kind === "finished") {
+    return {
+      ...base,
+      title: child ? `${child} finished ${row.routine_title}` : `${row.routine_title} finished`,
+      body: "All steps are done."
+    };
+  }
+  if (row.kind === "ended") {
+    return {
+      ...base,
+      title: child ? `${child}'s ${row.routine_title} ended` : `${row.routine_title} ended`,
+      body: "It was ended early."
+    };
+  }
+  const step = child ? `${child} · ${row.step_title}` : row.step_title;
+  const end = Number(row.segment_end_epoch_millis);
+  if (row.status === "paused") return { ...base, title: `${step} paused` };
+  if (end <= nowEpochMillis) return { ...base, title: `${step} is taking extra time` };
+  return {
+    ...base,
+    title: `${step} until ${formatIsoTimeInTimezone(new Date(end).toISOString(), row.timezone)}`
+  };
+}
+
+export function buildStepOvertimePayload(row: StepOvertimeRow): RootinesPushPayload {
+  const child = row.child_name === "Kiddo" ? "" : `${row.child_name} · `;
+  return {
+    ...runningRoutineBase(row),
+    title: `${child}${row.step_title} is taking extra time`,
+    silent: false
+  };
+}
+
+/** Push services keep only the newest undelivered message per topic (RFC 8030: 32 URL-safe characters). */
+export function pushTopicForChild(childId: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < childId.length; i++) {
+    a = Math.imul(a ^ childId.charCodeAt(i), 0x01000193) >>> 0;
+    b = Math.imul(b + childId.charCodeAt(i), 0x85ebca6b) >>> 0;
+  }
+  return `run-${a.toString(16)}-${b.toString(16)}`;
 }
 
 export function buildTestReminderPayload(): RootinesPushPayload {
