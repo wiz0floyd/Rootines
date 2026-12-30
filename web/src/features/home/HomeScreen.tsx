@@ -198,13 +198,24 @@ export function HomeScreen({
     setRoutinePendingStart(routine);
   };
 
+  // Empty assignment means All Kids.
+  const visibleRoutines = useMemo(
+    () =>
+      routines.filter(
+        (routine) =>
+          !activeChild ||
+          routine.assignedChildIds.length === 0 ||
+          routine.assignedChildIds.includes(activeChild.id)
+      ),
+    [routines, activeChild]
+  );
   const dailyRoutines = useMemo(
-    () => routines.filter((routine) => !routine.oneTime),
-    [routines]
+    () => visibleRoutines.filter((routine) => !routine.oneTime),
+    [visibleRoutines]
   );
   const oneTimeRoutines = useMemo(
-    () => routines.filter((routine) => routine.oneTime),
-    [routines]
+    () => visibleRoutines.filter((routine) => routine.oneTime),
+    [visibleRoutines]
   );
 
   const syncPill = getSyncPillInfo(syncStatus.state);
@@ -231,8 +242,14 @@ export function HomeScreen({
   };
 
   const handleReorderDaily = (orderedDailyIds: string[]) => {
-    const oneTimeIds = oneTimeRoutines.map((routine) => routine.id);
-    void reorderRoutines([...orderedDailyIds, ...oneTimeIds]);
+    // Refill only the visible daily slots so hidden routines keep their place.
+    const moved = new Set(orderedDailyIds);
+    let next = 0;
+    void reorderRoutines(
+      routines.map((routine) =>
+        moved.has(routine.id) ? orderedDailyIds[next++]! : routine.id
+      )
+    );
   };
 
   if (!isReady) {
@@ -849,7 +866,7 @@ export function HomeScreen({
           <TreeGardenProgressSheet
             isOpen={progressSheetOpen}
             child={activeChild}
-            routines={routines}
+            routines={visibleRoutines}
             isChristmas={isChristmas}
             statusMessage={treeSheetStatus}
             onClose={() => {

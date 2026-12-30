@@ -29,7 +29,7 @@ Routines with a **Target Finish Time** (scheduled stop time) support choosing wh
    - An empty list (`[]`) means **Every Day** (100% backwards-compatible with existing routines, backups, and Firestore documents). Selecting all 7 days normalizes to `[]`.
    - Quick presets in the editor: **Every Day**, **Weekdays** (`Mon–Fri`), and **Weekends** (`Sat–Sun`).
 3. **Home Screen & Off-Day Behavior**:
-   - All routines remain visible on Home every day.
+   - The selected child's routines (and All Kids ones) remain visible on Home every day, including off-days.
    - Routine cards display the schedule clearly on the time pill (e.g., `By 8:00 AM · Weekdays` or `By 8:00 AM · Mon, Wed, Fri`).
    - Starting a recurring routine on an **off-day** (today is not in `targetDays`) skips enforcing the clock deadline (`effectiveTargetEpochMillis = null`).
 4. **Alarm Reliability & Suppression**:
