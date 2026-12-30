@@ -6,6 +6,9 @@ MIGRATIONS_DIR="$ROOT_DIR/supabase/migrations"
 TEST_SQL="$ROOT_DIR/supabase/tests/verify_sync_invariants.sql"
 LEDGER_SQL="$ROOT_DIR/supabase/tests/verify_star_ledger.sql"
 CONCURRENCY_SH="$ROOT_DIR/supabase/tests/verify_ledger_concurrency.sh"
+LOCKOUT_SQL="$ROOT_DIR/supabase/tests/verify_ledger_lockout.sql"
+ROLLBACK_SH="$ROOT_DIR/supabase/scripts/rollback_ledger_lockout.sql"
+ROLLBACK_SQL="$ROOT_DIR/supabase/tests/verify_ledger_lockout_rollback.sql"
 
 run_against_url() {
   local db_url="$1"
@@ -18,6 +21,9 @@ run_against_url() {
   psql "$db_url" -v ON_ERROR_STOP=1 -f "$LEDGER_SQL"
   db_psql() { psql "$db_url" -v ON_ERROR_STOP=1; }
   source "$CONCURRENCY_SH"
+  db_psql < "$LOCKOUT_SQL"
+  db_psql < "$ROLLBACK_SH"
+  db_psql < "$ROLLBACK_SQL"
 }
 
 if [[ -n "${DATABASE_URL:-}" ]]; then
@@ -62,3 +68,6 @@ docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_S
 docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_STOP=1 < "$LEDGER_SQL"
 db_psql() { docker exec -i "$CONTAINER_NAME" psql -U postgres -d rootines_test -v ON_ERROR_STOP=1; }
 source "$CONCURRENCY_SH"
+db_psql < "$LOCKOUT_SQL"
+db_psql < "$ROLLBACK_SH"
+db_psql < "$ROLLBACK_SQL"

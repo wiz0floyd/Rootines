@@ -25,7 +25,7 @@ Every star change is written once to the household's star ledger, and the server
 - **Manual changes:** A Parents Corner adjustment adds or subtracts the difference from what the parent saw, never below zero. A tree claim removes the stars the parent saw; stars that arrive later count toward the new tree. A second claim of the same tree is dropped with a notice.
 - **Backup import:** Restores names and settings. It does not change the stars of a child or routine that already exists.
 - **Not covered:** Signed-out use keeps today's behavior. There is no run history screen. Changes on a phone that is lost, wiped or cleared before sending are gone.
-- **Older app versions** still write star totals directly, so the guarantees hold once every phone has updated.
+- **Older app versions** can no longer change stars or star history. The change is refused with "This version of Rootines is out of date. Close and reopen the app to update." Editing names and settings, and adding a new child or routine, still work; an edit sent from a phone whose star totals are behind is refused the same way.
 
 ## Acceptance Criteria
 - **AC-RL1:** Given a sent run, when it is sent again from any phone, including a watching phone or after a discard, then nothing changes.
@@ -48,3 +48,5 @@ Every star change is written once to the household's star ledger, and the server
 - **AC-RL18:** While old and new apps are both in use, each counter equals its opening balance plus counted entries.
 - **AC-RL19:** The phone's existing data is intact after the update and after a rollback.
 - **AC-RL20:** A direct write to the ledger by a member is refused.
+- **AC-RL21:** Given lockout is on, when a phone edits a name or setting without changing progress, or adds a new child or routine, then it succeeds; a direct change to any progress field, including opening balances and the tree number, is refused.
+- **AC-RL22:** Given lockout must be rolled back, when the rollback script runs, then older apps can write stars again and every counter still equals its opening balance plus counted entries.
