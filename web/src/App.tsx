@@ -478,6 +478,34 @@ function RootinesAppContent() {
     replaceAppViewHistory("home");
   }, []);
 
+  // Remember that the cloud has this run (AC-P1SYNC8)
+  useEffect(() => {
+    if (!activeTimerState || activeTimerState.cloudAcknowledged) return;
+    const live = liveSessions[activeTimerState.childId];
+    if (live?.runId === activeTimerState.runId && live.serverUpdatedAtMillis) {
+      handleTimerStateChange({ ...activeTimerState, cloudAcknowledged: true });
+    }
+  }, [activeTimerState, handleTimerStateChange, liveSessions]);
+
+  // Close a run another device cleared or replaced. Checked only after a completed sync, so that
+  // offline starts and sign-out (which also empties liveSessions) never close a timer.
+  const checkedSyncRef = useRef<number | null>(null);
+  useEffect(() => {
+    const syncedAt = syncStatus.lastSyncedAtMillis;
+    if (!timerHydrated || !syncedAt || checkedSyncRef.current === syncedAt) return;
+    checkedSyncRef.current = syncedAt;
+    if (!activeTimerState?.cloudAcknowledged || activeTimerState.status === "finished") return;
+    const live = liveSessions[activeTimerState.childId];
+    // A different server-confirmed run for this child means ours was ended elsewhere
+    if (live && (live.runId === activeTimerState.runId || !live.serverUpdatedAtMillis)) return;
+    setActiveTimerState(null);
+    void vault.saveActiveTimerState(null);
+    if (view === "timer") {
+      setView("home");
+      replaceAppViewHistory("home");
+    }
+  }, [activeTimerState, liveSessions, syncStatus.lastSyncedAtMillis, timerHydrated, view]);
+
   const handleOpenParentsCorner = useCallback(() => {
     if (parentSettings.requireParentGate) {
       setShowParentGate(true);
