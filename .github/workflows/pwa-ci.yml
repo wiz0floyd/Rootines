@@ -3,7 +3,9 @@ name: Phase 1 PWA + Supabase CI
 on:
   push:
     branches: [main, "phase1/**"]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
