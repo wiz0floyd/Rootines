@@ -26,7 +26,7 @@ Before writing tests or production code for any feature:
    - **Clear, Testable Acceptance Criteria** (`AC-...: Given ..., when ..., then ...`) that map 1-to-1 to automated tests
 2. Update `README.md` feature summaries and documentation links when user-facing capabilities change.
 3. Commit the living product spec (`docs: ...`) before writing failing tests or production code.
-4. Do **not** rely on `graphify-out/` if present — always inspect live source files directly.
+4. If `graphify-out/graph.json` exists, use it to find your way around (`graphify query "<question>"`, `graphify path "<A>" "<B>"`, `graphify explain "<concept>"`). It is a local, untracked snapshot that can lag the code, so confirm anything you act on against the live source files. Refresh it after code changes with `graphify update .`.
 
 ---
 
