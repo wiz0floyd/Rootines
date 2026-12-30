@@ -30,6 +30,8 @@ export interface ChildProfile {
   treeIncentiveTitle?: string;
   treeIncentiveTargetStars?: number;
   treeGroveHistory?: string[];
+  /** Which tree this is, counted by the server; a claim names the tree it claims. */
+  treeNumber?: number;
 }
 
 export interface RoutineSegment {

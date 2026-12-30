@@ -119,16 +119,8 @@ interface HarnessOptions {
 
 function createSpies() {
   return {
-    recordRoutineCompletion: vi.fn<(routineId: string, finishedOnTime: boolean, childId?: string) => Promise<void>>(),
-    adjustChildStars: vi.fn<
-      (
-        childId: string,
-        newOnTime: number,
-        newTotal: number,
-        reasonKey: string,
-        actorName?: string
-      ) => Promise<ChildProfile>
-    >(),
+    recordRoutineCompletion: vi.fn<RoutineStoreContextValue["recordRoutineCompletion"]>(),
+    setRunExcused: vi.fn<RoutineStoreContextValue["setRunExcused"]>(),
     publishLiveSession: vi.fn<(session: LiveRoutineSession) => Promise<{ applied: boolean; serverSession: LiveRoutineSession }>>(),
     clearLiveSession: vi.fn<(childId: string) => Promise<void>>(),
     updateRoutine: vi.fn<(routine: Routine) => Promise<void>>(),
@@ -181,23 +173,16 @@ function TimerHarness({
     });
   }
 
-  if (!spies.adjustChildStars.getMockImplementation()) {
-    spies.adjustChildStars.mockImplementation(async (childId, newOnTime, newTotal) => {
-      let updated: ChildProfile = initialChild;
+  if (!spies.setRunExcused.getMockImplementation()) {
+    spies.setRunExcused.mockImplementation(async (childId, _routineId, _runId, excused) => {
       setStoreState((prev) => ({
         ...prev,
-        children: prev.children.map((c) => {
-          if (c.id !== childId) return c;
-          updated = {
-            ...c,
-            onTimeCompletions: newOnTime,
-            totalCompletions: newTotal,
-            progressRevision: c.progressRevision + 1
-          };
-          return updated;
-        })
+        children: prev.children.map((c) =>
+          c.id === childId
+            ? { ...c, onTimeCompletions: c.onTimeCompletions + (excused ? 1 : -1) }
+            : c
+        )
       }));
-      return updated;
     });
   }
 
@@ -238,7 +223,7 @@ function TimerHarness({
     deviceId: "dev_1",
     authUser: { id: "user_1", email: "mom@example.com", displayName: "Mom" },
     recordRoutineCompletion: spies.recordRoutineCompletion,
-    adjustChildStars: spies.adjustChildStars,
+    setRunExcused: spies.setRunExcused,
     publishLiveSession: spies.publishLiveSession,
     clearLiveSession: spies.clearLiveSession,
     updateRoutine: spies.updateRoutine,
@@ -434,7 +419,12 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     ).toBeInTheDocument();
     expect(playCueMock).toHaveBeenCalledWith("celebration", { isChristmas: true, enabled: true });
     expect(spies.recordRoutineCompletion).toHaveBeenCalledTimes(1);
-    expect(spies.recordRoutineCompletion).toHaveBeenCalledWith("routine_morning", true, "child_1");
+    expect(spies.recordRoutineCompletion).toHaveBeenCalledWith("routine_morning", true, "child_1", {
+      runId: initialState.runId,
+      startedAtMillis: initialState.routineStartEpochMillis,
+      finishedAtMillis: expect.any(Number),
+      watched: false
+    });
 
     // Tree updates immediately from 2 -> 3 stars (Happy Sapling)
     expect(screen.getByRole("img", { name: /Happy Sapling/i })).toHaveAttribute("data-stars", "3");
@@ -474,7 +464,12 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       await screen.findByRole("heading", { level: 1, name: "Routine Complete! Great Effort!" })
     ).toBeInTheDocument();
     expect(spies.recordRoutineCompletion).toHaveBeenCalledTimes(1);
-    expect(spies.recordRoutineCompletion).toHaveBeenCalledWith("routine_morning", false, "child_1");
+    expect(spies.recordRoutineCompletion).toHaveBeenCalledWith("routine_morning", false, "child_1", {
+      runId: initialState.runId,
+      startedAtMillis: startMs,
+      finishedAtMillis: startMs + 240_001, // two steps in one millisecond still get their own order
+      watched: false
+    });
 
     // Child started at 2/3, late run makes it 2/4
     expect(screen.getByRole("img")).toHaveAttribute("data-stars", "2");
@@ -498,7 +493,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
         "3"
       );
     });
-    expect(spies.adjustChildStars).toHaveBeenCalledWith("child_1", 3, 4, "outside_factor");
+    expect(spies.setRunExcused).toHaveBeenCalledWith("child_1", "routine_morning", initialState.runId, true);
     expect(playCueMock).toHaveBeenCalledWith("starPop", { isChristmas: false, enabled: true });
 
     // Uncheck it -> reverts back to 2/4 cleanly
@@ -514,7 +509,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
         "2"
       );
     });
-    expect(spies.adjustChildStars).toHaveBeenLastCalledWith("child_1", 2, 4, "correction");
+    expect(spies.setRunExcused).toHaveBeenLastCalledWith("child_1", "routine_morning", initialState.runId, false);
   });
 
   it("shows Adventure Complete! and hides Award Golden Star anyway for late one-time adventures", async () => {
@@ -836,7 +831,7 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Put On Shoes" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
 
-    // Partner finishes a brand-new run -> adopts without calling recordRoutineCompletion again
+    // Partner finishes a run we watch -> we report it too, in case their phone dies first (AC-RL1)
     const remoteFinished: LiveRoutineSession = {
       ...remotePaused,
       status: "finished",
@@ -855,7 +850,13 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: /Way to go! You earned a Golden Star!/i })
     ).toBeInTheDocument();
-    expect(spies.recordRoutineCompletion).not.toHaveBeenCalled();
+    expect(spies.recordRoutineCompletion).toHaveBeenCalledTimes(1);
+    expect(spies.recordRoutineCompletion).toHaveBeenCalledWith(
+      expect.any(String),
+      true,
+      "child_1",
+      expect.objectContaining({ runId: "run_partner_done", watched: true })
+    );
   });
 
   it("supports toggling Flexible, Skip/Restore, and Remove on uncompleted non-current steps in LiveRoutineEditSheet", () => {
@@ -1010,7 +1011,12 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       expect(spies.updateRoutine).toHaveBeenCalledWith(
         expect.objectContaining({ id: routine.id, oneTime: false })
       );
-      expect(spies.recordRoutineCompletion).toHaveBeenCalledWith(routine.id, true, "child_1");
+      expect(spies.recordRoutineCompletion).toHaveBeenCalledWith(
+        routine.id,
+        true,
+        "child_1",
+        expect.objectContaining({ runId: initialState.runId })
+      );
       expect(screen.getByRole("button", { name: /saved as daily routine/i })).toBeDisabled();
     });
   });
@@ -1027,9 +1033,8 @@ describe("ActiveTimerScreen (AC-P1TIM1..6, AC-PC5)", () => {
       await completionGate;
       order.push("completion:end");
     });
-    spies.adjustChildStars.mockImplementation(async () => {
+    spies.setRunExcused.mockImplementation(async () => {
       order.push("excusedStar");
-      return createChild();
     });
     spies.updateRoutine.mockImplementation(async () => {
       order.push("saveLiveChanges");

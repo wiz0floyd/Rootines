@@ -4,6 +4,7 @@ export * from "./emojiIconCodec.js";
 export * from "./identity.js";
 export * from "./models.js";
 export * from "./starAdjustment.js";
+export * from "./starLedger.js";
 export * from "./syncMerger.js";
 export * from "./theme.js";
 export * from "./treeGrove.js";

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LiveTimerSyncPolicy,
-  StarAdjustmentMath,
-  StarAdjustmentReason,
   TreeGrowthEngine,
   effectivePlannedSeconds,
   isCountedFlexSegment,
@@ -13,7 +11,7 @@ import {
 import { playCue } from "../../audio/chimeAudioEngine";
 import { IconPreview, hasResolvedCustomIcon } from "../../components/IconPreview";
 import { ModalSheet } from "../../components/ModalSheet";
-import { useRoutineStore } from "../../data/routineStore";
+import { useRoutineStore, type FinishedRun } from "../../data/routineStore";
 import {
   addLiveSegment,
   addOneMinute,
@@ -65,6 +63,16 @@ function formatTargetClock(epochMillis: number): string {
   }
 }
 
+function toFinishedRun(state: ActiveTimerState, deviceId: string): FinishedRun {
+  return {
+    runId: state.runId,
+    startedAtMillis: state.routineStartEpochMillis,
+    // The watermark is the moment of the last step, still right if the app was reopened later
+    finishedAtMillis: state.watermarkEpochMillis - state.serverClockOffsetMillis,
+    watched: state.updatedByDeviceId !== deviceId
+  };
+}
+
 export function ActiveTimerScreen({
   timerState,
   isChristmas,
@@ -82,7 +90,7 @@ export function ActiveTimerScreen({
     liveSessions,
     deviceId,
     recordRoutineCompletion,
-    adjustChildStars,
+    setRunExcused,
     updateRoutine,
     deleteRoutine,
     updateParentSettings,
@@ -128,7 +136,6 @@ export function ActiveTimerScreen({
     timerState.completionCommitted ? timerState.runId : null
   );
   const completionPromiseRef = useRef<Promise<void> | null>(null);
-  const preExcuseCountsRef = useRef<{ onTime: number; total: number } | null>(null);
   const preRunOnTimeRef = useRef<{ runId: string; onTime: number } | null>(null);
   const childrenRef = useRef(children);
   childrenRef.current = children;
@@ -154,7 +161,6 @@ export function ActiveTimerScreen({
       lastRunIdRef.current = timerState.runId;
       committedRunIdRef.current = timerState.completionCommitted ? timerState.runId : null;
       completionPromiseRef.current = null;
-      preExcuseCountsRef.current = null;
       setSaveChangesChecked(false);
       setOneTimeKeptAsDaily(false);
     }
@@ -203,8 +209,7 @@ export function ActiveTimerScreen({
               stateRef.current,
               result.serverSession,
               serverClockOffsetMillis,
-              Date.now(),
-              deviceId
+              Date.now()
             );
             if (reconciled !== stateRef.current) {
               stateRef.current = reconciled;
@@ -240,8 +245,7 @@ export function ActiveTimerScreen({
       current,
       remoteSession,
       serverClockOffsetMillis,
-      Date.now(),
-      deviceId
+      Date.now()
     );
     if (adopted !== current) {
       stateRef.current = adopted;
@@ -309,7 +313,6 @@ export function ActiveTimerScreen({
     committedRunIdRef.current = timerState.runId;
 
     if (timerState.routineSnapshot.oneTime) {
-      preExcuseCountsRef.current = null;
       const latest = stateRef.current;
       if (latest.runId === timerState.runId && !latest.completionCommitted) {
         commitState({ ...latest, completionCommitted: true }, false);
@@ -317,16 +320,7 @@ export function ActiveTimerScreen({
       return;
     }
 
-    const childBefore = childrenRef.current.find((c) => c.id === timerState.childId);
-    if (childBefore) {
-      preExcuseCountsRef.current = {
-        onTime: childBefore.onTimeCompletions + (timerState.finishedOnTime ? 1 : 0),
-        total: childBefore.totalCompletions + 1
-      };
-    } else {
-      preExcuseCountsRef.current = null;
-    }
-
+    const run = toFinishedRun(stateRef.current, deviceId);
     const routineId = timerState.routineSnapshot.id;
     const finishedOnTime = timerState.finishedOnTime;
     const childId = timerState.childId;
@@ -334,7 +328,7 @@ export function ActiveTimerScreen({
     let completionTask: Promise<void> | null = null;
     completionTask = (async () => {
       try {
-        await recordRoutineCompletion(routineId, finishedOnTime, childId);
+        await recordRoutineCompletion(routineId, finishedOnTime, childId, run);
         const latest = stateRef.current;
         if (latest.runId === timerState.runId && !latest.completionCommitted) {
           commitState({ ...latest, completionCommitted: true }, false);
@@ -349,6 +343,7 @@ export function ActiveTimerScreen({
     void completionTask;
   }, [
     commitState,
+    deviceId,
     recordRoutineCompletion,
     timerState.childId,
     timerState.completionCommitted,
@@ -365,47 +360,19 @@ export function ActiveTimerScreen({
         await completionPromiseRef.current;
       }
       const current = stateRef.current;
-      const latestChild = childrenRef.current.find((c) => c.id === current.childId);
-      if (!latestChild) return;
+      if (!childrenRef.current.some((c) => c.id === current.childId)) return;
 
-      if (!preExcuseCountsRef.current) {
-        preExcuseCountsRef.current = current.excusedStarAwarded
-          ? {
-              onTime: Math.max(0, latestChild.onTimeCompletions - 1),
-              total: latestChild.totalCompletions
-            }
-          : {
-              onTime: latestChild.onTimeCompletions,
-              total: latestChild.totalCompletions
-            };
-      }
-
-      const baseline = preExcuseCountsRef.current;
+      await setRunExcused(current.childId, current.routineSnapshot.id, current.runId, awarded);
       if (awarded) {
-        const targetOnTime = Math.min(StarAdjustmentMath.MAX_STARS, baseline.onTime + 1);
-        const targetTotal = Math.max(baseline.total, targetOnTime);
-        await adjustChildStars(
-          current.childId,
-          targetOnTime,
-          targetTotal,
-          StarAdjustmentReason.OUTSIDE_FACTOR
-        );
         void playCue("starPop", {
           isChristmas,
           enabled: parentSettings.chimesEnabled
         });
-      } else {
-        await adjustChildStars(
-          current.childId,
-          baseline.onTime,
-          baseline.total,
-          StarAdjustmentReason.CORRECTION
-        );
       }
 
       commitState({ ...stateRef.current, excusedStarAwarded: awarded }, false);
     },
-    [adjustChildStars, commitState, isChristmas, parentSettings.chimesEnabled]
+    [commitState, isChristmas, parentSettings.chimesEnabled, setRunExcused]
   );
 
   const handleKeepOneTimeAsDaily = useCallback(async () => {
@@ -413,7 +380,12 @@ export function ActiveTimerScreen({
     if (!current.routineSnapshot.oneTime || oneTimeKeptAsDaily) return;
     const promoted = { ...current.routineSnapshot, oneTime: false };
     await updateRoutine(promoted);
-    await recordRoutineCompletion(promoted.id, current.finishedOnTime, current.childId);
+    await recordRoutineCompletion(
+      promoted.id,
+      current.finishedOnTime,
+      current.childId,
+      toFinishedRun(current, deviceId)
+    );
     setOneTimeKeptAsDaily(true);
     commitState(
       {
@@ -424,7 +396,7 @@ export function ActiveTimerScreen({
       },
       false
     );
-  }, [commitState, oneTimeKeptAsDaily, recordRoutineCompletion, updateRoutine]);
+  }, [commitState, deviceId, oneTimeKeptAsDaily, recordRoutineCompletion, updateRoutine]);
 
   const handleExit = useCallback(() => {
     const current = stateRef.current;

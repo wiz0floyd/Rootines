@@ -18,6 +18,7 @@ import {
   StarAdjustmentCodec,
   StarAdjustmentMath,
   StarAdjustmentReason,
+  StarLedger,
   TreeGroveCodec,
   TreeGrowthEngine,
   createDefaultChild,
@@ -25,13 +26,19 @@ import {
   type ChildProfile,
   type CloudVaultSnapshot,
   type CustomSketchIcon,
+  type HeldLedgerEntry,
   type Household,
   type LiveRoutineSession,
+  type OutboxChange,
+  type OutboxEntry,
   type Routine
 } from "@rootines/domain";
+import { exchangeWithCloud } from "./cloudExchange";
+import { outbox as defaultOutbox, type Outbox } from "./outbox";
 import {
   DEFAULT_PARENT_SETTINGS,
   IndexedDbVault,
+  VAULT_KEYS,
   requestPersistentStorage,
   vault as defaultVault,
   type ParentSettings
@@ -141,8 +148,24 @@ export interface RoutineStoreContextValue {
   recordRoutineCompletion(
     routineId: string,
     finishedOnTime: boolean,
-    childId?: string
+    childId?: string,
+    run?: FinishedRun
   ): Promise<void>;
+  /** "Award star anyway" for a late run, and its undo. */
+  setRunExcused(
+    childId: string,
+    routineId: string,
+    runId: string,
+    excused: boolean
+  ): Promise<void>;
+  /** Star changes every caregiver sees until one of them decides. */
+  heldEntries: HeldLedgerEntry[];
+  resolveHeldEntry(entryId: string, accept: boolean): Promise<void>;
+  /** Changes from this phone that will never count: refused, or a second claim of one tree. */
+  outboxNotices: OutboxEntry[];
+  dismissOutboxNotice(entryId: string): Promise<void>;
+  /** True when the browser could not save an unsent change; closing the app would lose it. */
+  unsentChangesAtRisk: boolean;
   deleteRoutine(routineId: string): Promise<void>;
 
   saveCustomIcon(icon: CustomSketchIcon): Promise<CustomSketchIcon>;
@@ -164,10 +187,19 @@ export interface RoutineStoreContextValue {
   signInWithMagicLink(email: string): Promise<void>;
   signInWithOAuth(provider: SocialAuthProvider): Promise<void>;
   signOut(): Promise<void>;
-  createHousehold(name: string): Promise<Household>;
-  joinHouseholdByCode(joinCode: string, displayName?: string): Promise<Household>;
+  /**
+   * Both send unsent changes first and throw `UnsentChangesError` if they cannot. With
+   * `leaveUnsent`, those changes stay on this phone until it returns to the old household.
+   */
+  createHousehold(name: string, options?: { leaveUnsent?: boolean }): Promise<Household>;
+  joinHouseholdByCode(
+    joinCode: string,
+    displayName?: string,
+    options?: { leaveUnsent?: boolean }
+  ): Promise<Household>;
   regenerateJoinCode(): Promise<string>;
-  leaveHousehold(): Promise<void>;
+  /** Sends unsent changes first. Throws `UnsentChangesError` if it cannot, unless told to discard. */
+  leaveHousehold(options?: { discardUnsent?: boolean }): Promise<void>;
   deleteAccountAndCloudData(): Promise<void>;
   pushPrefs: DevicePushPrefs;
   pushBusy: boolean;
@@ -179,11 +211,27 @@ export interface RoutineStoreContextValue {
 
 const LOCAL_HOUSEHOLD_ID = "local_household";
 const LOCAL_USER_ID = "local_user";
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RUN_CONFIRM_TIMEOUT_MS = 5_000;
 
-function resolveCloudCreatorId(rawId: string, activeUserId: string): string {
-  const trimmed = rawId.trim();
-  return UUID_REGEX.test(trimmed) ? trimmed : activeUserId;
+interface CloudIdentity {
+  user: AuthUser;
+  household: Household;
+}
+
+/** Which run finished, and when by this phone's clock. */
+export interface FinishedRun {
+  runId: string;
+  startedAtMillis: number;
+  finishedAtMillis: number;
+  /** Finished on another phone; this one only saw it. */
+  watched?: boolean;
+}
+
+/** Leaving now would lose changes this phone has not been able to send. */
+export class UnsentChangesError extends Error {
+  constructor(readonly count: number) {
+    super(`${count} ${count === 1 ? "change has" : "changes have"} not been sent yet.`);
+  }
 }
 
 function createEntityUuid(): string {
@@ -244,43 +292,10 @@ function scopeKeyFor(userId: string | null | undefined, householdId: string | nu
   return "local";
 }
 
-function isUntouchedSeededRoutine(routine: Routine): boolean {
-  return (
-    (routine.id === "default_morning_preschool" || routine.id === "default_bedtime_routine") &&
-    routine.onTimeCompletions === 0 &&
-    routine.totalCompletions === 0 &&
-    !routine.lastCompletedOnTime &&
-    Object.keys(routine.childOnTimeCounts).length === 0 &&
-    Object.keys(routine.childTotalCounts).length === 0
-  );
-}
-
-function mergeChildProgressForEdit(prev: ChildProfile | undefined, incoming: ChildProfile): ChildProfile {
-  if (!prev) return incoming;
-  const merged = NonDestructiveSyncMerger.mergeChildProgressMonotonically(incoming, prev, true).merged;
-  return {
-    ...incoming,
-    onTimeCompletions: merged.onTimeCompletions,
-    totalCompletions: merged.totalCompletions,
-    progressRevision: merged.progressRevision,
-    starAdjustmentHistory: merged.starAdjustmentHistory
-  };
-}
-
-function mergeRoutineProgressForEdit(prev: Routine | undefined, incoming: Routine): Routine {
-  if (!prev) return incoming;
-  const merged = NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(incoming, prev, true).merged;
-  return {
-    ...incoming,
-    onTimeCompletions: merged.onTimeCompletions,
-    totalCompletions: merged.totalCompletions,
-    lastCompletedOnTime: merged.lastCompletedOnTime,
-    childOnTimeCounts: merged.childOnTimeCounts,
-    childTotalCounts: merged.childTotalCounts
-  };
-}
-
-function countPendingWrites(snapshot: CloudVaultSnapshot): number {
+function countPendingWrites(
+  snapshot: CloudVaultSnapshot,
+  entries: readonly OutboxEntry[]
+): number {
   const pendingTombstones = Object.values(snapshot.tombstones).filter(
     (t) => t.pendingCloudSync === true
   ).length;
@@ -288,7 +303,8 @@ function countPendingWrites(snapshot: CloudVaultSnapshot): number {
     snapshot.pendingChildUpserts.size +
     snapshot.pendingRoutineUpserts.size +
     snapshot.pendingIconUpserts.size +
-    pendingTombstones
+    pendingTombstones +
+    entries.filter((e) => e.state === "pending").length
   );
 }
 
@@ -315,12 +331,14 @@ export interface RoutineStoreProviderProps {
   children: ReactNode;
   adapter?: SupabaseAdapter;
   vaultInstance?: IndexedDbVault;
+  outboxInstance?: Outbox;
 }
 
 export function RoutineStoreProvider({
   children: treeChildren,
   adapter = defaultAdapter,
-  vaultInstance = defaultVault
+  vaultInstance = defaultVault,
+  outboxInstance = defaultOutbox
 }: RoutineStoreProviderProps) {
   const [isReady, setIsReady] = useState(false);
   const [vaultState, setVaultState] = useState<CloudVaultSnapshot>(() =>
@@ -336,6 +354,9 @@ export function RoutineStoreProvider({
   const [serverClockOffsetMillis, setServerClockOffsetMillis] = useState(0);
   const [serverClockCalibrated, setServerClockCalibrated] = useState(false);
   const [deviceId, setDeviceId] = useState("");
+  const [outboxEntries, setOutboxEntries] = useState<OutboxEntry[]>([]);
+  const [heldEntries, setHeldEntries] = useState<HeldLedgerEntry[]>([]);
+  const [unsentChangesAtRisk, setUnsentChangesAtRisk] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(() => ({
     state: "local",
     isCloudConfigured: adapter.isConfigured,
@@ -359,8 +380,11 @@ export function RoutineStoreProvider({
   const lastClockCalibrationRef = useRef(0);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const liveSessionQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
-  const syncingRef = useRef(false);
+  const runningSyncRef = useRef<Promise<void> | null>(null);
   const rerunSyncRef = useRef(false);
+  const scopeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const outboxRef = useRef<OutboxEntry[]>([]);
+  const confirmingRunsRef = useRef<Set<Promise<void>>>(new Set());
 
   const enqueueLiveSessionOp = useCallback(
     <T,>(childId: string, op: () => Promise<T>): Promise<T> => {
@@ -400,53 +424,96 @@ export function RoutineStoreProvider({
     [vaultInstance]
   );
 
+  /** What the next change builds on. Set at once, so two quick changes never lose each other. */
+  const keepLocalState = useCallback(
+    (snapshot: CloudVaultSnapshot, entries: readonly OutboxEntry[]) => {
+      const settled = new Set(snapshot.ledger?.settledEntryIds);
+      vaultRef.current = snapshot;
+      outboxRef.current = entries.filter((e) => !settled.has(e.id));
+    },
+    []
+  );
+
+  /** Puts the kept state on screen, counters and unsent changes together. */
+  const showLocalState = useCallback(() => {
+    setVaultState(vaultRef.current);
+    setOutboxEntries(outboxRef.current);
+    const pendingWriteCount = countPendingWrites(vaultRef.current, outboxRef.current);
+    setSyncStatus((prev) => ({ ...prev, pendingWriteCount }));
+  }, []);
+
   const commitVaultSnapshot = useCallback(
-    async (next: CloudVaultSnapshot): Promise<void> => {
+    async (next: CloudVaultSnapshot, entries?: readonly OutboxEntry[]): Promise<void> => {
       const stamped: CloudVaultSnapshot = {
         ...next,
         children: sortChildrenList(next.children),
         routines: sortRoutinesList(next.routines),
         updatedAtMillis: Date.now()
       };
+      keepLocalState(stamped, entries ?? outboxRef.current);
+      // On screen only once saved: closing the app must never lose something it showed
       await enqueueVaultWrite(stamped);
-      vaultRef.current = stamped;
-      setVaultState(stamped);
-      setSyncStatus((prev) => ({
-        ...prev,
-        pendingWriteCount: countPendingWrites(stamped)
-      }));
+      showLocalState();
     },
-    [enqueueVaultWrite]
+    [enqueueVaultWrite, keepLocalState, showLocalState]
   );
 
-  const syncNow = useCallback(async (): Promise<void> => {
+  /** Re-reads unsent changes, which other tabs may also have added to. */
+  const refreshOutbox = useCallback(
+    async (scope: string): Promise<void> => {
+      const entries = await outboxInstance.list(scope);
+      if (activeScopeRef.current !== scope) return;
+      keepLocalState(vaultRef.current, entries);
+      showLocalState();
+    },
+    [keepLocalState, outboxInstance, showLocalState]
+  );
+
+  const calibrateClockIfStale = useCallback(async (): Promise<void> => {
+    if (
+      clockCalibratedRef.current &&
+      Date.now() - lastClockCalibrationRef.current <= LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
+    ) {
+      return;
+    }
+    const offset = await adapter.calibrateServerClockOffset();
+    if (offset === null) return;
+    clockOffsetRef.current = offset;
+    clockCalibratedRef.current = true;
+    lastClockCalibrationRef.current = Date.now();
+    setServerClockOffsetMillis(offset);
+    setServerClockCalibrated(true);
+  }, [adapter]);
+
+  /** Waits for finishes whose result the server is still confirming (AC-RL4). */
+  const readUnsent = useCallback(
+    async (scope: string): Promise<OutboxEntry[]> => {
+      for (;;) {
+        await Promise.all(confirmingRunsRef.current);
+        const entries = await outboxInstance.list(scope);
+        if (confirmingRunsRef.current.size === 0) return entries;
+      }
+    },
+    [outboxInstance]
+  );
+
+  const syncOnce = useCallback(async (): Promise<void> => {
     const activeUser = authUserRef.current;
     const activeHousehold = householdRef.current;
     if (!adapter.isConfigured || !activeUser || !activeHousehold) {
       setSyncStatus((prev) => ({
         ...prev,
         state: "local",
-        isCloudConfigured: adapter.isConfigured,
-        pendingWriteCount: countPendingWrites(vaultRef.current)
+        isCloudConfigured: adapter.isConfigured
       }));
       return;
     }
 
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      setSyncStatus((prev) => ({
-        ...prev,
-        state: "offline",
-        pendingWriteCount: countPendingWrites(vaultRef.current)
-      }));
+      setSyncStatus((prev) => ({ ...prev, state: "offline" }));
       return;
     }
 
-    if (syncingRef.current) {
-      rerunSyncRef.current = true;
-      return;
-    }
-
-    syncingRef.current = true;
     setSyncStatus((prev) => ({
       ...prev,
       state: "syncing",
@@ -454,254 +521,128 @@ export function RoutineStoreProvider({
       lastError: null
     }));
 
+    const scope = activeScopeRef.current;
+    const hhId = activeHousehold.id;
     try {
-      const hhId = activeHousehold.id;
-      const localSnapshotAtStart = vaultRef.current;
+      // The server clock also decides which live session is newer
+      await calibrateClockIfStale();
 
-      // 1. Push pending explicit delete tombstones first (per-entity isolation)
-      const entityErrors: string[] = [];
-      const workingTombstones = { ...localSnapshotAtStart.tombstones };
-      for (const [key, tombstone] of Object.entries(workingTombstones)) {
-        if (!tombstone.pendingCloudSync) continue;
-        if (
-          tombstone.entityType === CloudDeleteEntry.TYPE_CHILD ||
-          tombstone.entityType === CloudDeleteEntry.TYPE_ROUTINE ||
-          tombstone.entityType === CloudDeleteEntry.TYPE_ICON
-        ) {
-          try {
-            await adapter.deleteEntityWithTombstone(hhId, tombstone.entityType, tombstone.entityId);
-            workingTombstones[key] = { ...tombstone, pendingCloudSync: false };
-          } catch (err) {
-            entityErrors.push(err instanceof Error ? err.message : `Failed to delete ${key}.`);
-          }
-        }
-      }
-
-      // 2. Pull authoritative household snapshot & non-destructively merge
-      const sessionsBeforePull = liveSessionsRef.current;
-      const remote = await adapter.pullHouseholdSnapshot(hhId);
-      const isInitialLocalSeed = seedFromLocalPendingRef.current;
-      seedFromLocalPendingRef.current = false;
-
-      const filteredLocalChildren =
-        isInitialLocalSeed && remote.children.length > 0
-          ? localSnapshotAtStart.children.filter(
-              (c) => !BackupMergePlanner.isUntouchedDefaultChild(c)
-            )
-          : localSnapshotAtStart.children;
-      const filteredLocalRoutines =
-        isInitialLocalSeed && remote.routines.length > 0
-          ? localSnapshotAtStart.routines.filter((r) => !isUntouchedSeededRoutine(r))
-          : localSnapshotAtStart.routines;
-
-      const localWithSyncedTombstones: CloudVaultSnapshot = {
-        ...localSnapshotAtStart,
-        householdId: hhId,
-        children: filteredLocalChildren,
-        routines: filteredLocalRoutines,
-        tombstones: workingTombstones
-      };
-      const mergeResult = NonDestructiveSyncMerger.merge(localWithSyncedTombstones, remote, hhId);
-      const merged = mergeResult.mergedVault;
-
-      // 3. Push protected/pending/ahead entities monotonically (per-entity isolation)
-      const childrenToPush = new Map<string, ChildProfile>();
-      for (const c of mergeResult.childrenNeedingProgressPush) {
-        childrenToPush.set(c.id, { ...c, householdId: hhId });
-      }
-      for (const id of [...mergeResult.protectedMissingChildIds, ...merged.pendingChildUpserts]) {
-        const found = merged.children.find((c) => c.id === id);
-        if (found) childrenToPush.set(found.id, { ...found, householdId: hhId });
-      }
-
-      const routinesToPush = new Map<string, Routine>();
-      for (const r of mergeResult.routinesNeedingProgressPush) {
-        routinesToPush.set(r.id, {
-          ...r,
+      await outboxInstance.withLock(scope, async () => {
+        let sessionsBeforePull = liveSessionsRef.current;
+        const exchange = await exchangeWithCloud({
+          adapter,
+          outbox: outboxInstance,
+          scope,
           householdId: hhId,
-          createdByUserId: resolveCloudCreatorId(r.createdByUserId, activeUser.id)
+          userId: activeUser.id,
+          deviceId: await vaultInstance.getOrCreateDeviceId(),
+          clock: { offsetMillis: clockOffsetRef.current, calibrated: clockCalibratedRef.current },
+          local: vaultRef.current,
+          seedingFromLocal: seedFromLocalPendingRef.current,
+          readUnsent: () => readUnsent(scope),
+          onBeforePull: () => {
+            sessionsBeforePull = liveSessionsRef.current;
+          }
         });
-      }
-      for (const id of [...mergeResult.protectedMissingRoutineIds, ...merged.pendingRoutineUpserts]) {
-        const found = merged.routines.find((r) => r.id === id);
-        if (found) {
-          routinesToPush.set(found.id, {
-            ...found,
-            householdId: hhId,
-            createdByUserId: resolveCloudCreatorId(found.createdByUserId, activeUser.id)
-          });
-        }
-      }
+        const entries = await outboxInstance.list(scope);
+        // Signed out or switched household meanwhile: the next sync there starts over safely
+        if (activeScopeRef.current !== scope) return;
 
-      const iconsToPush = new Map<string, CustomSketchIcon>();
-      for (const id of [...mergeResult.protectedMissingIconIds, ...merged.pendingIconUpserts]) {
-        const found = merged.customIcons.find((i) => i.id === id);
-        if (found) {
-          iconsToPush.set(found.id, {
-            ...found,
-            householdId: hhId,
-            createdByUserId: resolveCloudCreatorId(found.createdByUserId, activeUser.id)
-          });
+        seedFromLocalPendingRef.current = false;
+        const finalized = exchange.finish(vaultRef.current);
+        if (
+          finalized.pendingChildUpserts.size +
+            finalized.pendingRoutineUpserts.size +
+            finalized.pendingIconUpserts.size >
+            0 &&
+          exchange.errors.length === 0
+        ) {
+          rerunSyncRef.current = true;
         }
-      }
+        const saved = commitVaultSnapshot(finalized, entries);
+        setHeldEntries(exchange.remote.held ?? []);
 
-      const pushedChildIds = new Set<string>();
-      const failedChildIds = new Set<string>();
-      for (const child of childrenToPush.values()) {
-        try {
-          await adapter.upsertChild(child);
-          pushedChildIds.add(child.id);
-        } catch (err) {
-          failedChildIds.add(child.id);
-          entityErrors.push(err instanceof Error ? err.message : `Failed to sync child ${child.name}.`);
-        }
-      }
-
-      const pushedRoutineIds = new Set<string>();
-      const failedRoutineIds = new Set<string>();
-      for (const routine of routinesToPush.values()) {
-        try {
-          await adapter.upsertRoutine(routine);
-          pushedRoutineIds.add(routine.id);
-        } catch (err) {
-          failedRoutineIds.add(routine.id);
-          entityErrors.push(err instanceof Error ? err.message : `Failed to sync routine ${routine.title}.`);
-        }
-      }
-
-      const pushedIconIds = new Set<string>();
-      const failedIconIds = new Set<string>();
-      for (const icon of iconsToPush.values()) {
-        try {
-          await adapter.upsertCustomIcon(icon);
-          pushedIconIds.add(icon.id);
-        } catch (err) {
-          failedIconIds.add(icon.id);
-          entityErrors.push(err instanceof Error ? err.message : `Failed to sync icon ${icon.label}.`);
-        }
-      }
-
-      // Re-read vaultRef in case a local edit occurred while network requests were in flight
-      const latestLocal = vaultRef.current;
-      const unchangedDuringSync =
-        latestLocal.updatedAtMillis === localSnapshotAtStart.updatedAtMillis;
-      const latestMergedTombstones = { ...latestLocal.tombstones };
-      if (unchangedDuringSync) {
-        Object.assign(latestMergedTombstones, workingTombstones);
-      } else {
-        for (const [key, synced] of Object.entries(workingTombstones)) {
-          const cur = latestMergedTombstones[key];
-          if (cur && cur.deletedAtEpochMillis === synced.deletedAtEpochMillis) {
-            latestMergedTombstones[key] = synced;
+        // Reconcile live sessions: adopt newer and prune deleted
+        const remoteByChild = new Map(exchange.remote.liveSessions.map((s) => [s.childId, s]));
+        const nextSessions: Record<string, LiveRoutineSession> = {};
+        for (const [childId, remoteSession] of remoteByChild.entries()) {
+          const existing = liveSessionsRef.current[childId];
+          if (LiveTimerSyncPolicy.shouldAdoptRemoteSession(existing, remoteSession)) {
+            nextSessions[childId] = remoteSession;
+          } else if (existing) {
+            nextSessions[childId] = existing;
           }
         }
-      }
-      const finalMerged = unchangedDuringSync
-        ? merged
-        : NonDestructiveSyncMerger.merge(
-            { ...latestLocal, householdId: hhId, tombstones: latestMergedTombstones },
-            remote,
-            hhId
-          ).mergedVault;
-
-      if (!unchangedDuringSync) {
-        rerunSyncRef.current = true;
-      }
-
-      const finalPendingChildren = new Set(finalMerged.pendingChildUpserts);
-      const finalPendingRoutines = new Set(finalMerged.pendingRoutineUpserts);
-      const finalPendingIcons = new Set(finalMerged.pendingIconUpserts);
-      if (unchangedDuringSync) {
-        for (const id of pushedChildIds) finalPendingChildren.delete(id);
-        for (const id of pushedRoutineIds) finalPendingRoutines.delete(id);
-        for (const id of pushedIconIds) finalPendingIcons.delete(id);
-      }
-      for (const id of failedChildIds) finalPendingChildren.add(id);
-      for (const id of failedRoutineIds) finalPendingRoutines.add(id);
-      for (const id of failedIconIds) finalPendingIcons.add(id);
-
-      const finalized: CloudVaultSnapshot = {
-        ...finalMerged,
-        householdId: hhId,
-        pendingChildUpserts: finalPendingChildren,
-        pendingRoutineUpserts: finalPendingRoutines,
-        pendingIconUpserts: finalPendingIcons
-      };
-
-      await commitVaultSnapshot(finalized);
-
-      // 4. Refresh server clock offset BEFORE adopting remote live sessions when uncalibrated or stale
-      if (
-        !clockCalibratedRef.current ||
-        Date.now() - lastClockCalibrationRef.current > LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
-      ) {
-        const offset = await adapter.calibrateServerClockOffset();
-        if (offset !== null) {
-          clockOffsetRef.current = offset;
-          clockCalibratedRef.current = true;
-          lastClockCalibrationRef.current = Date.now();
-          setServerClockOffsetMillis(offset);
-          setServerClockCalibrated(true);
+        // Sessions published or cleared while the pull was in flight are newer than it
+        const current = liveSessionsRef.current;
+        for (const childId of Object.keys({ ...sessionsBeforePull, ...current })) {
+          const session = current[childId];
+          if (session === sessionsBeforePull[childId]) continue;
+          if (session) nextSessions[childId] = session;
+          else delete nextSessions[childId];
+          rerunSyncRef.current = true;
         }
-      }
+        liveSessionsRef.current = nextSessions;
+        setLiveSessions(nextSessions);
 
-      // 5. Reconcile live sessions against authoritative remote snapshot (adopt newer & prune deleted)
-      const remoteByChild = new Map(remote.liveSessions.map((s) => [s.childId, s]));
-      const nextSessions: Record<string, LiveRoutineSession> = {};
-      for (const [childId, remoteSession] of remoteByChild.entries()) {
-        const existing = liveSessionsRef.current[childId];
-        if (LiveTimerSyncPolicy.shouldAdoptRemoteSession(existing, remoteSession)) {
-          nextSessions[childId] = remoteSession;
-        } else if (existing) {
-          nextSessions[childId] = existing;
+        // Forget sent changes only once the counters that include them are saved
+        await saved;
+        await outboxInstance.remove(scope, exchange.settledEntryIds);
+        await refreshOutbox(scope);
+        if (!outboxRef.current.some((e) => e.state === "pending")) setUnsentChangesAtRisk(false);
+
+        if (adapter.listHouseholdMembers) {
+          try {
+            const members = await adapter.listHouseholdMembers(hhId);
+            setHouseholdMembers(members);
+          } catch {
+            // Non-fatal: keep last known member list
+          }
         }
-      }
-      // Sessions published or cleared while the pull was in flight are newer than it
-      const current = liveSessionsRef.current;
-      for (const childId of Object.keys({ ...sessionsBeforePull, ...current })) {
-        const session = current[childId];
-        if (session === sessionsBeforePull[childId]) continue;
-        if (session) nextSessions[childId] = session;
-        else delete nextSessions[childId];
-        rerunSyncRef.current = true;
-      }
-      liveSessionsRef.current = nextSessions;
-      setLiveSessions(nextSessions);
 
-      if (adapter.listHouseholdMembers) {
-        try {
-          const members = await adapter.listHouseholdMembers(hhId);
-          setHouseholdMembers(members);
-        } catch {
-          // Non-fatal: keep last known member list
-        }
-      }
-
-      setSyncStatus((prev) => ({
-        ...prev,
-        state: entityErrors.length > 0 ? "error" : "synced",
-        isCloudConfigured: true,
-        pendingWriteCount: countPendingWrites(finalized),
-        protectedLocalItemCount: mergeResult.totalProtectedItems,
-        lastSyncedAtMillis: Date.now(),
-        lastError: entityErrors.length > 0 ? entityErrors[0]! : null
-      }));
+        setSyncStatus((prev) => ({
+          ...prev,
+          state: exchange.errors.length > 0 ? "error" : "synced",
+          isCloudConfigured: true,
+          protectedLocalItemCount: exchange.protectedItemCount,
+          lastSyncedAtMillis: Date.now(),
+          lastError: exchange.errors[0] ?? null
+        }));
+      });
     } catch (err) {
       const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
       setSyncStatus((prev) => ({
         ...prev,
         state: isOffline ? "offline" : "error",
-        pendingWriteCount: countPendingWrites(vaultRef.current),
         lastError: err instanceof Error ? err.message : "Sync failed."
       }));
-    } finally {
-      syncingRef.current = false;
+    }
+  }, [
+    adapter,
+    calibrateClockIfStale,
+    commitVaultSnapshot,
+    outboxInstance,
+    readUnsent,
+    refreshOutbox,
+    vaultInstance
+  ]);
+
+  const syncNow = useCallback((): Promise<void> => {
+    if (runningSyncRef.current) {
+      // The running sync may have read before the caller's change, so wait for the next one
+      rerunSyncRef.current = true;
+      return runningSyncRef.current.then(() => runningSyncRef.current ?? undefined);
+    }
+    const running = syncOnce().finally(() => {
+      runningSyncRef.current = null;
       if (rerunSyncRef.current) {
         rerunSyncRef.current = false;
         void syncNow();
       }
-    }
-  }, [adapter, commitVaultSnapshot]);
+    });
+    runningSyncRef.current = running;
+    return running;
+  }, [syncOnce]);
 
   const scheduleCloudSync = useCallback(() => {
     if (adapter.isConfigured && authUserRef.current && householdRef.current) {
@@ -709,117 +650,158 @@ export function RoutineStoreProvider({
     }
   }, [adapter.isConfigured, syncNow]);
 
+  /** Sign-in, sign-out and household switches happen one at a time, never half-applied. */
+  const inScopeOrder = useCallback((change: () => Promise<void>): Promise<void> => {
+    const next = scopeQueueRef.current.catch(() => {}).then(change);
+    scopeQueueRef.current = next;
+    return next;
+  }, []);
+
+  /** Switches everything that belongs to a household in one step, once its data is loaded. */
+  const enterScope = useCallback(
+    (
+      scope: string,
+      hh: Household | null,
+      snapshot: CloudVaultSnapshot,
+      entries: readonly OutboxEntry[]
+    ) => {
+      activeScopeRef.current = scope;
+      householdRef.current = hh;
+      liveSessionsRef.current = {};
+      setHousehold(hh);
+      setHouseholdMembers([]);
+      setLiveSessions({});
+      setHeldEntries([]);
+      setUnsentChangesAtRisk(false);
+      keepLocalState(snapshot, entries);
+      showLocalState();
+    },
+    [keepLocalState, showLocalState]
+  );
+
   const activateCloudScope = useCallback(
-    async (
+    (
       user: AuthUser,
       hh: Household,
       options: { allowSeedFromLocal: boolean }
-    ): Promise<void> => {
-      const nextScope = scopeKeyFor(user.id, hh.id);
-      const prevScope = activeScopeRef.current;
-      activeScopeRef.current = nextScope;
-      householdRef.current = hh;
-      setHousehold(hh);
-
-      if (prevScope !== nextScope) {
-        liveSessionsRef.current = {};
-        setLiveSessions({});
-        setHouseholdMembers([]);
-
-        const existingScoped = await vaultInstance.loadScopedVaultSnapshot(nextScope);
-        if (existingScoped) {
-          seedFromLocalPendingRef.current = false;
-          vaultRef.current = existingScoped;
-          setVaultState(existingScoped);
-        } else if (options.allowSeedFromLocal && prevScope === "local") {
-          // First transition from local-only into a cloud household: keep local vault
-          // for merging, flagging untouched seeded defaults so non-empty remote households
-          // do not receive duplicate placeholder items.
-          seedFromLocalPendingRef.current = true;
-          const seededCopy: CloudVaultSnapshot = {
-            ...vaultRef.current,
-            householdId: hh.id
-          };
-          vaultRef.current = seededCopy;
-          setVaultState(seededCopy);
-          await enqueueVaultWrite(seededCopy, nextScope);
-        } else {
-          // Switching between cloud households (e.g. joinHouseholdByCode):
-          // start from a clean empty snapshot so Household A NEVER bleeds into Household B.
-          seedFromLocalPendingRef.current = false;
-          const empty = createEmptySnapshot(hh.id);
-          vaultRef.current = empty;
-          setVaultState(empty);
-          await enqueueVaultWrite(empty, nextScope);
+    ): Promise<void> =>
+      inScopeOrder(async () => {
+        const nextScope = scopeKeyFor(user.id, hh.id);
+        await vaultInstance.set<CloudIdentity>(VAULT_KEYS.CLOUD_IDENTITY, { user, household: hh });
+        if (activeScopeRef.current === nextScope) {
+          householdRef.current = hh;
+          setHousehold(hh);
+          return;
         }
-      }
-    },
-    [enqueueVaultWrite, vaultInstance]
+
+        const [existingScoped, entries] = await Promise.all([
+          vaultInstance.loadScopedVaultSnapshot(nextScope),
+          outboxInstance.list(nextScope)
+        ]);
+        // First transition from local-only into a cloud household: keep local vault for merging,
+        // flagging untouched seeded defaults so non-empty remote households do not receive
+        // duplicate placeholder items. Between cloud households, start from a clean empty
+        // snapshot so Household A NEVER bleeds into Household B.
+        const isSeeding =
+          !existingScoped && options.allowSeedFromLocal && activeScopeRef.current === "local";
+        const snapshot =
+          existingScoped ??
+          (isSeeding ? { ...vaultRef.current, householdId: hh.id } : createEmptySnapshot(hh.id));
+        seedFromLocalPendingRef.current = isSeeding;
+        enterScope(nextScope, hh, snapshot, entries);
+        if (!existingScoped) await enqueueVaultWrite(snapshot, nextScope);
+      }),
+    [enqueueVaultWrite, enterScope, inScopeOrder, outboxInstance, vaultInstance]
   );
 
-  const resetToLocalScope = useCallback(async (): Promise<void> => {
-    activeScopeRef.current = "local";
-    seedFromLocalPendingRef.current = false;
-    householdRef.current = null;
-    setHousehold(null);
-    setHouseholdMembers([]);
-    liveSessionsRef.current = {};
-    setLiveSessions({});
-    clockCalibratedRef.current = false;
-    setServerClockCalibrated(false);
-    await vaultInstance.saveActiveTimerState(null);
-    const localSnapshot =
-      (await vaultInstance.loadScopedVaultSnapshot("local")) ?? createSeededSnapshot();
-    vaultRef.current = localSnapshot;
-    setVaultState(localSnapshot);
-  }, [vaultInstance]);
+  const resetToLocalScope = useCallback(
+    (): Promise<void> =>
+      inScopeOrder(async () => {
+        await vaultInstance.remove(VAULT_KEYS.CLOUD_IDENTITY);
+        await vaultInstance.saveActiveTimerState(null);
+        const localSnapshot =
+          (await vaultInstance.loadScopedVaultSnapshot("local")) ?? createSeededSnapshot();
+        seedFromLocalPendingRef.current = false;
+        clockCalibratedRef.current = false;
+        setServerClockCalibrated(false);
+        enterScope("local", null, localSnapshot, []);
+      }),
+    [enterScope, inScopeOrder, vaultInstance]
+  );
 
   // Initial local-first hydration + optional cloud session restoration
   useEffect(() => {
     let cancelled = false;
 
     async function hydrate() {
-      const [initialized, storedSnapshot, storedSettings, resolvedDeviceId, persisted] =
-        await Promise.all([
+      // May wait on a browser prompt, so nothing else waits for it
+      void requestPersistentStorage().then((storagePersisted) => {
+        if (!cancelled) setSyncStatus((prev) => ({ ...prev, storagePersisted }));
+      });
+
+      // First in line: a sign-in that is already under way switches households only after this
+      await inScopeOrder(async () => {
+        const [initialized, storedSnapshot, storedSettings, resolvedDeviceId] = await Promise.all([
           vaultInstance.isInitialized(),
           vaultInstance.loadScopedVaultSnapshot("local"),
           vaultInstance.loadParentSettings(),
-          vaultInstance.getOrCreateDeviceId(),
-          requestPersistentStorage()
+          vaultInstance.getOrCreateDeviceId()
         ]);
 
-      let activeSnapshot: CloudVaultSnapshot;
-      if (!initialized && (!storedSnapshot || storedSnapshot.routines.length === 0)) {
-        activeSnapshot = createSeededSnapshot();
-        await vaultInstance.saveScopedVaultSnapshot("local", activeSnapshot);
-        await vaultInstance.markInitialized();
-      } else {
-        activeSnapshot = storedSnapshot ?? createEmptySnapshot(LOCAL_HOUSEHOLD_ID);
-        if (!initialized) {
+        let activeSnapshot: CloudVaultSnapshot;
+        if (!initialized && (!storedSnapshot || storedSnapshot.routines.length === 0)) {
+          activeSnapshot = createSeededSnapshot();
+          await vaultInstance.saveScopedVaultSnapshot("local", activeSnapshot);
           await vaultInstance.markInitialized();
+        } else {
+          activeSnapshot = storedSnapshot ?? createEmptySnapshot(LOCAL_HOUSEHOLD_ID);
+          if (!initialized) {
+            await vaultInstance.markInitialized();
+          }
         }
-      }
 
+        if (cancelled) return;
+
+        settingsRef.current = storedSettings;
+        setParentSettings(storedSettings);
+        setDeviceId(resolvedDeviceId);
+        setSyncStatus((prev) => ({ ...prev, isCloudConfigured: adapter.isConfigured }));
+        if (activeScopeRef.current === "local") {
+          keepLocalState(activeSnapshot, []);
+          showLocalState();
+        }
+      });
       if (cancelled) return;
 
-      activeScopeRef.current = "local";
-      vaultRef.current = activeSnapshot;
-      settingsRef.current = storedSettings;
-      setVaultState(activeSnapshot);
-      setParentSettings(storedSettings);
-      setDeviceId(resolvedDeviceId);
-      setSyncStatus((prev) => ({
-        ...prev,
-        isCloudConfigured: adapter.isConfigured,
-        pendingWriteCount: countPendingWrites(activeSnapshot),
-        storagePersisted: persisted
-      }));
+      // Open straight into the last household. A phone that starts offline then keeps showing it,
+      // and new stars wait in that household's outbox instead of the signed-out one.
+      const lastIdentity = adapter.isConfigured
+        ? await vaultInstance.get<CloudIdentity>(VAULT_KEYS.CLOUD_IDENTITY)
+        : null;
+      if (cancelled) return;
+      if (lastIdentity) {
+        authUserRef.current = lastIdentity.user;
+        setAuthUser(lastIdentity.user);
+        await activateCloudScope(lastIdentity.user, lastIdentity.household, {
+          allowSeedFromLocal: true
+        });
+        if (cancelled) return;
+      }
       setIsReady(true);
 
       if (adapter.isConfigured) {
         try {
           const existingSession = await adapter.getSession();
-          if (cancelled || !existingSession) return;
+          if (cancelled) return;
+          if (!existingSession) {
+            // Signed out elsewhere, or the session was revoked
+            if (lastIdentity) {
+              authUserRef.current = null;
+              setAuthUser(null);
+              await resetToLocalScope();
+            }
+            return;
+          }
           authUserRef.current = existingSession.user;
           setAuthUser(existingSession.user);
           const hh = await adapter.ensureHousehold(existingSession.user);
@@ -844,7 +826,16 @@ export function RoutineStoreProvider({
     return () => {
       cancelled = true;
     };
-  }, [activateCloudScope, adapter, syncNow, vaultInstance]);
+  }, [
+    activateCloudScope,
+    adapter,
+    inScopeOrder,
+    keepLocalState,
+    resetToLocalScope,
+    showLocalState,
+    syncNow,
+    vaultInstance
+  ]);
 
   // Auth state subscription
   useEffect(() => {
@@ -929,13 +920,23 @@ export function RoutineStoreProvider({
 
   const activeHouseholdId = household?.id ?? vaultState.householdId ?? LOCAL_HOUSEHOLD_ID;
 
+  // Counters from the server plus this phone's unsent changes
+  const shown = useMemo(
+    () => StarLedger.applyOutbox(vaultState.children, vaultState.routines, outboxEntries),
+    [outboxEntries, vaultState.children, vaultState.routines]
+  );
+  const outboxNotices = useMemo(
+    () => outboxEntries.filter((e) => e.state !== "pending"),
+    [outboxEntries]
+  );
+
   const selectedChild = useMemo(() => {
     return (
-      vaultState.children.find((c) => c.id === parentSettings.selectedChildId) ??
-      vaultState.children[0] ??
+      shown.children.find((c) => c.id === parentSettings.selectedChildId) ??
+      shown.children[0] ??
       null
     );
-  }, [parentSettings.selectedChildId, vaultState.children]);
+  }, [parentSettings.selectedChildId, shown.children]);
 
   const [pushPrefs, setPushPrefs] = useState<DevicePushPrefs>(DEVICE_PUSH_OFF);
   const [pushBusy, setPushBusy] = useState(false);
@@ -1138,12 +1139,13 @@ export function RoutineStoreProvider({
     async (child: ChildProfile): Promise<void> => {
       const current = vaultRef.current;
       const existing = current.children.find((c) => c.id === child.id);
-      const sanitized: ChildProfile = mergeChildProgressForEdit(existing, {
+      const edited: ChildProfile = {
         ...child,
         name: child.name.trim().slice(0, 30) || "Kiddo",
         avatarIconKey: (child.avatarIconKey.trim() || "star").slice(0, 80),
         colorKey: (child.colorKey.trim() || "mint").slice(0, 30)
-      });
+      };
+      const sanitized = existing ? StarLedger.keepChildProgress(edited, existing) : edited;
       const exists = existing !== undefined;
       const nextChildren = exists
         ? current.children.map((c) => (c.id === sanitized.id ? sanitized : c))
@@ -1269,6 +1271,74 @@ export function RoutineStoreProvider({
     [commitVaultSnapshot, scheduleCloudSync, updateParentSettings]
   );
 
+  /** Server values plus unsent changes, as on screen. */
+  const readShown = useCallback(
+    () =>
+      StarLedger.applyOutbox(
+        vaultRef.current.children,
+        vaultRef.current.routines,
+        outboxRef.current
+      ),
+    []
+  );
+
+  /**
+   * The only way stars change. Signed in, the change waits in the outbox for the ledger. Signed
+   * out, there is no ledger and it goes straight into this phone's own counters.
+   */
+  const changeStars = useCallback(
+    async (id: string, change: OutboxChange): Promise<OutboxEntry | null> => {
+      const scope = activeScopeRef.current;
+      const shown = readShown();
+      const entry: OutboxEntry = {
+        ...change,
+        id,
+        state: "pending",
+        childName: shown.children.find((c) => c.id === change.childId)?.name,
+        ...("routineId" in change
+          ? { routineTitle: shown.routines.find((r) => r.id === change.routineId)?.title }
+          : {})
+      };
+
+      if (scope !== "local") {
+        if (vaultRef.current.ledger?.settledEntryIds.includes(id)) return null;
+        const saved = await outboxInstance.add(scope, entry);
+        setUnsentChangesAtRisk(!saved);
+        await refreshOutbox(scope);
+        return entry;
+      }
+
+      const current = vaultRef.current;
+      const next = StarLedger.applyOutbox(current.children, current.routines, [entry]);
+      const replacesCounts = change.kind === "adjust" || change.kind === "redeem";
+      await commitVaultSnapshot({
+        ...current,
+        children: next.children.map((c) =>
+          replacesCounts && c.id === change.childId
+            ? { ...c, progressRevision: c.progressRevision + 1 }
+            : c
+        ),
+        routines: next.routines,
+        pendingChildUpserts: new Set([...current.pendingChildUpserts, change.childId]),
+        pendingRoutineUpserts:
+          "routineId" in change
+            ? new Set([...current.pendingRoutineUpserts, change.routineId])
+            : current.pendingRoutineUpserts
+      });
+      return entry;
+    },
+    [commitVaultSnapshot, outboxInstance, readShown, refreshOutbox]
+  );
+
+  const requireShownChild = useCallback(
+    (childId: string): ChildProfile => {
+      const target = readShown().children.find((c) => c.id === childId);
+      if (!target) throw new Error("Child profile not found.");
+      return target;
+    },
+    [readShown]
+  );
+
   const adjustChildStars = useCallback(
     async (
       childId: string,
@@ -1277,40 +1347,26 @@ export function RoutineStoreProvider({
       reasonKey: string,
       actorName?: string
     ): Promise<ChildProfile> => {
-      const current = vaultRef.current;
-      const target = current.children.find((c) => c.id === childId);
-      if (!target) {
-        throw new Error("Child profile not found.");
-      }
+      const target = requireShownChild(childId);
       const safeOnTime = clampInt(newOnTime, 0, StarAdjustmentMath.MAX_STARS);
       const safeTotal = clampInt(newTotal, safeOnTime, StarAdjustmentMath.MAX_STARS);
-      const nextHistory = StarAdjustmentCodec.prepend(target.starAdjustmentHistory, {
-        timestampEpochMillis: Date.now(),
-        deltaStars: safeOnTime - target.onTimeCompletions,
-        resultingStars: safeOnTime,
-        reasonKey,
-        actorName: actorName ?? authUserRef.current?.displayName ?? "Parent"
-      });
-      const updatedChild: ChildProfile = {
-        ...target,
-        onTimeCompletions: safeOnTime,
-        totalCompletions: safeTotal,
-        progressRevision: target.progressRevision + 1,
-        starAdjustmentHistory: nextHistory
-      };
-
-      const nextPending = new Set(current.pendingChildUpserts);
-      nextPending.add(childId);
-
-      await commitVaultSnapshot({
-        ...current,
-        children: current.children.map((c) => (c.id === childId ? updatedChild : c)),
-        pendingChildUpserts: nextPending
+      await changeStars(`adjust:${createEntityUuid()}`, {
+        kind: "adjust",
+        childId,
+        onTimeDelta: safeOnTime - target.onTimeCompletions,
+        totalDelta: safeTotal - target.totalCompletions,
+        historyEntry: StarAdjustmentCodec.encode({
+          timestampEpochMillis: Date.now(),
+          deltaStars: safeOnTime - target.onTimeCompletions,
+          resultingStars: safeOnTime,
+          reasonKey,
+          actorName: actorName ?? authUserRef.current?.displayName ?? "Parent"
+        })
       });
       scheduleCloudSync();
-      return updatedChild;
+      return requireShownChild(childId);
     },
-    [commitVaultSnapshot, scheduleCloudSync]
+    [changeStars, requireShownChild, scheduleCloudSync]
   );
 
   const updateChildTreeIncentive = useCallback(
@@ -1338,10 +1394,18 @@ export function RoutineStoreProvider({
         children: current.children.map((c) => (c.id === childId ? updatedChild : c)),
         pendingChildUpserts: nextPending
       });
+      // An unsent claim would clear the reward it replaced; this one is newer, so keep it
+      const scope = activeScopeRef.current;
+      for (const entry of outboxRef.current) {
+        if (entry.kind !== "redeem" || entry.childId !== childId) continue;
+        if (entry.state !== "pending" || entry.keepIncentive) continue;
+        await outboxInstance.update(scope, { ...entry, keepIncentive: true });
+        await refreshOutbox(scope);
+      }
       scheduleCloudSync();
-      return updatedChild;
+      return requireShownChild(childId);
     },
-    [commitVaultSnapshot, scheduleCloudSync]
+    [commitVaultSnapshot, outboxInstance, refreshOutbox, requireShownChild, scheduleCloudSync]
   );
 
   const redeemTreeIncentive = useCallback(
@@ -1353,11 +1417,7 @@ export function RoutineStoreProvider({
         actorName?: string;
       }
     ): Promise<ChildProfile> => {
-      const current = vaultRef.current;
-      const target = current.children.find((c) => c.id === childId);
-      if (!target) {
-        throw new Error("Child profile not found.");
-      }
+      const target = requireShownChild(childId);
       if (target.onTimeCompletions < 1) {
         throw new Error("Earn at least 1 star before planting a new tree.");
       }
@@ -1367,51 +1427,38 @@ export function RoutineStoreProvider({
         target.onTimeCompletions,
         target.totalCompletions
       ).stage.id;
-      const targetStars = TreeGroveCodec.clampTargetStars(target.treeIncentiveTargetStars);
       const savedTitle = TreeGroveCodec.sanitizeIncentiveTitle(target.treeIncentiveTitle);
       const rewardTitle =
         TreeGroveCodec.sanitizeIncentiveTitle(options?.rewardTitleOverride ?? savedTitle) ||
         "Grown Tree Reward";
 
-      const nextGrove = TreeGroveCodec.prepend(target.treeGroveHistory, {
-        id: TreeGroveCodec.createEntryId(),
-        completedAtEpochMillis: now,
-        starsEarned: target.onTimeCompletions,
-        targetStars,
-        stageId,
-        rewardTitle
-      });
-      const nextStarHistory = StarAdjustmentCodec.prepend(target.starAdjustmentHistory, {
-        timestampEpochMillis: now,
-        deltaStars: -target.onTimeCompletions,
-        resultingStars: 0,
-        reasonKey: StarAdjustmentReason.TREE_RESET,
-        actorName: options?.actorName ?? authUserRef.current?.displayName ?? "Parent"
-      });
-
-      const updatedChild: ChildProfile = {
-        ...target,
-        onTimeCompletions: 0,
-        totalCompletions: 0,
-        progressRevision: target.progressRevision + 1,
-        starAdjustmentHistory: nextStarHistory,
-        treeIncentiveTitle: options?.keepIncentive ? savedTitle : "",
-        treeIncentiveTargetStars: targetStars,
-        treeGroveHistory: nextGrove
-      };
-
-      const nextPending = new Set(current.pendingChildUpserts);
-      nextPending.add(childId);
-
-      await commitVaultSnapshot({
-        ...current,
-        children: current.children.map((c) => (c.id === childId ? updatedChild : c)),
-        pendingChildUpserts: nextPending
+      await changeStars(`redeem:${createEntityUuid()}`, {
+        kind: "redeem",
+        childId,
+        treeNumber: target.treeNumber ?? 1 + (target.treeGroveHistory ?? []).length,
+        seenOnTime: target.onTimeCompletions,
+        seenTotal: target.totalCompletions,
+        keepIncentive: options?.keepIncentive ?? false,
+        groveEntry: TreeGroveCodec.encode({
+          id: TreeGroveCodec.createEntryId(),
+          completedAtEpochMillis: now,
+          starsEarned: target.onTimeCompletions,
+          targetStars: TreeGroveCodec.clampTargetStars(target.treeIncentiveTargetStars),
+          stageId,
+          rewardTitle
+        }),
+        historyEntry: StarAdjustmentCodec.encode({
+          timestampEpochMillis: now,
+          deltaStars: -target.onTimeCompletions,
+          resultingStars: 0,
+          reasonKey: StarAdjustmentReason.TREE_RESET,
+          actorName: options?.actorName ?? authUserRef.current?.displayName ?? "Parent"
+        })
       });
       scheduleCloudSync();
-      return updatedChild;
+      return requireShownChild(childId);
     },
-    [commitVaultSnapshot, scheduleCloudSync]
+    [changeStars, requireShownChild, scheduleCloudSync]
   );
 
   const createRoutine = useCallback(
@@ -1477,7 +1524,9 @@ export function RoutineStoreProvider({
     async (routine: Routine): Promise<void> => {
       const current = vaultRef.current;
       const existing = current.routines.find((r) => r.id === routine.id);
-      const mergedRoutine = mergeRoutineProgressForEdit(existing, routine);
+      const mergedRoutine = existing
+        ? StarLedger.keepRoutineProgress(routine, existing)
+        : routine;
       const exists = existing !== undefined;
       const nextRoutines = exists
         ? current.routines.map((r) => (r.id === mergedRoutine.id ? mergedRoutine : r))
@@ -1534,92 +1583,115 @@ export function RoutineStoreProvider({
   );
 
   const recordRoutineCompletion = useCallback(
-    async (routineId: string, finishedOnTime: boolean, childId?: string): Promise<void> => {
-      const current = vaultRef.current;
-      const routine = current.routines.find((r) => r.id === routineId);
-      if (!routine || routine.oneTime) return;
+    async (
+      routineId: string,
+      finishedOnTime: boolean,
+      childId?: string,
+      run?: FinishedRun
+    ): Promise<void> => {
+      const { children, routines } = vaultRef.current;
+      const routine = routines.find((r) => r.id === routineId);
+      const isSignedIn = activeScopeRef.current !== "local";
+      // Deleted on another phone mid-run: the child still earned the star
+      if (routine?.oneTime || (!routine && !isSignedIn)) return;
+      const finisherId = childId ?? settingsRef.current.selectedChildId ?? children[0]?.id;
+      if (!finisherId) return;
 
-      const resolvedChildId =
-        childId ??
-        settingsRef.current.selectedChildId ??
-        current.children[0]?.id ??
-        null;
+      const now = Date.now();
+      const runId = run?.runId ?? LiveTimerSyncPolicy.createRunId();
+      const scope = activeScopeRef.current;
+      const publishing = isSignedIn ? liveSessionQueuesRef.current.get(finisherId) : undefined;
+      const saving = changeStars(`run:${runId}`, {
+        kind: "run",
+        childId: finisherId,
+        routineId,
+        runId,
+        onTime: finishedOnTime,
+        startedAtMillis: run?.startedAtMillis ?? now,
+        finishedAtMillis: run?.finishedAtMillis ?? now,
+        ...(isSignedIn && run?.watched ? { watched: true } : {})
+      });
 
-      const nextRoutineOnTime = clampInt(
-        routine.onTimeCompletions + (finishedOnTime ? 1 : 0),
-        0,
-        StarAdjustmentMath.MAX_STARS
-      );
-      const nextRoutineTotal = clampInt(
-        routine.totalCompletions + 1,
-        nextRoutineOnTime,
-        StarAdjustmentMath.MAX_STARS
-      );
-
-      const nextChildOnCounts = { ...routine.childOnTimeCounts };
-      const nextChildTotCounts = { ...routine.childTotalCounts };
-      if (resolvedChildId) {
-        const prevChildOn = nextChildOnCounts[resolvedChildId] ?? 0;
-        const prevChildTot = nextChildTotCounts[resolvedChildId] ?? prevChildOn;
-        const updatedChildOn = clampInt(
-          prevChildOn + (finishedOnTime ? 1 : 0),
-          0,
-          StarAdjustmentMath.MAX_STARS
-        );
-        const updatedChildTot = clampInt(
-          prevChildTot + 1,
-          updatedChildOn,
-          StarAdjustmentMath.MAX_STARS
-        );
-        nextChildOnCounts[resolvedChildId] = updatedChildOn;
-        nextChildTotCounts[resolvedChildId] = updatedChildTot;
+      if (publishing) {
+        // Two phones finishing together must agree, so sending waits briefly for the server's
+        // result. The star is already saved and on screen.
+        const confirming: Promise<void> = (async () => {
+          const [entry, result] = await Promise.all([
+            saving,
+            Promise.race([
+              publishing as Promise<LiveSessionPublishResult | undefined>,
+              new Promise<undefined>((resolve) => setTimeout(resolve, RUN_CONFIRM_TIMEOUT_MS))
+            ])
+          ]);
+          const server = result?.serverSession;
+          if (
+            entry?.kind === "run" &&
+            server?.runId === runId &&
+            server.status === "finished" &&
+            server.finishedOnTime !== finishedOnTime
+          ) {
+            await outboxInstance.update(scope, { ...entry, onTime: server.finishedOnTime });
+            await refreshOutbox(scope);
+          }
+        })()
+          .catch(() => {}) // Could not confirm: this phone's own result is sent
+          .finally(() => confirmingRunsRef.current.delete(confirming));
+        confirmingRunsRef.current.add(confirming);
       }
 
-      const updatedRoutine: Routine = {
-        ...routine,
-        onTimeCompletions: nextRoutineOnTime,
-        totalCompletions: nextRoutineTotal,
-        lastCompletedOnTime: finishedOnTime,
-        childOnTimeCounts: nextChildOnCounts,
-        childTotalCounts: nextChildTotCounts
-      };
+      await saving;
+      scheduleCloudSync();
+    },
+    [changeStars, outboxInstance, refreshOutbox, scheduleCloudSync]
+  );
 
-      const nextPendingRoutines = new Set(current.pendingRoutineUpserts);
-      nextPendingRoutines.add(routineId);
-      const nextPendingChildren = new Set(current.pendingChildUpserts);
-
-      const nextChildren = resolvedChildId
-        ? current.children.map((child) => {
-            if (child.id !== resolvedChildId) return child;
-            const nextOn = clampInt(
-              child.onTimeCompletions + (finishedOnTime ? 1 : 0),
-              0,
-              StarAdjustmentMath.MAX_STARS
-            );
-            const nextTot = clampInt(
-              child.totalCompletions + 1,
-              nextOn,
-              StarAdjustmentMath.MAX_STARS
-            );
-            nextPendingChildren.add(child.id);
-            return {
-              ...child,
-              onTimeCompletions: nextOn,
-              totalCompletions: nextTot
-            };
-          })
-        : current.children;
-
-      await commitVaultSnapshot({
-        ...current,
-        children: nextChildren,
-        routines: current.routines.map((r) => (r.id === routineId ? updatedRoutine : r)),
-        pendingChildUpserts: nextPendingChildren,
-        pendingRoutineUpserts: nextPendingRoutines
+  const setRunExcused = useCallback(
+    async (
+      childId: string,
+      routineId: string,
+      runId: string,
+      excused: boolean
+    ): Promise<void> => {
+      if (activeScopeRef.current === "local") {
+        const target = requireShownChild(childId);
+        await adjustChildStars(
+          childId,
+          target.onTimeCompletions + (excused ? 1 : -1),
+          target.totalCompletions,
+          excused ? StarAdjustmentReason.OUTSIDE_FACTOR : StarAdjustmentReason.CORRECTION
+        );
+        return;
+      }
+      await changeStars(`excuse:${createEntityUuid()}`, {
+        kind: "excuse",
+        childId,
+        routineId,
+        runId,
+        excused
       });
       scheduleCloudSync();
     },
-    [commitVaultSnapshot, scheduleCloudSync]
+    [adjustChildStars, changeStars, requireShownChild, scheduleCloudSync]
+  );
+
+  const resolveHeldEntry = useCallback(
+    async (entryId: string, accept: boolean): Promise<void> => {
+      const hh = householdRef.current;
+      if (!hh) return;
+      await adapter.resolveHeldEntry(hh.id, entryId, accept);
+      setHeldEntries((prev) => prev.filter((e) => e.id !== entryId));
+      await syncNow();
+    },
+    [adapter, syncNow]
+  );
+
+  const dismissOutboxNotice = useCallback(
+    async (entryId: string): Promise<void> => {
+      const scope = activeScopeRef.current;
+      await outboxInstance.remove(scope, [entryId]);
+      await refreshOutbox(scope);
+    },
+    [outboxInstance, refreshOutbox]
   );
 
   const deleteRoutine = useCallback(
@@ -1773,9 +1845,9 @@ export function RoutineStoreProvider({
   );
 
   const exportBackupJson = useCallback((): string => {
-    const current = vaultRef.current;
-    return RoutineBackupCodec.encode(current.routines, current.customIcons, current.children);
-  }, []);
+    const shown = readShown();
+    return RoutineBackupCodec.encode(shown.routines, vaultRef.current.customIcons, shown.children);
+  }, [readShown]);
 
   const importBackupJson = useCallback(
     async (json: string): Promise<ImportBackupSummary> => {
@@ -1784,9 +1856,11 @@ export function RoutineStoreProvider({
         householdRef.current?.id ?? current.householdId ?? LOCAL_HOUSEHOLD_ID;
       const targetUserId = authUserRef.current?.id ?? LOCAL_USER_ID;
 
+      // With unsent stars included, so a child who only has those is not taken for a placeholder
+      const shownChildren = readShown().children;
       const preserveExistingIds = {
         children: new Set(
-          current.children
+          shownChildren
             .filter((c) => !BackupMergePlanner.isUntouchedDefaultChild(c))
             .map((c) => c.id)
         ),
@@ -1802,7 +1876,7 @@ export function RoutineStoreProvider({
         preserveExistingIds
       });
 
-      const childPlan = BackupMergePlanner.planChildMerge(current.children, decoded.bundle);
+      const childPlan = BackupMergePlanner.planChildMerge(shownChildren, decoded.bundle);
       const nextPendingChildren = new Set(current.pendingChildUpserts);
       const nextTombstones = { ...current.tombstones };
       for (const removedId of childPlan.childIdsToDelete) {
@@ -1837,7 +1911,20 @@ export function RoutineStoreProvider({
         { reviveTombstones: true, preferImportedMetadata: true }
       );
 
-      // Persist to IndexedDB vault FIRST before exposing updated React state
+      // In a household the ledger owns the stars: an import may bring them only for new items
+      if (activeScopeRef.current !== "local") {
+        const existingChildren = new Map(current.children.map((c) => [c.id, c]));
+        const existingRoutines = new Map(current.routines.map((r) => [r.id, r]));
+        merged.children = merged.children.map((c) => {
+          const existing = existingChildren.get(c.id);
+          return existing ? StarLedger.keepChildProgress(c, existing) : c;
+        });
+        merged.routines = merged.routines.map((r) => {
+          const existing = existingRoutines.get(r.id);
+          return existing ? StarLedger.keepRoutineProgress(r, existing) : r;
+        });
+      }
+
       await commitVaultSnapshot(merged);
       if (
         childPlan.childIdsToDelete.length > 0 &&
@@ -1860,7 +1947,7 @@ export function RoutineStoreProvider({
         remappedIdsCount
       };
     },
-    [commitVaultSnapshot, scheduleCloudSync, updateParentSettings]
+    [commitVaultSnapshot, readShown, scheduleCloudSync, updateParentSettings]
   );
 
   const exportCustomIconsJson = useCallback((): string => {
@@ -1919,20 +2006,7 @@ export function RoutineStoreProvider({
           return { applied: true, serverSession: session };
         }
 
-        if (
-          !clockCalibratedRef.current ||
-          Date.now() - lastClockCalibrationRef.current >
-            LiveTimerSyncPolicy.CLOCK_CALIBRATION_STALE_MS
-        ) {
-          const offset = await adapter.calibrateServerClockOffset();
-          if (offset !== null) {
-            clockOffsetRef.current = offset;
-            clockCalibratedRef.current = true;
-            lastClockCalibrationRef.current = Date.now();
-            setServerClockOffsetMillis(offset);
-            setServerClockCalibrated(true);
-          }
-        }
+        await calibrateClockIfStale();
 
         const result = await adapter.publishLiveSessionConflictAware({
           ...session,
@@ -1964,7 +2038,7 @@ export function RoutineStoreProvider({
         return result;
       });
     },
-    [adapter, enqueueLiveSessionOp]
+    [adapter, calibrateClockIfStale, enqueueLiveSessionOp]
   );
 
   const clearLiveSession = useCallback(
@@ -2040,30 +2114,49 @@ export function RoutineStoreProvider({
     }));
   }, [adapter, resetToLocalScope]);
 
+  /** Sends all it can before leaving or switching. Throws if anything is still unsent. */
+  const requireEverythingSent = useCallback(async (): Promise<void> => {
+    if (!householdRef.current) return;
+    let unsent = 0;
+    // A sync already under way may have started before the latest change, so allow a few rounds
+    for (let round = 0; round < 3; round++) {
+      await syncNow();
+      unsent = countPendingWrites(vaultRef.current, outboxRef.current);
+      if (unsent === 0) return;
+    }
+    throw new UnsentChangesError(unsent);
+  }, [syncNow]);
+
   const createHousehold = useCallback(
-    async (name: string): Promise<Household> => {
+    async (name: string, options?: { leaveUnsent?: boolean }): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to create a family household.");
+      if (!options?.leaveUnsent) await requireEverythingSent();
       explicitlyLeftHouseholdRef.current = false;
       const hh = await adapter.createHousehold(user, name);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [activateCloudScope, adapter, syncNow]
+    [activateCloudScope, adapter, requireEverythingSent, syncNow]
   );
 
   const joinHouseholdByCode = useCallback(
-    async (joinCode: string, displayName?: string): Promise<Household> => {
+    async (
+      joinCode: string,
+      displayName?: string,
+      options?: { leaveUnsent?: boolean }
+    ): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to join a family household.");
+      if (!options?.leaveUnsent) await requireEverythingSent();
       explicitlyLeftHouseholdRef.current = false;
       const hh = await adapter.joinHouseholdByCode(user, joinCode, displayName);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [activateCloudScope, adapter, syncNow]
+    [activateCloudScope, adapter, requireEverythingSent, syncNow]
   );
 
   const regenerateJoinCode = useCallback(async (): Promise<string> => {
@@ -2076,14 +2169,20 @@ export function RoutineStoreProvider({
     return nextCode;
   }, [adapter]);
 
-  const leaveHousehold = useCallback(async (): Promise<void> => {
-    const hh = householdRef.current;
-    if (!hh) return;
-    explicitlyLeftHouseholdRef.current = true;
-    await adapter.leaveHousehold(hh.id);
-    await resetToLocalScope();
-    setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
-  }, [adapter, resetToLocalScope]);
+  const leaveHousehold = useCallback(
+    async (options?: { discardUnsent?: boolean }): Promise<void> => {
+      const hh = householdRef.current;
+      if (!hh) return;
+      const scope = activeScopeRef.current;
+      if (!options?.discardUnsent) await requireEverythingSent();
+      explicitlyLeftHouseholdRef.current = true;
+      await adapter.leaveHousehold(hh.id);
+      await outboxInstance.clear(scope);
+      await resetToLocalScope();
+      setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
+    },
+    [adapter, outboxInstance, requireEverythingSent, resetToLocalScope]
+  );
 
   const deleteAccountAndCloudData = useCallback(async (): Promise<void> => {
     explicitlyLeftHouseholdRef.current = false;
@@ -2091,18 +2190,10 @@ export function RoutineStoreProvider({
       await adapter.deleteMyAccountData();
       await adapter.signOut();
     }
+    await outboxInstance.clear(activeScopeRef.current);
     authUserRef.current = null;
-    householdRef.current = null;
-    activeScopeRef.current = "local";
-    seedFromLocalPendingRef.current = false;
     setAuthUser(null);
-    setHousehold(null);
-    setHouseholdMembers([]);
-    liveSessionsRef.current = {};
-    setLiveSessions({});
-    clockCalibratedRef.current = false;
-    setServerClockCalibrated(false);
-    await vaultInstance.saveActiveTimerState(null);
+    await resetToLocalScope();
 
     const freshLocal = createSeededSnapshot();
     await commitVaultSnapshot(freshLocal);
@@ -2115,17 +2206,23 @@ export function RoutineStoreProvider({
       lastSyncedAtMillis: null,
       lastError: null
     }));
-  }, [adapter, commitVaultSnapshot, vaultInstance]);
+  }, [adapter, commitVaultSnapshot, outboxInstance, resetToLocalScope, vaultInstance]);
 
-  const value = useMemo<RoutineStoreContextValue>(
+  const value =useMemo<RoutineStoreContextValue>(
     () => ({
       isReady,
       householdId: activeHouseholdId,
       household,
       householdMembers,
       authUser,
-      children: vaultState.children,
-      routines: vaultState.routines,
+      children: shown.children,
+      routines: shown.routines,
+      setRunExcused,
+      heldEntries,
+      resolveHeldEntry,
+      outboxNotices,
+      dismissOutboxNotice,
+      unsentChangesAtRisk,
       customIcons: vaultState.customIcons,
       liveSessions,
       parentSettings,
@@ -2184,8 +2281,13 @@ export function RoutineStoreProvider({
       household,
       householdMembers,
       authUser,
-      vaultState.children,
-      vaultState.routines,
+      shown,
+      setRunExcused,
+      heldEntries,
+      resolveHeldEntry,
+      outboxNotices,
+      dismissOutboxNotice,
+      unsentChangesAtRisk,
       vaultState.customIcons,
       liveSessions,
       parentSettings,

@@ -8,6 +8,7 @@ import {
   type Routine
 } from "./models.js";
 import { StarAdjustmentCodec, StarAdjustmentMath } from "./starAdjustment.js";
+import { StarLedger } from "./starLedger.js";
 import { DEFAULT_TREE_INCENTIVE_TARGET_STARS, TreeGroveCodec } from "./treeGrove.js";
 
 export type CloudDeleteEntityType = "child" | "routine" | "icon";
@@ -47,6 +48,14 @@ export interface CloudVaultSnapshot {
   pendingRoutineUpserts: Set<string>;
   pendingIconUpserts: Set<string>;
   updatedAtMillis: number;
+  /**
+   * Present once stars here are plain server values (star ledger). Older apps drop this field, so
+   * its absence means the counters may include changes that were never sent.
+   */
+  ledger?: {
+    /** Outbox entries already included in these counters. */
+    settledEntryIds: string[];
+  };
 }
 
 export interface CloudSnapshotBundle {
@@ -61,8 +70,6 @@ export interface NonDestructiveMergeResult {
   protectedMissingChildIds: string[];
   protectedMissingRoutineIds: string[];
   protectedMissingIconIds: string[];
-  childrenNeedingProgressPush: ChildProfile[];
-  routinesNeedingProgressPush: Routine[];
   executedExplicitDeletes: string[];
   totalProtectedItems: number;
 }
@@ -139,7 +146,6 @@ function mergeChildren(
   tombstones: Record<string, LocalTombstone>,
   pendingUpserts: ReadonlySet<string>,
   protectedMissingOut: string[],
-  needingProgressPushOut: ChildProfile[],
   executedDeletesOut: string[]
 ): ChildProfile[] {
   if (!cloudChildren) {
@@ -170,16 +176,12 @@ function mergeChildren(
     }
     const cloud = cloudById.get(local.id);
     if (cloud) {
-      const { merged, cloudNeedsProgressUpdate } =
-        NonDestructiveSyncMerger.mergeChildProgressMonotonically(
-          local,
-          cloud,
-          pendingUpserts.has(local.id)
-        );
-      mergedById.set(merged.id, merged);
-      if (cloudNeedsProgressUpdate) {
-        needingProgressPushOut.push(merged);
-      }
+      const { merged } = NonDestructiveSyncMerger.mergeChildProgressMonotonically(
+        local,
+        cloud,
+        pendingUpserts.has(local.id)
+      );
+      mergedById.set(merged.id, StarLedger.keepChildProgress(merged, cloud));
     } else {
       const skipUntouchedPlaceholder =
         BackupMergePlanner.isUntouchedDefaultChild(local) &&
@@ -208,7 +210,6 @@ function mergeRoutines(
   tombstones: Record<string, LocalTombstone>,
   pendingUpserts: ReadonlySet<string>,
   protectedMissingOut: string[],
-  needingProgressPushOut: Routine[],
   executedDeletesOut: string[]
 ): Routine[] {
   if (!cloudRoutines) {
@@ -239,16 +240,12 @@ function mergeRoutines(
     }
     const cloud = cloudById.get(local.id);
     if (cloud) {
-      const { merged, cloudNeedsProgressUpdate } =
-        NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(
-          local,
-          cloud,
-          pendingUpserts.has(local.id)
-        );
-      mergedById.set(merged.id, merged);
-      if (cloudNeedsProgressUpdate) {
-        needingProgressPushOut.push(merged);
-      }
+      const { merged } = NonDestructiveSyncMerger.mergeRoutineProgressMonotonically(
+        local,
+        cloud,
+        pendingUpserts.has(local.id)
+      );
+      mergedById.set(merged.id, StarLedger.keepRoutineProgress(merged, cloud));
     } else {
       mergedById.set(local.id, local);
       protectedMissingOut.push(local.id);
@@ -569,27 +566,46 @@ export const NonDestructiveSyncMerger = {
       };
     }
 
+    // Restored on another phone: the server dropped the tombstone and has the item again
+    if (cloudBundle.deleteRegister) {
+      const registered = new Set(
+        cloudBundle.deleteRegister.map((e) => CloudDeleteEntry.entryId(e.entityType, e.entityId))
+      );
+      const inCloud = new Set([
+        ...(cloudBundle.children ?? []).map((c) =>
+          CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_CHILD, c.id)
+        ),
+        ...(cloudBundle.routines ?? []).map((r) =>
+          CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ROUTINE, r.id)
+        ),
+        ...(cloudBundle.customIcons ?? []).map((i) =>
+          CloudDeleteEntry.entryId(CloudDeleteEntry.TYPE_ICON, i.id)
+        )
+      ]);
+      for (const [key, tombstone] of Object.entries(mergedTombstones)) {
+        if (tombstone.pendingCloudSync !== true && !registered.has(key) && inCloud.has(key)) {
+          delete mergedTombstones[key];
+        }
+      }
+    }
+
     const protectedMissingChildIds: string[] = [];
-    const childrenNeedingProgressPush: ChildProfile[] = [];
     const mergedChildren = mergeChildren(
       localVault.children,
       cloudBundle.children,
       mergedTombstones,
       localVault.pendingChildUpserts,
       protectedMissingChildIds,
-      childrenNeedingProgressPush,
       executedExplicitDeletes
     );
 
     const protectedMissingRoutineIds: string[] = [];
-    const routinesNeedingProgressPush: Routine[] = [];
     const mergedRoutines = mergeRoutines(
       localVault.routines,
       cloudBundle.routines,
       mergedTombstones,
       localVault.pendingRoutineUpserts,
       protectedMissingRoutineIds,
-      routinesNeedingProgressPush,
       executedExplicitDeletes
     );
 
@@ -634,8 +650,6 @@ export const NonDestructiveSyncMerger = {
       protectedMissingChildIds,
       protectedMissingRoutineIds,
       protectedMissingIconIds,
-      childrenNeedingProgressPush,
-      routinesNeedingProgressPush,
       executedExplicitDeletes,
       totalProtectedItems:
         protectedMissingChildIds.length +

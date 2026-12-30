@@ -276,8 +276,8 @@ describe("AC-P1SYNC3 & AC-P1SYNC4: NonDestructiveSyncMerger", () => {
 
     expect(result.mergedVault.routines[0]?.title).toBe("Updated Morning");
     expect(result.mergedVault.routines[0]?.segments).toHaveLength(1);
-    expect(result.mergedVault.routines[0]?.onTimeCompletions).toBe(4);
-    expect(result.routinesNeedingProgressPush).toHaveLength(1);
+    // Star counts always come from the server ledger (AC-RL8)
+    expect(result.mergedVault.routines[0]?.onTimeCompletions).toBe(2);
   });
 
   it("absorbs Local-Only Mode bundle into cloud vault non-destructively while respecting tombstones", () => {

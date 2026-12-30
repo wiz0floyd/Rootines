@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:cloud": "playwright test --config playwright.cloud.config.ts"
   },
   "dependencies": {
     "@rootines/domain": "workspace:*",

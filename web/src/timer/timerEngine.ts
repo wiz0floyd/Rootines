@@ -1317,8 +1317,7 @@ export function adoptRemoteLiveSession(
   local: ActiveTimerState | null,
   remote: LiveRoutineSession,
   localClockOffsetMillis: number,
-  nowEpochMillis: number,
-  localDeviceId?: string
+  nowEpochMillis: number
 ): ActiveTimerState {
   if (local !== null) {
     const localSession = toLiveRoutineSession(local, nowEpochMillis);
@@ -1364,12 +1363,6 @@ export function adoptRemoteLiveSession(
     nowEpochMillis
   });
 
-  const finishedByRemoteDevice = Boolean(
-    remote.status === "finished" &&
-      localDeviceId &&
-      remote.updatedByDeviceId !== localDeviceId
-  );
-
   return {
     runId: remote.runId,
     householdId: remote.householdId,
@@ -1407,7 +1400,8 @@ export function adoptRemoteLiveSession(
     updatedByDeviceId: remote.updatedByDeviceId,
     updatedByName: remote.updatedByName,
     serverClockOffsetMillis: localClockOffsetMillis,
-    completionCommitted: (sameRun ? local.completionCommitted : false) || finishedByRemoteDevice,
+    // A watching phone reports the finish too; the ledger counts each run ID once
+    completionCommitted: sameRun ? local.completionCommitted : false,
     excusedStarAwarded: sameRun ? local.excusedStarAwarded : false
   };
 }

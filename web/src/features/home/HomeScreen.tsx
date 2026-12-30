@@ -16,6 +16,7 @@ import { paperStackDepth } from "../../components/paperStack";
 import { SortableList, type SortableItemControls } from "../../components/SortableList";
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { ParentGateModal } from "../parents/ParentGateModal";
+import { StarCheck } from "../stars/StarCheck";
 import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
 import { ChildProfileSheet } from "./ChildProfileSheet";
 import {
@@ -524,6 +525,8 @@ export function HomeScreen({
           <span>Add Child</span>
         </button>
       </div>
+
+      <StarCheck />
 
       {activeLiveSessions.length > 0 && onResumeLiveSession && (
         <section

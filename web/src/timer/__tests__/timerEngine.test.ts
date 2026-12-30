@@ -514,7 +514,7 @@ describe("timerEngine", () => {
     expect(minGuardIgnored).toBe(state);
   });
 
-  it("marks completionCommitted true when adopting a finished run from another device", () => {
+  it("leaves a finish seen from another device to be reported, unless this phone already did", () => {
     const started = startRoutineRun({
       routine: makeRoutine(),
       childId: "child_1",
@@ -528,21 +528,15 @@ describe("timerEngine", () => {
       MONDAY_750 + 50_000
     );
 
-    const adoptedOther = adoptRemoteLiveSession(null, remoteFinished, 0, MONDAY_750 + 50_000, "dev_local");
-    expect(adoptedOther.completionCommitted).toBe(true);
-
-    const adoptedSame = adoptRemoteLiveSession(null, remoteFinished, 0, MONDAY_750 + 50_000, "dev_partner");
-    expect(adoptedSame.completionCommitted).toBe(false);
-
-    const localRunningSameRun = { ...started, updatedByDeviceId: "dev_local", completionCommitted: false };
-    const adoptedSameRunRemoteFinish = adoptRemoteLiveSession(
-      localRunningSameRun,
-      remoteFinished,
-      0,
-      MONDAY_750 + 50_000,
-      "dev_local"
-    );
-    expect(adoptedSameRunRemoteFinish.completionCommitted).toBe(true);
+    const adopt = (completionCommitted: boolean) =>
+      adoptRemoteLiveSession(
+        { ...started, updatedByDeviceId: "dev_local", completionCommitted },
+        remoteFinished,
+        0,
+        MONDAY_750 + 50_000
+      ).completionCommitted;
+    expect(adopt(false)).toBe(false);
+    expect(adopt(true)).toBe(true);
   });
 
   it("rolls scheduled target >6h in the past forward by 1 day for midnight crossovers and honors overrideTargetEpochMillis", async () => {
@@ -591,8 +585,7 @@ describe("timerEngine", () => {
       null,
       toLiveRoutineSession(startedOnA, MONDAY_750),
       0,
-      MONDAY_750 + 1_000,
-      "dev_b"
+      MONDAY_750 + 1_000
     );
     expect(adoptedOnB.updatedByDeviceId).toBe("dev_a");
 
@@ -619,15 +612,15 @@ describe("timerEngine", () => {
     expect(finishedOnB.status).toBe("finished");
     expect(finishedOnB.updatedByDeviceId).toBe("dev_b");
 
-    // Device A receives finished session from Device B -> MUST mark completionCommitted=true so A does not double-award
+    // Device A reports the finish it saw; the ledger counts one run ID once, so A cannot double-award
     const adoptedBackOnA = adoptRemoteLiveSession(
       startedOnA,
       toLiveRoutineSession(finishedOnB, MONDAY_750 + 6_000),
       0,
-      MONDAY_750 + 6_500,
-      "dev_a"
+      MONDAY_750 + 6_500
     );
-    expect(adoptedBackOnA.completionCommitted).toBe(true);
+    expect(adoptedBackOnA.completionCommitted).toBe(false);
+    expect(adoptedBackOnA.runId).toBe(startedOnA.runId);
   });
 
   it("computes live duration deltas against planned duration (preserving +1 Min) and decrements counted flex units cleanly", () => {

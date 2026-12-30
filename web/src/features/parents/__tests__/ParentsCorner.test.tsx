@@ -75,6 +75,9 @@ function createLocalMockAdapter(overrides: Partial<SupabaseAdapter> = {}): Supab
     deleteEntityWithTombstone: vi.fn(async () => {}),
     publishLiveSessionConflictAware: vi.fn(async (s) => ({ applied: true, serverSession: s })),
     clearLiveSession: vi.fn(async () => {}),
+    submitOutboxEntry: vi.fn(async () => "counted" as const),
+    resolveHeldEntry: vi.fn(async () => {}),
+    clearEntityTombstone: vi.fn(async () => {}),
     subscribeHouseholdRealtime: vi.fn(() => () => {}),
     runDiagnostics: vi.fn(async () => defaultReport),
     ...overrides
@@ -962,6 +965,44 @@ describe("ParentsCornerScreen", () => {
     const alertDialog2 = await screen.findByRole("alertdialog");
     await user.click(within(alertDialog2).getByRole("button", { name: /confirm leave|leave household/i }));
     await waitFor(() => expect(leaveHousehold).toHaveBeenCalledWith("hh_test_1"));
+  });
+
+  it("AC-RL7: warns before leaving with unsent changes, and leaves only when told to lose them", async () => {
+    const user = userEvent.setup();
+    const leaveHousehold = vi.fn(async () => {});
+    const adapter = createCloudMockAdapter(
+      { id: "u_owner", email: "owner@example.com", displayName: "Owner" },
+      null,
+      {
+        leaveHousehold,
+        upsertRoutine: vi.fn(async () => {
+          throw new Error("Failed to fetch");
+        })
+      }
+    );
+    renderParentsCorner({ adapter, vaultInstance: new IndexedDbVault("parents_unsent_leave_test") });
+    const confirmLeave = async () => {
+      await user.click(await screen.findByRole("button", { name: /^leave household$/i }));
+      await user.click(await screen.findByRole("button", { name: /confirm leave/i }));
+      return screen.findByRole("alertdialog", { name: "Unsent changes" });
+    };
+
+    let warning = await confirmLeave();
+    expect(warning).toHaveTextContent("2 changes haven’t been sent");
+    expect(warning).toHaveTextContent("If you leave now, they will be lost for good.");
+    expect(leaveHousehold).not.toHaveBeenCalled();
+    await user.click(within(warning).getByRole("button", { name: "Stay and try again" }));
+    expect(screen.queryByRole("alertdialog", { name: "Unsent changes" })).toBeNull();
+    expect(leaveHousehold).not.toHaveBeenCalled();
+
+    warning = await confirmLeave();
+    await user.click(within(warning).getByRole("button", { name: "Leave and lose them" }));
+    await waitFor(() => expect(leaveHousehold).toHaveBeenCalledWith("hh_test_1"));
+  });
+
+  it("shows the app version, so each phone can be checked after an update", async () => {
+    renderParentsCorner({ adapter: createLocalMockAdapter() });
+    expect(await screen.findByText(/^Rootines version \S+ \(\S+\)$/)).toBeInTheDocument();
   });
 
   it("collapses Recent Adjustments to latest 3 items with Show all / Show fewer, removes redundant quick avatar grids, hides file inputs from AT, and shows tree progress sliver (#19, #21)", async () => {

@@ -259,6 +259,12 @@
   min-width: 0;
 }
 
+/* Nested panels leave little room at 200% text: give it to the words, not the padding */
+.parents-confirm-box .parents-action-row > button {
+  flex: 1 1 auto;
+  padding-inline: 0.5rem;
+}
+
 .parents-confirm-copy {
   margin: 0;
   color: var(--color-ink);

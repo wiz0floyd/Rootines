@@ -17,8 +17,10 @@ import { AccessibleSwitchRow } from "../../components/AccessibleSwitchRow";
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import { IconPickerModal } from "../../components/IconPickerModal";
 import { IconPreview } from "../../components/IconPreview";
-import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
+import { APP_VERSION } from "../../appVersion";
+import { UnsentChangesError, useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { PlantNewTreeModal } from "../home/PlantNewTreeModal";
+import { UnsentWarning } from "./UnsentWarning";
 import {
   SOCIAL_AUTH_PROVIDER_LABELS,
   type SocialAuthProvider,
@@ -404,6 +406,11 @@ export function ParentsCornerScreen({
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [newHouseholdName, setNewHouseholdName] = useState("");
   const [confirmLeaveHousehold, setConfirmLeaveHousehold] = useState(false);
+  const [unsentOnLeave, setUnsentOnLeave] = useState(0);
+  const [unsentOnSwitch, setUnsentOnSwitch] = useState<{
+    count: number;
+    to: "join" | "create";
+  } | null>(null);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
 
   // Backup & Restore state
@@ -743,37 +750,54 @@ export function ParentsCornerScreen({
     }
   };
 
-  const handleJoinHousehold = async () => {
+  const handleJoinHousehold = async (leaveUnsent = false) => {
     setAuthError(null);
     setAuthStatus(null);
+    setUnsentOnSwitch(null);
     try {
-      const joined = await store.joinHouseholdByCode(joinCodeInput);
+      const joined = await store.joinHouseholdByCode(joinCodeInput, undefined, { leaveUnsent });
       setJoinCodeInput("");
       setAuthStatus(`Joined household ${joined.name}.`);
     } catch (err) {
+      if (err instanceof UnsentChangesError) {
+        setUnsentOnSwitch({ count: err.count, to: "join" });
+        return;
+      }
       setAuthError(err instanceof Error ? err.message : "Could not join household.");
     }
   };
 
-  const handleCreateHousehold = async () => {
+  const handleCreateHousehold = async (leaveUnsent = false) => {
     setAuthError(null);
     setAuthStatus(null);
+    setUnsentOnSwitch(null);
     try {
-      const created = await store.createHousehold(newHouseholdName || "Our Family");
+      const created = await store.createHousehold(newHouseholdName || "Our Family", {
+        leaveUnsent
+      });
       setNewHouseholdName("");
       setAuthStatus(`Created household ${created.name}.`);
     } catch (err) {
+      if (err instanceof UnsentChangesError) {
+        setUnsentOnSwitch({ count: err.count, to: "create" });
+        return;
+      }
       setAuthError(err instanceof Error ? err.message : "Could not create household.");
     }
   };
 
-  const handleLeaveHousehold = async () => {
+  const handleLeaveHousehold = async (discardUnsent = false) => {
     setAuthError(null);
     setAuthStatus(null);
+    setUnsentOnLeave(0);
     try {
-      await store.leaveHousehold();
+      await store.leaveHousehold({ discardUnsent });
       setAuthStatus("Left household. Your device data remains saved locally.");
     } catch (err) {
+      if (err instanceof UnsentChangesError) {
+        setUnsentOnLeave(err.count);
+        return;
+      }
       setAuthError(err instanceof Error ? err.message : "Could not leave household.");
     }
   };
@@ -1970,7 +1994,18 @@ export function ParentsCornerScreen({
                     Regenerate Code
                   </button>
                 </div>
-                {confirmLeaveHousehold ? (
+                {unsentOnLeave > 0 ? (
+                  <UnsentWarning
+                    count={unsentOnLeave}
+                    consequence="If you leave now, they will be lost for good."
+                    goLabel="Leave and lose them"
+                    onStay={() => {
+                      setUnsentOnLeave(0);
+                      void store.syncNow();
+                    }}
+                    onGo={() => void handleLeaveHousehold(true)}
+                  />
+                ) : confirmLeaveHousehold ? (
                   <div className="parents-confirm-box" role="alertdialog" aria-label="Confirm leaving household">
                     <p className="card-copy">
                       {store.householdMembers.length > 1
@@ -2009,6 +2044,23 @@ export function ParentsCornerScreen({
                   </div>
                 )}
               </div>
+            ) : null}
+
+            {unsentOnSwitch ? (
+              <UnsentWarning
+                count={unsentOnSwitch.count}
+                consequence="If you switch households now, they stay on this phone and won’t count until you come back."
+                goLabel="Switch anyway"
+                onStay={() => {
+                  setUnsentOnSwitch(null);
+                  void store.syncNow();
+                }}
+                onGo={() =>
+                  void (unsentOnSwitch.to === "join"
+                    ? handleJoinHousehold(true)
+                    : handleCreateHousehold(true))
+                }
+              />
             ) : null}
 
             <div className="parents-inline-form">
@@ -2189,6 +2241,8 @@ export function ParentsCornerScreen({
           </div>
         </div>
       </section>
+
+      <p className="form-hint">Rootines version {APP_VERSION}</p>
 
       <IconPickerModal
         isOpen={avatarPickerTarget !== null}

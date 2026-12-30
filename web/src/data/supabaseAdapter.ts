@@ -1,4 +1,10 @@
-import { createClient, type Session, type SupabaseClient, type User } from "@supabase/supabase-js";
+import {
+  createClient,
+  isAuthRetryableFetchError,
+  type Session,
+  type SupabaseClient,
+  type User
+} from "@supabase/supabase-js";
 import {
   DEFAULT_TREE_INCENTIVE_TARGET_STARS,
   LiveTimerSyncPolicy,
@@ -11,10 +17,12 @@ import {
   type CloudDeleteEntityType,
   type CloudDeleteEntry,
   type CustomSketchIcon,
+  type HeldLedgerEntry,
   type Household,
   type LiveRoutineSession,
   type LiveSavedStepProgress,
   type LiveSessionStatus,
+  type OutboxEntry,
   type Routine,
   type RoutineSegment,
   type RoutineThemeKey
@@ -74,7 +82,8 @@ const SYNC_TABLES = [
   "routines",
   "custom_icons",
   "delete_register",
-  "active_sessions"
+  "active_sessions",
+  "star_ledger"
 ] as const;
 
 export type SyncTableName = (typeof SYNC_TABLES)[number];
@@ -111,6 +120,36 @@ export interface HouseholdSnapshotPayload {
   customIcons: CustomSketchIcon[];
   deleteRegister: CloudDeleteEntry[];
   liveSessions: LiveRoutineSession[];
+  /** Star changes waiting for a parent's decision. */
+  held?: HeldLedgerEntry[];
+}
+
+/** The server said no for good (for example, the child was deleted). Sending again cannot help. */
+export class LedgerRefusedError extends Error {}
+
+export type LedgerEntryState = "counted" | "held" | "discarded";
+
+export interface ServerClock {
+  /** Server time minus this phone's time. */
+  offsetMillis: number;
+  calibrated: boolean;
+}
+
+interface LedgerRow {
+  id: string;
+  kind: "run" | "legacy";
+  hold_reason: HeldLedgerEntry["reason"];
+  child_id: string;
+  routine_id: string | null;
+  run_id: string | null;
+  on_time: boolean | null;
+  on_time_delta: number;
+  total_delta: number;
+  grove_entries: string[];
+  started_at: string | null;
+  finished_at: string | null;
+  recorded_by_name: string | null;
+  created_at: string;
 }
 
 export interface HouseholdRow {
@@ -141,6 +180,7 @@ export interface ChildRow {
   tree_incentive_title?: string;
   tree_incentive_target_stars?: number;
   tree_grove_history?: string[];
+  tree_number?: number;
 }
 
 export interface RoutineRow {
@@ -390,8 +430,129 @@ export function rowToChild(row: ChildRow): ChildProfile {
     treeIncentiveTargetStars: TreeGroveCodec.clampTargetStars(
       row.tree_incentive_target_stars ?? DEFAULT_TREE_INCENTIVE_TARGET_STARS
     ),
-    treeGroveHistory: TreeGroveCodec.sanitizeHistoryList(rawGrove)
+    treeGroveHistory: TreeGroveCodec.sanitizeHistoryList(rawGrove),
+    ...(typeof row.tree_number === "number" ? { treeNumber: row.tree_number } : {})
   };
+}
+
+/** Everything but the stars, which only the server's ledger functions may change. */
+function childDetailsToRow(child: ChildProfile): Partial<ChildRow> {
+  const {
+    on_time_completions: _onTime,
+    total_completions: _total,
+    progress_revision: _revision,
+    star_adjustment_history: _adjustments,
+    tree_grove_history: _grove,
+    ...details
+  } = childToRow(child);
+  return details;
+}
+
+function routineDetailsToRow(routine: Routine): Partial<RoutineRow> {
+  const {
+    on_time_completions: _onTime,
+    total_completions: _total,
+    last_completed_on_time: _last,
+    child_on_time_counts: _childOnTime,
+    child_total_counts: _childTotal,
+    ...details
+  } = routineToRow(routine);
+  return details;
+}
+
+function rowToHeldEntry(row: LedgerRow): HeldLedgerEntry {
+  return {
+    id: row.id,
+    kind: row.kind,
+    reason: row.hold_reason,
+    childId: row.child_id,
+    routineId: row.routine_id,
+    runId: row.run_id,
+    onTime: Boolean(row.on_time),
+    onTimeDelta: row.on_time_delta,
+    totalDelta: row.total_delta,
+    groveEntries: row.grove_entries,
+    startedAtMillis: parseTimestampMillis(row.started_at) ?? null,
+    finishedAtMillis: parseTimestampMillis(row.finished_at) ?? null,
+    recordedByName: row.recorded_by_name,
+    createdAtMillis: parseTimestampMillis(row.created_at) ?? 0
+  };
+}
+
+function toLedgerCall(
+  householdId: string,
+  entry: OutboxEntry,
+  clock: ServerClock
+): [name: string, args: Record<string, unknown>] {
+  const toServerTime = (deviceMillis: number) =>
+    new Date(deviceMillis + clock.offsetMillis).toISOString();
+  const target = { p_household_id: householdId, p_child_id: entry.childId };
+  switch (entry.kind) {
+    case "run":
+      return [
+        "record_run",
+        {
+          ...target,
+          p_run_id: entry.runId,
+          p_routine_id: entry.routineId,
+          p_on_time: entry.onTime,
+          p_started_at: toServerTime(entry.startedAtMillis),
+          p_finished_at: toServerTime(entry.finishedAtMillis),
+          p_clock_calibrated: clock.calibrated
+        }
+      ];
+    case "excuse":
+      return [
+        "set_run_excused",
+        { p_household_id: householdId, p_run_id: entry.runId, p_excused: entry.excused }
+      ];
+    case "adjust":
+      return [
+        "adjust_stars",
+        {
+          ...target,
+          p_entry_id: entry.id,
+          p_on_time_delta: entry.onTimeDelta,
+          p_total_delta: entry.totalDelta,
+          p_history_entry: entry.historyEntry
+        }
+      ];
+    case "redeem":
+      return [
+        "redeem_tree",
+        {
+          ...target,
+          p_entry_id: entry.id,
+          p_tree_number: entry.treeNumber,
+          p_seen_on_time: entry.seenOnTime,
+          p_seen_total: entry.seenTotal,
+          p_grove_entry: entry.groveEntry,
+          p_keep_incentive: entry.keepIncentive,
+          p_history_entry: entry.historyEntry
+        }
+      ];
+    case "legacy":
+      return [
+        "record_legacy",
+        {
+          ...target,
+          p_entry_id: entry.id,
+          p_on_time_delta: entry.onTimeDelta,
+          p_total_delta: entry.totalDelta,
+          p_grove_entries: entry.groveEntries
+        }
+      ];
+  }
+}
+
+/**
+ * Raised exceptions (P0), bad data (22) and broken constraints (23) are final. Anything else, such
+ * as a lost connection, an expired session or a busy database, may work next time.
+ */
+function toLedgerError(error: { code?: string; message: string }): Error {
+  return /^(P0|22|23)/.test(error.code ?? "")
+    ? new LedgerRefusedError(error.message)
+    : new Error(error.message);
 }
 
 export function routineToRow(routine: Routine): RoutineRow {
@@ -638,15 +799,23 @@ export interface SupabaseAdapter {
   calibrateServerClockOffset(): Promise<number | null>;
 
   pullHouseholdSnapshot(householdId: string): Promise<HouseholdSnapshotPayload>;
-  upsertChild(child: ChildProfile): Promise<ChildProfile>;
-  upsertRoutine(routine: Routine): Promise<Routine>;
+  /** Saves names and settings. Stars are sent only for an item that is new to the server. */
+  upsertChild(child: ChildProfile, options?: { isNew: boolean }): Promise<unknown>;
+  upsertRoutine(routine: Routine, options?: { isNew: boolean }): Promise<unknown>;
+  /** Sends one star change. Safe to repeat. Throws `LedgerRefusedError` on a final refusal. */
+  submitOutboxEntry(
+    householdId: string,
+    entry: OutboxEntry,
+    clock: ServerClock
+  ): Promise<LedgerEntryState>;
+  resolveHeldEntry(householdId: string, entryId: string, accept: boolean): Promise<void>;
   upsertCustomIcon(icon: CustomSketchIcon): Promise<CustomSketchIcon>;
   deleteEntityWithTombstone(
     householdId: string,
     entityType: CloudDeleteEntityType,
     entityId: string
   ): Promise<void>;
-  clearEntityTombstone?(
+  clearEntityTombstone(
     householdId: string,
     entityType: CloudDeleteEntityType,
     entityId: string
@@ -756,6 +925,30 @@ export function createSupabaseAdapter(
     throw new Error(lastError ?? "Could not create household.");
   }
 
+  async function saveRow(
+    table: "children" | "routines",
+    fullRow: { household_id: string; id: string },
+    details: object,
+    isNew: boolean
+  ): Promise<void> {
+    const c = requireClient();
+    if (isNew) {
+      const { data, error } = await c
+        .from(table)
+        .upsert(fullRow, { onConflict: "household_id,id", ignoreDuplicates: true })
+        .select("id");
+      if (error) throw new Error(error.message);
+      if (data.length > 0) return;
+      // Another phone created it first: keep its stars and save only our details
+    }
+    const { error } = await c
+      .from(table)
+      .update(details)
+      .eq("household_id", fullRow.household_id)
+      .eq("id", fullRow.id);
+    if (error) throw new Error(error.message);
+  }
+
   async function calibrateServerClockOffset(): Promise<number | null> {
     if (!client) return null;
     try {
@@ -778,6 +971,8 @@ export function createSupabaseAdapter(
     async getSession() {
       if (!client) return null;
       const { data, error } = await client.auth.getSession();
+      // An expired session that could not be refreshed offline is not a sign-out
+      if (error && isAuthRetryableFetchError(error)) throw new Error(error.message);
       if (error || !data.session) return null;
       const user = mapSupabaseUser(data.session.user);
       if (!user) return null;
@@ -856,7 +1051,9 @@ export function createSupabaseAdapter(
       if (!client) {
         return () => {};
       }
-      const { data } = client.auth.onAuthStateChange((_event, session) => {
+      const { data } = client.auth.onAuthStateChange((event, session) => {
+        // Also sent when offline with an expired session; getSession() tells the two apart
+        if (event === "INITIAL_SESSION" && !session) return;
         cb(mapSupabaseUser(session?.user));
       });
       return () => {
@@ -981,49 +1178,54 @@ export function createSupabaseAdapter(
 
     async pullHouseholdSnapshot(householdId) {
       const c = requireClient();
-      const [childrenRes, routinesRes, iconsRes, deletesRes, sessionsRes] = await Promise.all([
-        c.from("children").select("*").eq("household_id", householdId),
-        c.from("routines").select("*").eq("household_id", householdId),
-        c.from("custom_icons").select("*").eq("household_id", householdId),
-        c.from("delete_register").select("*").eq("household_id", householdId),
-        c.from("active_sessions").select("*").eq("household_id", householdId)
-      ]);
-
-      if (childrenRes.error) throw new Error(childrenRes.error.message);
-      if (routinesRes.error) throw new Error(routinesRes.error.message);
-      if (iconsRes.error) throw new Error(iconsRes.error.message);
-      if (deletesRes.error) throw new Error(deletesRes.error.message);
-      if (sessionsRes.error) throw new Error(sessionsRes.error.message);
-
+      const { data, error } = await c.rpc("get_household_snapshot", {
+        p_household_id: householdId
+      });
+      if (error) throw new Error(error.message);
+      const snapshot = data as {
+        children: ChildRow[];
+        routines: RoutineRow[];
+        custom_icons: CustomIconRow[];
+        delete_register: DeleteRegisterRow[];
+        active_sessions: ActiveSessionRow[];
+        held: LedgerRow[];
+      };
       return {
-        children: ((childrenRes.data ?? []) as ChildRow[]).map(rowToChild),
-        routines: ((routinesRes.data ?? []) as RoutineRow[]).map(rowToRoutine),
-        customIcons: ((iconsRes.data ?? []) as CustomIconRow[]).map(rowToIcon),
-        deleteRegister: ((deletesRes.data ?? []) as DeleteRegisterRow[]).map(rowToDeleteEntry),
-        liveSessions: ((sessionsRes.data ?? []) as ActiveSessionRow[]).map(rowToLiveSession)
+        children: snapshot.children.map(rowToChild),
+        routines: snapshot.routines.map(rowToRoutine),
+        customIcons: snapshot.custom_icons.map(rowToIcon),
+        deleteRegister: snapshot.delete_register.map(rowToDeleteEntry),
+        liveSessions: snapshot.active_sessions.map(rowToLiveSession),
+        held: snapshot.held.map(rowToHeldEntry)
       };
     },
 
-    async upsertChild(child) {
-      const c = requireClient();
-      const { data, error } = await c
-        .from("children")
-        .upsert(childToRow(child), { onConflict: "household_id,id" })
-        .select("*")
-        .single();
-      if (error) throw new Error(error.message);
-      return rowToChild(data as ChildRow);
+    async submitOutboxEntry(householdId, entry, clock) {
+      const { data, error } = await requireClient().rpc(...toLedgerCall(householdId, entry, clock));
+      if (error) throw toLedgerError(error);
+      return (data as { state: LedgerEntryState } | null)?.state ?? "counted";
     },
 
-    async upsertRoutine(routine) {
-      const c = requireClient();
-      const { data, error } = await c
-        .from("routines")
-        .upsert(routineToRow(routine), { onConflict: "household_id,id" })
-        .select("*")
-        .single();
-      if (error) throw new Error(error.message);
-      return rowToRoutine(data as RoutineRow);
+    async resolveHeldEntry(householdId, entryId, accept) {
+      const { error } = await requireClient().rpc("resolve_entry", {
+        p_household_id: householdId,
+        p_entry_id: entryId,
+        p_accept: accept
+      });
+      if (error) throw toLedgerError(error);
+    },
+
+    async upsertChild(child, options) {
+      await saveRow("children", childToRow(child), childDetailsToRow(child), options?.isNew ?? false);
+    },
+
+    async upsertRoutine(routine, options) {
+      await saveRow(
+        "routines",
+        routineToRow(routine),
+        routineDetailsToRow(routine),
+        options?.isNew ?? false
+      );
     },
 
     async upsertCustomIcon(icon) {

@@ -37,7 +37,7 @@ vi.mock("../../../data/routineStore", async (importOriginal) => {
         serverClockOffsetMillis: 0,
         serverClockCalibrated: false,
         recordRoutineCompletion: vi.fn(),
-        adjustChildStars: vi.fn(),
+        setRunExcused: vi.fn(),
         updateRoutine: vi.fn(),
         deleteRoutine: vi.fn(),
         updateParentSettings: vi.fn(),
