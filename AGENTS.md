@@ -12,7 +12,7 @@ There is no status file. Feature specs, git history, and GitHub hold the project
 3. **Record work in the pull request**: put what changed, test results, deploy steps, and open checks in the PR description, and close related issues with `Closes #N`. Do not create a separate status or checkpoint file. `docs/archive/STATUS.md` is the retired Phase 1 log: do not update it.
 4. **Default Branch (`main`)**: Phase 1 PWA + Supabase MVP has cut over to **`main`** (deployed to `https://rootines.wiz0floyd.do` via `pwa-ci.yml`). Branch every new feature or fix slice from `main` and merge back into `main`.
 5. **Android POC (`app/`) is frozen**: use it only as a behavioral and visual reference. Do not modify it unless explicitly requested.
-6. **Skills hold steps, not context**: files in `.claude/skills/` contain only repeatable steps to do the work. Project facts, state, and rules belong in this file or in `docs/reference/`.
+6. **Skills hold steps, not context**: files in `.agents/skills/` contain only repeatable steps to do the work. `.claude/skills` is a symlink to that folder, so every agent reads the same files. On Windows, enable Developer Mode and set `git config core.symlinks true` before checkout, or the link is a plain text file. Project facts, state, and rules belong in this file or in `docs/reference/`.
 7. **Reference notes, read when relevant**: [`docs/reference/local-dev.md`](docs/reference/local-dev.md) before building or testing; [`docs/reference/sync-and-ui-gotchas.md`](docs/reference/sync-and-ui-gotchas.md) before changing sync, stars, or theme surfaces.
 
 ---
@@ -97,7 +97,7 @@ Whenever adding or modifying fields on `Routine`, `RoutineSegment`, `ChildProfil
   2. Run `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` and ensure 100% pass.
   3. Commit the version bump on the target branch (keep `main` untouched when working on an `rc/*` branch unless explicitly asked to merge), push branch, create annotated tag `v<versionName>` (`git tag -a v21.0 -m "Rootines v21.0"`), and push the tag.
   4. Publish the GitHub Release named `Rootines v<versionName> (dev build)` with `rootines-v<versionName>-debug.apk` (copied from `app/build/outputs/apk/debug/app-debug.apk`) attached via `gh release create`.
-- Never commit local folders or secrets (`app/google-services.json`, `graphify-out/`, or anything under `.claude/` other than `.claude/skills/`).
+- Never commit local folders or secrets (`app/google-services.json`, `graphify-out/`, or anything under `.claude/` other than the `.claude/skills` link).
 
 ---
 
