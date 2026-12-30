@@ -289,12 +289,14 @@
   border: 2.5px solid var(--color-chip-border-selected);
   background-color: var(--color-card);
   background-image:
-    radial-gradient(circle at 88% 12%, var(--sketch-wash-top) 0%, transparent 55%),
+    var(--tree-wash),
+    var(--paper-tooth),
     repeating-linear-gradient(
       -32deg,
       transparent 0 14px,
       var(--sketch-hatch-accent) 14px 16px
     );
+  background-size: auto, var(--paper-tooth-size), auto;
   box-shadow: var(--paper-card-shadow);
   color: var(--color-ink);
   font: inherit;
@@ -311,7 +313,8 @@
 .home-tree-hero--christmas {
   border-color: var(--color-holly-red);
   background-image:
-    radial-gradient(circle at 88% 12%, var(--color-holly-wash) 0%, transparent 55%),
+    var(--tree-wash-christmas),
+    var(--paper-tooth),
     repeating-linear-gradient(
       -32deg,
       transparent 0 14px,
@@ -483,12 +486,14 @@
   border: 2.5px solid var(--swatch-border, var(--color-card-border));
   background-color: var(--swatch-surface, var(--color-paper-warm));
   background-image:
-    radial-gradient(circle at 12% 85%, var(--sketch-wash-bottom) 0%, transparent 55%),
+    var(--drawing-wash),
+    var(--paper-tooth),
     repeating-linear-gradient(
       -32deg,
       transparent 0 14px,
       var(--sketch-hatch) 14px 16px
     );
+  background-size: auto, var(--paper-tooth-size), auto;
   box-shadow: var(--paper-card-shadow);
   color: var(--color-ink);
   font: inherit;
@@ -633,12 +638,14 @@
   overflow: hidden;
   background-color: var(--routine-surface, var(--color-card));
   background-image:
-    radial-gradient(circle at 92% 14%, rgb(255 255 255 / 0.22) 0%, transparent 48%),
+    var(--card-sheen),
+    var(--paper-tooth),
     repeating-linear-gradient(
       -32deg,
       transparent 0 15px,
       var(--sketch-hatch) 15px 17px
     );
+  background-size: auto, var(--paper-tooth-size), auto;
   border: 2.5px solid var(--routine-border, var(--color-card-border));
   border-radius: var(--sketch-radius-card);
   box-shadow: var(--paper-card-shadow);
@@ -759,12 +766,17 @@
   min-width: 0;
 }
 
-.home-routine-title-row {
-  display: flex;
-  flex-wrap: wrap;
+/* On cards the title takes a full line and the star pill sits beside the step count (AC-DS13).
+   Scoped to cards: the active-routine banner reuses .home-routine-text as a column. */
+.home-routine-card .home-routine-text {
+  flex-flow: row wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.375rem;
+  align-content: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.home-routine-title-row {
+  display: contents;
 }
 
 .home-routine-star-pill {
@@ -783,6 +795,7 @@
 }
 
 .home-routine-title {
+  flex: 1 1 100%;
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.25rem;

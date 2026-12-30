@@ -538,12 +538,8 @@ select:focus-visible,
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  background: linear-gradient(
-    180deg,
-    var(--color-paper) 0%,
-    var(--color-paper-warm) 52%,
-    var(--color-paper) 100%
-  );
+  background-color: var(--color-paper);
+  background-image: var(--page-gradient);
 }
 
 .sketchbook-wash {
@@ -557,7 +553,7 @@ select:focus-visible,
   height: min(85vw, 34rem);
   top: -12%;
   right: -14%;
-  background: radial-gradient(circle, var(--sketch-wash-top) 0%, transparent 68%);
+  background-image: var(--page-wash-top);
 }
 
 .sketchbook-wash--bottom {
@@ -565,27 +561,15 @@ select:focus-visible,
   height: min(90vw, 36rem);
   bottom: -14%;
   left: -16%;
-  background: radial-gradient(circle, var(--sketch-wash-bottom) 0%, transparent 68%);
+  background-image: var(--page-wash-bottom);
 }
 
 .sketchbook-paper-grain {
   position: absolute;
   inset: 0;
-  background-image:
-    radial-gradient(var(--sketch-grain) 1px, transparent 1px),
-    radial-gradient(var(--sketch-grain) 0.85px, transparent 0.85px),
-    repeating-linear-gradient(
-      -28deg,
-      transparent 0 28px,
-      var(--sketch-hatch) 28px 29px
-    ),
-    repeating-linear-gradient(
-      64deg,
-      transparent 0 46px,
-      var(--sketch-hatch) 46px 47px
-    );
-  background-size: 38px 38px, 54px 54px, 100% 100%, 100% 100%;
-  background-position: 0 0, 17px 23px, 0 0, 0 0;
+  background-image: var(--page-grain);
+  background-size: var(--page-grain-size);
+  background-position: var(--page-grain-position);
 }
 
 .sketchbook-doodle {

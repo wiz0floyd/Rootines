@@ -41,6 +41,8 @@ Full details: [`docs/architecture/phase0-cross-platform-readiness.md`](architect
 
 ## Recent Checkpoints
 
+- **2026-12-30** — **Flat paper in the dark themes, compact Home** (`AC-DS9`..`AC-DS13`, [spec](features/storybook-drawn-style.md), [plan](plans/dark-paper-surfaces.md), mock-up approved): no dark-theme gradients, washes or card spotlight; one 256px paper tile, precached; star pill beside the step count and a one-line header at `360px`. Measured on the build: tone drift `0.14`–`0.41` L\*, muted text `5.31:1` or better on Home cards. Verified `tsc --noEmit`, `76/76` domain + `331/331` web Vitest, `99/99` Playwright + `axe-core`, production build. **Real phone check still open.**
+
 - **2026-12-29** — **Home shows only the selected child's routines** plus All Kids ones (`AC-P1HOME2`, [spec](features/pwa-core-experience.md)); reordering leaves hidden routines in place.
 
 - **2026-12-29** — **Star ledger lockout** (PR C of [plan](plans/star-ledger.md), `feat/star-ledger-lockout`, `AC-RL11`, `AC-RL21`, `AC-RL22`, [spec](features/run-log.md)): `20261230000001_star_ledger_lockout.sql` refuses direct changes to any progress field; new rows and name/settings edits still work. Rollback: `supabase/scripts/rollback_ledger_lockout.sql`. Verified all SQL suites and the rollback on PostgreSQL 16, `7/7` two-browser scenarios against a local stack with lockout on, `tsc --noEmit`, `76/76` domain + `321/321` web Vitest. **Applied to Cloud Supabase 2026-12-29**, without confirming every phone had updated: `children` and `routines` were identical before and after, and a direct counter write is refused. Real two-phone checks still open.

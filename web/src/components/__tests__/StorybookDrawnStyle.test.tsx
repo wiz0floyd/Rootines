@@ -215,3 +215,55 @@ describe("AC-DS1/AC-DS2/AC-DS5/AC-DS7: flat crayon CSS regression guards", () =>
     }
   });
 });
+
+describe("AC-DS9..DS12: paper surfaces come from theme tokens", () => {
+  const tokensCss = readCss("src/styles/tokens.css");
+  const sharedCss = readCss("src/components/shared.css");
+  const homeCss = readCss("src/features/home/home.css");
+  const darkBlock =
+    ruleBodies(tokensCss, /:root\[data-theme="bedtime-dark"\],\s*:root\[data-theme="christmas-dark"\]$/)[0] ?? "";
+
+  const LAYER_TOKENS = [
+    "--page-gradient",
+    "--page-wash-top",
+    "--page-wash-bottom",
+    "--card-sheen",
+    "--tree-wash",
+    "--tree-wash-christmas",
+    "--drawing-wash"
+  ];
+
+  it.each(LAYER_TOKENS)("%s is a gradient layer in the light themes and none in the dark themes", (token) => {
+    expect(tokensCss).toMatch(new RegExp(`${token}:\\s*(linear|radial)-gradient\\(`));
+    expect(darkBlock).toMatch(new RegExp(`${token}:\\s*none;`));
+  });
+
+  it("applies the paper texture tile only in the dark themes", () => {
+    expect(tokensCss).toMatch(/--paper-tooth:\s*none;/);
+    expect(darkBlock).toMatch(/--paper-tooth:\s*url\("\.\.\/assets\/textures\/paper-tooth\.webp"\);/);
+    expect(fs.existsSync(path.resolve(process.cwd(), "src/assets/textures/paper-tooth.webp"))).toBe(true);
+  });
+
+  it("removes the hard-coded white spotlight and hard-wired washes from the component styles", () => {
+    expect(homeCss).not.toMatch(/radial-gradient\([^;]*rgb\(255 255 255/);
+    expect(homeCss).not.toMatch(/var\(--sketch-wash-(top|bottom)\)/);
+    expect(homeCss).not.toMatch(/radial-gradient\([^;]*var\(--color-holly-wash\)/);
+    expect(sharedCss).not.toMatch(/var\(--sketch-wash-(top|bottom)\)/);
+    expect(homeCss).toMatch(/var\(--card-sheen\)/);
+    expect(sharedCss).toMatch(/var\(--page-gradient\)/);
+  });
+
+  it("layers the texture token on every card surface named by the spec", () => {
+    const surfaces: Array<[string, RegExp]> = [
+      [homeCss, /\.home-routine-card$/],
+      [homeCss, /\.home-tree-hero$/],
+      [homeCss, /\.home-tree-hero--christmas$/],
+      [homeCss, /\.home-drawing-card$/],
+      [tokensCss, /\.story-card$/],
+      [tokensCss, /\.install-card$/]
+    ];
+    for (const [css, selector] of surfaces) {
+      expect(ruleBodies(css, selector).join("\n"), String(selector)).toMatch(/var\(--paper-tooth\)/);
+    }
+  });
+});

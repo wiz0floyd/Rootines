@@ -14,6 +14,8 @@ Rootines looks like a child's sketchbook: the trees are watercolour and coloured
 - *As a child*, I want buttons to wiggle when I tap them, so that I know my tap worked and it feels fun.
 - *As a child*, I want the buttons and cards to look like they were drawn in my sketchbook, so that the app feels like my storybook rather than a grown-up computer program.
 - *As a parent*, I want each routine card to show at a glance whether it is short or long, so that I can pick the right routine without opening it.
+- *As a child*, I want the dark themes to feel like dark paper too, so that bedtime still looks like my sketchbook and not like a lit screen.
+- *As a parent with a small phone*, I want Home to use its space well, so that I see more of my routines without scrolling.
 - *As a parent who has turned on Reduce Motion*, I want tap feedback that doesn't move, so that the app stays comfortable to use.
 
 ## Behavior Guide
@@ -50,6 +52,14 @@ How many sheets peek out from under a routine card on Home depends on how many s
 
 The stack is decoration only. Screen readers already announce the step count in the card's "N steps · M min" line, so the sheets are hidden from assistive technology.
 
+### Paper in the dark themes
+
+*Bedtime Dark* and *Christmas Dark* are sheets of dark paper with one even tone and a fine cold-press tooth. There are no glowing corners, no bright band across the middle of the page, and no spotlight on a card, so small grey text stays easy to read wherever it sits. The paper texture is saved with the app, so it is there offline. Buttons stay flat and smooth, and the wobbly outlines, pencil hatching, paper stacks, doodles, and Christmas snowfall are unchanged. *Daylight* and *Christmas Daylight* backgrounds look as they did before.
+
+### Compact Home layout
+
+In every theme, a routine card shows its star count on the same line as its step count, under the routine name. On phones narrower than `375px`, the top bar draws its buttons a little closer together so the name and buttons stay on one line.
+
 ## Acceptance Criteria
 
 - **AC-DS1:** Given any theme, when Home, Routine Editor, Active Timer, Drawing Space, or Parents Corner is shown, then every visible `.primary-button`, `.secondary-button`, `.danger-button`, `.icon-button`, `.sketch-icon-button`, `.choice-pill`, and `.switch-row` has `box-shadow: none` and no gloss or shine gradient on its background.
@@ -60,3 +70,8 @@ The stack is decoration only. Screen readers already announce the step count in 
 - **AC-DS6:** Given a routine with `N` steps, when its Home card renders, then the card exposes `data-paper-stack` equal to `1` for `0–3` steps, `2` for `4–7` steps, and `3` for `>= 8` steps, and its computed `box-shadow` draws exactly that many paper sheets.
 - **AC-DS7:** Given any card surface (`.story-card`, `.home-tree-hero`, `.home-drawing-card`, `.home-routine-card`, `.modal-sheet`), when it renders, then its shadow is built only from paper-sheet layers (zero blur) and the pencil re-trace line. No translucent technical drop shadow remains.
 - **AC-DS8:** Given all 4 themes at `360×800`, `375×812`, and `360×800` with `200%` text, when every surface is audited, then there are zero `axe-core` WCAG 2.1 AA violations, every interactive target is still `>= 48×48px` with no overlap, and there is no horizontal overflow.
+- **AC-DS9:** Given a dark theme, when any screen is shown, then the backdrop is one flat paper colour plus texture, with no large gradient or corner wash.
+- **AC-DS10:** Given a dark theme, when Home is shown, then no card has a radial gradient, and tone drift (difference in CIE L\* between the lightest and darkest patch, contents hidden) is at most `2` on the page and on each Home card.
+- **AC-DS11:** Given a dark theme, when muted text sits anywhere on a Home card, then its contrast is at least `4.5:1` against the painted pixels.
+- **AC-DS12:** Given either light theme, when Home is shown, then backdrop and card backgrounds are unchanged.
+- **AC-DS13:** Given a `360px` screen at `100%` text, when Home is shown, then the header is one line, and the star pill shares a line with the step count on the default routines.
