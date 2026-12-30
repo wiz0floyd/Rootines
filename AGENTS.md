@@ -36,7 +36,7 @@ Before writing tests or production code for any feature:
 ## 2. UI/UX Architecture & Mandatory WCAG 2.1 AA Gate
 
 Before modifying any visual layout, component structure, or interaction flow in Rootines:
-- **Mock-Up & UI/UX Expert Review First (Mandatory Gate)**: Always create an interactive `360px` HTML visual mock-up artifact (using `generative_ui`, with theme and state toggles) and run a critical UI/UX & WCAG 2.1 AA expert review (checking `360px` fit, vertical density, touch targets, and `200%` text scaling) — then wait for explicit user approval **before** editing production UI code.
+- **Mock-Up & UI/UX Expert Review First (Mandatory Gate)**: Always create an interactive HTML visual mock-up artifact (with theme and state toggles) that fills the screen on phones and shows a `360px` frame on desktop and run a critical UI/UX & WCAG 2.1 AA expert review (checking `360px` fit, vertical density, touch targets, and `200%` text scaling) — then wait for explicit user approval **before** editing production UI code.
 - **Zero Default Clutter (Opt-In Accessibility Controls)**: Keep default surfaces calm and uncluttered (e.g., direct drag grips with built-in keyboard `ArrowUp`/`ArrowDown` reordering rather than always-on `↑`/`↓` button rows; gate explicit single-tap move buttons behind `ParentSettings.showReorderButtons`, default `false`).
 
 Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/accessibility-wcag-aa.md`):

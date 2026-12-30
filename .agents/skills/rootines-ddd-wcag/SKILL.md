@@ -13,7 +13,7 @@ Follow these steps in order. `AGENTS.md` holds the project facts and the rules e
 
 ## 1. Mock up and get approval (UI changes only)
 1. Find the relevant code and read the live source files.
-2. Build an interactive `360px`-wide HTML mock-up with toggles for all 4 themes, the relevant states, and `200%` text.
+2. Copy [`mockup-template.html`](mockup-template.html) to a scratch folder and fill in the parts marked `EDIT`. Keep its page shell: the mock-up fills the screen on phones and sits in a `360px` frame on desktop.
 3. Review the mock-up against every rule in `AGENTS.md` section 2, and fix what fails.
 4. Present the mock-up and a recommendation, then **wait for explicit user approval** before editing production UI code.
 
