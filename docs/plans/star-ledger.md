@@ -103,7 +103,7 @@ PR B is one release on purpose: once the app stops uploading counters, every sta
 3. Store: runs, excused stars, adjustments, redemption, import, restore.
 4. UI: alert card for held runs and `legacy` entries, Parent Gate, leave warning. An updated mock-up comes first and needs your approval.
 
-Each PR also updates `docs/features/run-log.md`, `docs/STATUS.md` and, for PR B, `README.md`.
+Each PR also updates `docs/features/run-log.md` and, for PR B, `README.md`.
 
 ## Acceptance criteria
 

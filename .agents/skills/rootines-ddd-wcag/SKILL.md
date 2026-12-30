@@ -40,11 +40,11 @@ For any visual layout, component, or interaction change:
    - `web/src/data/indexedDbVault.ts` & `NonDestructiveSyncMerger`
    - Forward-compatible SQL migration in `supabase/migrations/` + `supabase/tests/verify_sync_invariants.sql`
 
-## 4. Green Implementation, Verification & Status Checkpoint
+## 4. Green Implementation, Verification & Pull Request
 1. Implement minimal clean code to pass all ACs.
 2. Build `web/dist` **before** running Playwright E2E (Playwright serves `web/dist` via `vite preview`):
    ```bash
    pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e
    ```
    (And `pnpm test:db` whenever `supabase/` changes. On this Windows workstation, see `rootines-local-deploy` if `pnpm` or Node 25 `localStorage` hits sandbox issues.)
-3. Update `docs/STATUS.md` (keep `<= 100` lines) in the same commit with the verified checkpoint counts.
+3. Put the verified test counts and any open checks in the pull request description.
