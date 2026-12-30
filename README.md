@@ -55,6 +55,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Accessibility Standards (WCAG 2.1 AA)](docs/features/accessibility-wcag-aa.md)
 - [Storybook Drawn Style: Crayon Buttons & Paper-Stack Cards](docs/features/storybook-drawn-style.md) — flat hand-drawn crayon buttons with a playful tap wiggle (Reduce Motion safe) and paper-stack cards whose stack depth reflects routine length.
 - [Icons in Your Card Colors](docs/features/icon-card-colors.md) — built-in icons use the same one-color shapes as Android, tinted with the step, routine, or child color.
+- [App Version](docs/features/app-version.md) — the version in Parents Corner matches the published web release, with a build code between releases.
 - [Contributing & TDD Workflow](CONTRIBUTING.md)
 
 ---

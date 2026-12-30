@@ -1,0 +1,22 @@
+name: Refresh app version on web release
+
+# Publishing a web-v* release redeploys main, so the app shows the new version.
+# It deploys main, not the tag, so an older tagged commit cannot roll the app back.
+on:
+  release:
+    types: [published]
+
+permissions:
+  actions: write
+
+jobs:
+  redeploy:
+    name: Verify and deploy main with the new version
+    if: startsWith(github.event.release.tag_name, 'web-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start pwa-ci.yml on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pwa-ci.yml --repo "${GITHUB_REPOSITORY}" --ref main

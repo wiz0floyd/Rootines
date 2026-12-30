@@ -1,24 +1,15 @@
-import { execFileSync } from "node:child_process";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { APP_IDENTITY, THEME_TOKENS } from "@rootines/domain";
-import packageJson from "./package.json";
+import { readAppVersion } from "./buildVersion";
 import { SPIKE_S1_DENYLIST_REGEX, resolvePwaPaths } from "./pwaBasePath";
 
 const pwa = resolvePwaPaths(process.env.VITE_BASE_PATH);
 
-function readCommit(): string {
-  try {
-    return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
-  } catch {
-    return "unknown";
-  }
-}
-
 export default defineConfig({
   base: pwa.base,
-  define: { __APP_VERSION__: JSON.stringify(`${packageJson.version} (${readCommit()})`) },
+  define: { __APP_VERSION__: JSON.stringify(readAppVersion()) },
   plugins: [
     react(),
     VitePWA({
