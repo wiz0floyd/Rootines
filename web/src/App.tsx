@@ -407,15 +407,14 @@ function RootinesAppContent() {
         null,
         session,
         serverClockOffsetMillis,
-        Date.now(),
-        deviceId
+        Date.now()
       );
       setActiveTimerState(adopted);
       void vault.saveActiveTimerState(adopted);
       pushAppViewHistory("timer");
       setView("timer");
     },
-    [deviceId, serverClockOffsetMillis]
+    [serverClockOffsetMillis]
   );
 
   // Consume ?openTimer=<childId> from a tapped routine start alert (AC-RSA7)

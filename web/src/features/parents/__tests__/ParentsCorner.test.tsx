@@ -75,6 +75,9 @@ function createLocalMockAdapter(overrides: Partial<SupabaseAdapter> = {}): Supab
     deleteEntityWithTombstone: vi.fn(async () => {}),
     publishLiveSessionConflictAware: vi.fn(async (s) => ({ applied: true, serverSession: s })),
     clearLiveSession: vi.fn(async () => {}),
+    submitOutboxEntry: vi.fn(async () => "counted" as const),
+    resolveHeldEntry: vi.fn(async () => {}),
+    clearEntityTombstone: vi.fn(async () => {}),
     subscribeHouseholdRealtime: vi.fn(() => () => {}),
     runDiagnostics: vi.fn(async () => defaultReport),
     ...overrides

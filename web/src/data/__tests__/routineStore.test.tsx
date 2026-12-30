@@ -358,6 +358,7 @@ describe("routineStore", () => {
       subscribeHouseholdRealtime: vi.fn().mockReturnValue(() => {}),
       calibrateServerClockOffset: vi.fn().mockResolvedValue(0),
       deleteEntityWithTombstone: vi.fn().mockResolvedValue(undefined),
+      submitOutboxEntry: vi.fn().mockResolvedValue("held"),
       pullHouseholdSnapshot: vi.fn().mockResolvedValue({
         children: [
           {
@@ -435,8 +436,8 @@ describe("routineStore", () => {
         }
       ],
       tombstones: {},
-      pendingChildUpserts: new Set(),
-      pendingRoutineUpserts: new Set(),
+      pendingChildUpserts: new Set(["c_cloud"]),
+      pendingRoutineUpserts: new Set(["r_ahead"]),
       pendingIconUpserts: new Set(["icon_legacy"]),
       updatedAtMillis: Date.now()
     });
@@ -703,7 +704,8 @@ describe("routineStore", () => {
       expect(result.current.children.some((c) => c.name === "RemoteKid")).toBe(true)
     );
     expect(mockAdapter.upsertRoutine).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "default_bedtime_routine" })
+      expect.objectContaining({ id: "default_bedtime_routine" }),
+      { isNew: true }
     );
   });
 

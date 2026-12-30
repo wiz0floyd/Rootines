@@ -15,7 +15,9 @@ export const VAULT_KEYS = {
   ACTIVE_TIMER_STATE: "active_timer_state",
   PARENT_SETTINGS: "parent_settings",
   DEVICE_ID: "device_id",
-  INITIALIZED_FLAG: "initialized_flag"
+  INITIALIZED_FLAG: "initialized_flag",
+  /** Who was signed in, and to which household, so the app can open to it while offline. */
+  CLOUD_IDENTITY: "cloud_identity"
 } as const;
 
 export type VaultKey = (typeof VAULT_KEYS)[keyof typeof VAULT_KEYS] | string;
@@ -46,6 +48,7 @@ export interface SerializedCloudVaultSnapshot {
   pendingRoutineUpserts: string[];
   pendingIconUpserts: string[];
   updatedAtMillis: number;
+  ledger?: CloudVaultSnapshot["ledger"];
 }
 
 function serializeVaultSnapshot(snapshot: CloudVaultSnapshot): SerializedCloudVaultSnapshot {
@@ -58,7 +61,8 @@ function serializeVaultSnapshot(snapshot: CloudVaultSnapshot): SerializedCloudVa
     pendingChildUpserts: Array.from(snapshot.pendingChildUpserts),
     pendingRoutineUpserts: Array.from(snapshot.pendingRoutineUpserts),
     pendingIconUpserts: Array.from(snapshot.pendingIconUpserts),
-    updatedAtMillis: snapshot.updatedAtMillis
+    updatedAtMillis: snapshot.updatedAtMillis,
+    ...(snapshot.ledger ? { ledger: snapshot.ledger } : {})
   };
 }
 
@@ -92,7 +96,16 @@ function deserializeVaultSnapshot(raw: unknown): CloudVaultSnapshot | null {
     updatedAtMillis:
       typeof obj.updatedAtMillis === "number" && Number.isFinite(obj.updatedAtMillis)
         ? obj.updatedAtMillis
-        : 0
+        : 0,
+    ...(typeof obj.ledger === "object" && obj.ledger !== null
+      ? {
+          ledger: {
+            settledEntryIds: Array.from(
+              toStringSet((obj.ledger as Record<string, unknown>).settledEntryIds)
+            )
+          }
+        }
+      : {})
   };
 }
 
