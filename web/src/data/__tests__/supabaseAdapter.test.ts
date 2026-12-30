@@ -363,6 +363,8 @@ describe("supabaseAdapter", () => {
           data: {
             start_reminders_enabled: false,
             routine_start_alerts_enabled: true,
+            show_current_step_enabled: true,
+            step_overtime_enabled: false,
             timezone: "America/New_York",
             default_reminder_lead_minutes: 10
           },
@@ -380,6 +382,8 @@ describe("supabaseAdapter", () => {
     expect(await adapter.getPushSubscription?.("dev-1")).toEqual({
       startRemindersEnabled: false,
       routineStartAlertsEnabled: true,
+      showCurrentStepEnabled: true,
+      stepOvertimeEnabled: false,
       timezone: "America/New_York",
       defaultReminderLeadMinutes: 10
     });
@@ -395,16 +399,22 @@ describe("supabaseAdapter", () => {
       timezone: "UTC",
       startRemindersEnabled: false,
       routineStartAlertsEnabled: true,
+      showCurrentStepEnabled: false,
+      stepOvertimeEnabled: true,
       defaultReminderLeadMinutes: 5
     });
     expect(upsert.mock.calls[0]![0]).toMatchObject({
       start_reminders_enabled: false,
-      routine_start_alerts_enabled: true
+      routine_start_alerts_enabled: true,
+      show_current_step_enabled: false,
+      step_overtime_enabled: true
     });
 
     await adapter.updatePushSubscriptionPreferences?.("dev-1", { routineStartAlertsEnabled: false });
     expect(update.mock.calls[0]![0]).toMatchObject({ routine_start_alerts_enabled: false });
     expect(update.mock.calls[0]![0]).not.toHaveProperty("start_reminders_enabled");
+    await adapter.updatePushSubscriptionPreferences?.("dev-1", { showCurrentStepEnabled: true, stepOvertimeEnabled: false });
+    expect(update.mock.calls[1]![0]).toMatchObject({ show_current_step_enabled: true, step_overtime_enabled: false });
   });
 
   it("calibrates server clock offset using server_now_epoch_millis RPC", async () => {

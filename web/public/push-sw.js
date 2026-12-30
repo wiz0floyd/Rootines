@@ -1,6 +1,7 @@
 /* Rootines notifications — Service Worker push, message, and click handlers */
 
-// One at a time, so a clear that follows a show always finds the notification it must remove.
+// One at a time: a clear that follows a show must find it, and Chromium drops a notification
+// that is still being shown when getNotifications() runs.
 let notificationQueue = Promise.resolve();
 
 function enqueue(work) {
@@ -126,7 +127,7 @@ self.addEventListener("push", (event) => {
     return;
   }
 
-  event.waitUntil(self.registration.showNotification(payload.title, options));
+  event.waitUntil(enqueue(() => self.registration.showNotification(payload.title, options)));
 });
 
 self.addEventListener("notificationclick", (event) => {
