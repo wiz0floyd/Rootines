@@ -72,7 +72,6 @@ One Sonnet subagent, one branch, one pull request:
 1. Update the specs (`storybook-drawn-style.md`, and `AC-P1UX1` in `pwa-core-experience.md`) and commit them.
 2. Write failing Vitest and Playwright tests for AC-DS9 to AC-DS13, and confirm they fail for the right reason.
 3. Implement Part A, then Part B.
-4. Update `docs/STATUS.md` in the same pull request.
 
 ## Verification
 

@@ -4,13 +4,15 @@ This repository follows **Documentation-Driven Development**, **WCAG 2.1 Level A
 
 ---
 
-## 0. Session Bootstrap & Project Tracker (Read First, Update Last)
+## 0. Session Bootstrap & Project State (Read First)
 
-To prevent sessions from re-discovering project state from scratch:
-1. **At the start of every session**, read [`docs/STATUS.md`](docs/STATUS.md) first (and when `gh` is available, check open GitHub Issues / active Milestone / recent Discussions via `gh issue list --state open`) before exploring source files.
-2. **Keep `docs/STATUS.md` compact (`<= 100` lines)**: it is the live executive snapshot (active phase, branches, locked decisions, open issue pointers, and recent checkpoints). Deeper backlog, bug reports, and feature ideas live in **GitHub Issues**, **Milestones**, and **Discussions**.
-3. **At the end of every milestone, spike, or PR**, update `docs/STATUS.md` in the same commit (and reference/close related GitHub issues with `Closes #N`) so repo state and tracker state stay in lockstep.
+There is no status file. Feature specs, git history, and GitHub hold the project state:
+1. **At the start of every session**, before exploring source files, run `git log --oneline -15 origin/main` and, when `gh` is available, `gh pr list --state merged --limit 10`, `gh issue list --state open`, and `gh release list --limit 5`. Then read the spec in `docs/features/` for the area you will change.
+2. **Where things live**: feature behavior in `docs/features/`, locked decisions in [`docs/architecture/`](docs/architecture/phase0-cross-platform-readiness.md), implementation plans in `docs/plans/`, and backlog, bug reports, and ideas in **GitHub Issues**, **Milestones**, and **Discussions**.
+3. **Record work in the pull request**: put what changed, test results, deploy steps, and open checks in the PR description, and close related issues with `Closes #N`. Do not create a separate status or checkpoint file. `docs/archive/STATUS.md` is the retired Phase 1 log: do not update it.
 4. **Default Branch (`main`)**: Phase 1 PWA + Supabase MVP has cut over to **`main`** (deployed to `https://rootines.wiz0floyd.do` via `pwa-ci.yml`). Branch every new feature or fix slice from `main` and merge back into `main`.
+5. **Android POC (`app/`) is frozen**: use it only as a behavioral and visual reference. Do not modify it unless explicitly requested.
+6. **Skills hold steps, not context**: files in `.agents/skills/` contain only repeatable steps to do the work. Project facts, state, and rules belong in this file.
 
 ---
 
@@ -37,7 +39,7 @@ Before modifying any visual layout, component structure, or interaction flow in 
 - **Zero Default Clutter (Opt-In Accessibility Controls)**: Keep default surfaces calm and uncluttered (e.g., direct drag grips with built-in keyboard `ArrowUp`/`ArrowDown` reordering rather than always-on `↑`/`↓` button rows; gate explicit single-tap move buttons behind `ParentSettings.showReorderButtons`, default `false`).
 
 Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/accessibility-wcag-aa.md`):
-- **Minimize taps & crowding**: Avoid unnecessary intermediate sheets/modals, avoid redundant controls for the same action, and verify horizontal fit on compact `360px`/`360dp`-wide phones (prefer wrapping grids / `FlowRow` over cramming narrow buttons into one row; use progressive disclosure for secondary options).
+- **Minimize taps & crowding**: Avoid unnecessary intermediate sheets/modals, avoid redundant controls for the same action, and verify horizontal fit on compact `360px`/`360dp`-wide phones (prefer wrapping grids / `FlowRow` over cramming narrow buttons into one row, and never put more than four `48px` controls in one row; use progressive disclosure for secondary options).
 - **Contrast (WCAG 1.4.3 & 1.4.11)**: Use centralized accessible theme tokens (`@rootines/domain` themes/CSS custom properties in the PWA; `AccessibleContrast.rememberUiColors()` in the Android POC). Normal text must achieve `>= 4.5:1` and large text / icons / interactive borders must achieve `>= 3.0:1` across **all 4 themes** (*Daylight*, *Bedtime Dark*, *Christmas Daylight*, *Christmas Dark*). Never use dark-mode `PencilBox.*.stroke` for text or low-contrast outlines for interactive control boundaries.
 - **Touch targets (WCAG 2.5.8)**: All interactive controls must be `>= 48px × 48px` (`48dp × 48dp`) with zero sibling overlap.
 - **Screen reader semantics (WCAG 1.3.1, 2.5.3 & 4.1.2)**: Use full-row toggle switches (`role="switch"` + `aria-checked`), full descriptive accessible names (`aria-label`) on icon-only buttons and abbreviated labels (e.g., `"Monday"` for `"Mon"`), and semantic headings (`h1`–`h3`). Never override visible text on a text-bearing button with a mismatched `aria-label` (SC 2.5.3 `label-content-name-mismatch`) — append a `.visually-hidden` span inside the button for extra screen-reader context instead.
@@ -59,7 +61,7 @@ Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline fo
        ```bash
        pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e && pnpm test:db
        ```
-       `pnpm test:e2e` is needed only when the change modifies the UI. CI applies the same rule to pull requests (path list in `.github/workflows/pwa-ci.yml`).
+       Playwright tests the built `web/dist` through `vite preview`, so build before every `pnpm test:e2e` run. `pnpm test:e2e` is needed only when the change modifies the UI. CI applies the same rule to pull requests (path list in `.github/workflows/pwa-ci.yml`).
    - **Frozen Android POC (`app/`, behavioral reference only)**:
      - JVM Compose / Robolectric UI & WCAG tests (`app/src/test/`) + real Android Emulator instrumented UI tests (`app/src/androidTest/` on `Pixel 6` and compact `360dp` `Small Phone`).
      - Reset `AppTapDebouncer.reset()` in Robolectric tests and use `RootinesTestStateRule` + `performTestClick()` in instrumented tests; wrap API 36 minor-release calls in `try { ... } catch (_: Throwable)`.
