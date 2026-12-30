@@ -33,6 +33,7 @@ export function StarCheck() {
   const waiting = heldEntries.length + outboxNotices.length;
   const nameOf = (childId: string) => children.find((c) => c.id === childId)?.name ?? "Your child";
   const lastChild = children.find((c) => c.id === lastChildId);
+  const isSaving = [...heldEntries, ...outboxNotices].some((e) => e.id === busyId);
 
   // The tapped button disappears with its item, so move focus to what changed
   const previousWaiting = useRef(waiting);
@@ -45,10 +46,11 @@ export function StarCheck() {
     if (busyId) return;
     setBusyId(id);
     setError(null);
+    setLastChildId(childId);
     try {
       await save();
-      setLastChildId(childId);
     } catch {
+      setLastChildId(null);
       setError("Couldn’t save your choice. Check your connection and try again.");
     } finally {
       setBusyId(null);
@@ -136,7 +138,9 @@ export function StarCheck() {
               </span>
             </div>
           ) : lastChildId ? (
-            <p className="card-copy">Saved. {waiting} left to check.</p>
+            <p className="card-copy">
+              {isSaving ? "Saving…" : `Saved. ${waiting} left to check.`}
+            </p>
           ) : null}
         </div>
 

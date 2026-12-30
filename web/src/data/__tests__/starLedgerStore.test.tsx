@@ -40,6 +40,7 @@ class FakeServer {
   online = true;
   loseNextResponse = false;
   refuse: string | null = null;
+  failRoutineUploads = false;
 
   get stars() {
     return this.children.find((c) => c.id === "c1")!.onTimeCompletions;
@@ -80,6 +81,7 @@ class FakeServer {
         else {
           this.change(entry.childId, -entry.seenOnTime, -entry.seenTotal, {
             treeNumber: entry.treeNumber + 1,
+            ...(entry.keepIncentive ? {} : { treeIncentiveTitle: "" }),
             treeGroveHistory: [entry.groveEntry, ...(child.treeGroveHistory ?? [])]
           });
         }
@@ -124,10 +126,15 @@ class FakeServer {
       upsertChild: net((child: ChildProfile, options?: { isNew: boolean }) => {
         if (options?.isNew) this.children = [...this.children, child];
         else {
-          this.children = this.children.map((c) => (c.id === child.id ? { ...c, name: child.name } : c));
+          this.children = this.children.map((c) =>
+            c.id === child.id
+              ? { ...c, name: child.name, treeIncentiveTitle: child.treeIncentiveTitle }
+              : c
+          );
         }
       }),
       upsertRoutine: net((routine: Routine, options?: { isNew: boolean }) => {
+        if (this.failRoutineUploads) throw new Error("Busy");
         if (options?.isNew) this.routines = [...this.routines, routine];
         else {
           this.routines = this.routines.map((r) =>
@@ -220,6 +227,7 @@ describe("star ledger on the phone", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "storage");
   });
 
   it("AC-RL1 & AC-RL17: a finish shows at once, counts once, and never shows twice", async () => {
@@ -533,6 +541,134 @@ describe("star ledger on the phone", () => {
     expect(app.maya()).toMatchObject({ name: "Maya B", onTimeCompletions: 3 });
     expect(app.store().routines[0]).toMatchObject({ title: "Renamed", onTimeCompletions: 0 });
     expect(server.sent).toEqual([]);
+  });
+
+  /** A signed-out phone's own data, as it is before the first sign-in. */
+  async function signedOutPhone(edit: (app: OpenPhone) => Promise<void>): Promise<Phone> {
+    const phone = newPhone();
+    const app = open(phone, { ...server.adapter(), getSession: vi.fn(async () => null) } as never);
+    await waitFor(() => expect(app.store().isReady).toBe(true));
+    await act(async () => edit(app));
+    app.unmount();
+    return reopened(phone);
+  }
+
+  it("settles after the first sign-in when an untouched default routine was edited", async () => {
+    const phone = await signedOutPhone(async (app) => {
+      await app.store().updateRoutine({ ...app.store().routines[0]!, title: "Edited" });
+    });
+    const app = await openSynced(phone);
+    expect(app.store().syncStatus.pendingWriteCount).toBe(0);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const pulls = app.adapter.pullHouseholdSnapshot.mock.calls.length;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(app.adapter.pullHouseholdSnapshot.mock.calls.length).toBe(pulls);
+    await act(async () => app.store().leaveHousehold());
+    expect(app.store().household).toBeNull();
+  });
+
+  it("never puts signed-out data into the household when sign-in finishes first", async () => {
+    const phone = await signedOutPhone(async (app) => {
+      await app.store().createChild({ name: "Signed-out child" });
+    });
+    await phone.vault.saveScopedVaultSnapshot(SCOPE, {
+      householdId: hh.id, children: server.children, routines: server.routines, customIcons: [],
+      tombstones: {}, pendingChildUpserts: new Set(), pendingRoutineUpserts: new Set(),
+      pendingIconUpserts: new Set(), updatedAtMillis: 1, ledger: { settledEntryIds: [] }
+    });
+    let answerPrompt!: (granted: boolean) => void;
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: { persist: () => new Promise((resolve) => (answerPrompt = resolve)) }
+    });
+    const adapter = {
+      ...server.adapter(),
+      onAuthStateChange: vi.fn((cb: (u: typeof user) => void) => {
+        setTimeout(() => cb(user), 0);
+        return () => {};
+      })
+    };
+    const app = open(phone, adapter as never);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    await act(async () => answerPrompt(false));
+    await waitFor(() => expect(app.store().syncStatus.state).toBe("synced"));
+    expect(app.store().children.map((c) => c.name)).toEqual(["Maya"]);
+    expect(server.children.map((c) => c.name)).toEqual(["Maya"]);
+  });
+
+  it("keeps a finish waiting until its new routine has reached the server", async () => {
+    const app = await openSynced();
+    server.failRoutineUploads = true;
+    let id = "";
+    await act(async () => {
+      id = (await app.store().createRoutine({ ...server.routines[0]!, id: undefined, title: "New" })).id;
+      await app.store().recordRoutineCompletion(id, true, "c1");
+    });
+    await sync(app);
+    expect(server.sent).toEqual([]);
+    expect(app.maya().onTimeCompletions).toBe(1);
+    server.failRoutineUploads = false;
+    await sync(app);
+    expect(server.routines.map((r) => r.id)).toContain(id);
+    expect(server.sent).toMatchObject([{ kind: "run", routineId: id }]);
+  });
+
+  it("AC-RL7: joining another household warns about unsent stars and keeps them", async () => {
+    const other = { ...hh, id: "hh_2", name: "Other" };
+    const adapter = { ...server.adapter(), joinHouseholdByCode: vi.fn(async () => other) };
+    const app = await openSynced(newPhone(), adapter as never);
+    vi.mocked(adapter.submitOutboxEntry).mockRejectedValue(new Error("Busy"));
+    await finish(app, "run_a");
+    let error: unknown;
+    await act(async () => {
+      error = await app.store().joinHouseholdByCode("ABC234").catch((e) => e);
+    });
+    expect(error).toBeInstanceOf(UnsentChangesError);
+    expect(adapter.joinHouseholdByCode).not.toHaveBeenCalled();
+    expect(app.maya().onTimeCompletions).toBe(1);
+    await act(async () => {
+      await app.store().joinHouseholdByCode("ABC234", undefined, { leaveUnsent: true });
+    });
+    expect(app.store().household?.id).toBe("hh_2");
+    expect(await app.phone.outbox.list(SCOPE)).toHaveLength(1);
+  });
+
+  it("does not bring a claimed reward back when the child also had an unsent edit", async () => {
+    server.change("c1", 5, 5, { treeIncentiveTitle: "Ice cream" });
+    const app = await openSynced();
+    server.online = false;
+    await act(async () => {
+      await app.store().updateChild({ ...app.maya(), name: "Maya B" });
+      await app.store().redeemTreeIncentive("c1");
+    });
+    server.online = true;
+    const submit = vi.mocked(app.adapter.submitOutboxEntry);
+    submit.mockImplementationOnce(async (_hh, entry) => {
+      const state = server.submit(entry);
+      // Another edit lands while the claim is on its way
+      await app.store().updateRoutine({ ...app.store().routines[0]!, title: "Edited meanwhile" });
+      return state;
+    });
+    await sync(app);
+    await sync(app);
+    expect(server.children[0]).toMatchObject({ name: "Maya B", treeIncentiveTitle: "" });
+    expect(app.maya().treeIncentiveTitle).toBe("");
+  });
+
+  it("does not replace the default child on import when it has an unsent star", async () => {
+    server.children = [{ ...createDefaultChild(hh.id), treeNumber: 1 }];
+    const kiddo = server.children[0]!.id;
+    const app = await openSynced();
+    server.online = false;
+    await act(async () => {
+      await app.store().recordRoutineCompletion("r1", true, kiddo);
+      await app.store().importBackupJson(
+        RoutineBackupCodec.encode(server.routines, [], [
+          { ...createDefaultChild(hh.id), id: "44444444-4444-4444-8444-444444444444", name: "Zoe" }
+        ])
+      );
+    });
+    expect(app.store().children.find((c) => c.id === kiddo)?.onTimeCompletions).toBe(1);
   });
 
   it("AC-RL19: the vault stays at version 1 with plain server counters an older app can read", async () => {

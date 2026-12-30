@@ -60,6 +60,19 @@ describe("Outbox (AC-RL13)", () => {
     ]);
   });
 
+  it("keeps the order when an earlier entry could not be saved at first", async () => {
+    const outbox = new Outbox(dbName);
+    const blocked = vi.spyOn(indexedDB, "open").mockImplementation(() => {
+      throw new Error("storage full");
+    });
+    expect(await outbox.add("hh", run("first"))).toBe(false);
+    blocked.mockRestore();
+    expect(await outbox.add("hh", run("second"))).toBe(true);
+    expect((await outbox.list("hh")).map((e) => e.id)).toEqual(["run:first", "run:second"]);
+    // Both are now safe on disk
+    expect(await new Outbox(dbName).list("hh")).toHaveLength(2);
+  });
+
   it("reports when the browser cannot save, but still offers the entry for sending", async () => {
     vi.spyOn(indexedDB, "open").mockImplementation(() => {
       throw new Error("storage blocked");

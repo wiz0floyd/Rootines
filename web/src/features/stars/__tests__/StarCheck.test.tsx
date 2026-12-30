@@ -134,6 +134,24 @@ describe("StarCheck (AC-RL5, AC-RL6, AC-RL10, AC-RL13)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("moves focus to the status message after each decision, not only the last", async () => {
+    const { actor, rerender } = setup({ heldEntries: [held(), held({ id: "run:b:1", runId: "b" })] });
+    let finishSync!: () => void;
+    store.current.resolveHeldEntry = vi.fn(async () => {
+      store.current = { ...store.current, heldEntries: [held({ id: "run:b:1", runId: "b" })] };
+      rerender(<StarCheck />);
+      await new Promise<void>((resolve) => (finishSync = resolve));
+    });
+    rerender(<StarCheck />);
+    const sheet = await openSheet(actor);
+    await actor.click(within(sheet).getAllByRole("button", { name: /^Count it/ })[0]!);
+    const status = within(sheet).getByRole("status");
+    expect(status).toHaveTextContent("Saved. 1 left to check.");
+    expect(status).toHaveFocus();
+    finishSync();
+    await waitFor(() => expect(within(sheet).getByRole("button", { name: /^Count it/ })).toBeEnabled());
+  });
+
   it("asks for the Parent Gate first when it is on", async () => {
     const { actor } = setup({ heldEntries: [held()], parentSettings: { requireParentGate: true } });
     await actor.click(screen.getByRole("button", { name: "Check stars" }));

@@ -15,7 +15,7 @@ Every star change is written once to the household's star ledger, and the server
 - **One run, one star:** Finishing a run on two phones, watching it on a second phone, or retrying after a bad connection counts once.
 - **Offline:** A change made offline shows right away on that phone, waits there, and is sent when the app is opened or reconnects. Two different runs finished on two offline phones both count.
 - **Joining:** A phone that joins or reinstalls reads the current stars and anything waiting for a decision.
-- **Leaving:** Sent changes stay with the household. Signing out keeps unsent changes for next time. Leaving a household sends them first and warns if it cannot.
+- **Leaving:** Sent changes stay with the household. Signing out keeps unsent changes for next time. Leaving a household, or switching to another, sends them first and warns if it cannot. After switching anyway, they stay on that phone until it returns to the old household.
 - **Clashes:** A run is held, and earns nothing yet, when the same child already has a counted run of the same routine whose time overlaps it, when the same run was already counted with a different result, or when its clock time makes no sense.
 - **Stars found on one phone:** After updating or first signing in, stars that existed only on that phone are listed for a parent to accept.
 - **Failing loud:** Held items show one card on Home of every family phone, under the child names. **Check stars**, behind the Parent Gate if it is on, lists each item with what happened, which phone it came from, and two choices such as **Count it** or **Discard**. The first decision wins and the card clears everywhere. Deciding needs a connection; without one, the item stays and the app says so.

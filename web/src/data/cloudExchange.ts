@@ -3,6 +3,7 @@ import {
   CloudDeleteEntry,
   NonDestructiveSyncMerger,
   StarLedger,
+  type ChildProfile,
   type CloudDeleteEntityType,
   type CloudVaultSnapshot,
   type OutboxEntry,
@@ -93,14 +94,34 @@ export async function exchangeWithCloud(
   }
 
   let remote = await pull();
+  const firstRemote = remote;
 
-  const start: CloudVaultSnapshot = { ...local, householdId, tombstones };
-  if (options.seedingFromLocal && remote.children.length > 0) {
-    start.children = local.children.filter((c) => !BackupMergePlanner.isUntouchedDefaultChild(c));
-  }
-  if (options.seedingFromLocal && remote.routines.length > 0) {
-    start.routines = local.routines.filter((r) => !isUntouchedSeededRoutine(r));
-  }
+  // Starter items nobody used do not belong in a household that already has its own
+  const hasUnsentStars = new Set(
+    (await outbox.list(scope)).flatMap((e) => ("routineId" in e ? [e.childId, e.routineId] : [e.childId]))
+  );
+  const withoutPlaceholders = (vault: CloudVaultSnapshot): CloudVaultSnapshot => {
+    if (!options.seedingFromLocal) return vault;
+    const children = vault.children.filter(
+      (c) =>
+        firstRemote.children.length === 0 ||
+        hasUnsentStars.has(c.id) ||
+        !BackupMergePlanner.isUntouchedDefaultChild(c)
+    );
+    const routines = vault.routines.filter(
+      (r) =>
+        firstRemote.routines.length === 0 ||
+        hasUnsentStars.has(r.id) ||
+        !isUntouchedSeededRoutine(r)
+    );
+    // The merge drops an unused starter child too, unless it is marked for upload
+    const pendingChildUpserts = new Set([
+      ...vault.pendingChildUpserts,
+      ...children.filter((c) => hasUnsentStars.has(c.id)).map((c) => c.id)
+    ]);
+    return { ...vault, children, routines, pendingChildUpserts };
+  };
+  const start = withoutPlaceholders({ ...local, householdId, tombstones });
 
   // 2. Stars an older app version (or signed-out use) left only on this phone go to a parent
   if (!local.ledger) {
@@ -190,10 +211,14 @@ export async function exchangeWithCloud(
 
   // 4. Star changes
   const settledEntryIds: string[] = [];
+  const claimedChildIds = new Set<string>();
   let sentAny = false;
   for (const entry of await options.readUnsent()) {
-    // The child itself is not on the server yet; keep its stars waiting here
-    if (entry.state !== "pending" || children.failed.has(entry.childId)) continue;
+    if (entry.state !== "pending") continue;
+    // Its child or routine is not on the server yet. A routine added after its own run would start
+    // from a balance that cancels the run, so the star waits here.
+    if (children.failed.has(entry.childId)) continue;
+    if ("routineId" in entry && routines.failed.has(entry.routineId)) continue;
     sentAny = true;
     try {
       const state = await adapter.submitOutboxEntry(householdId, entry, options.clock);
@@ -201,6 +226,7 @@ export async function exchangeWithCloud(
         await outbox.update(scope, { ...entry, state: "discarded" });
       } else {
         settledEntryIds.push(entry.id);
+        if (entry.kind === "redeem" && !entry.keepIncentive) claimedChildIds.add(entry.childId);
       }
     } catch (err) {
       if (!(err instanceof LedgerRefusedError)) throw err;
@@ -226,23 +252,52 @@ export async function exchangeWithCloud(
           }
         }
       }
+      const base = unchanged ? start : withoutPlaceholders(latest);
+      const rewardOf = (list: readonly ChildProfile[], id: string) =>
+        list.find((c) => c.id === id)?.treeIncentiveTitle;
       const { mergedVault } = NonDestructiveSyncMerger.merge(
-        { ...(unchanged ? start : latest), tombstones: nextTombstones },
+        {
+          ...base,
+          tombstones: nextTombstones,
+          // The claim cleared its reward on the server. Only a reward set since then replaces that.
+          children: base.children.map((c) =>
+            claimedChildIds.has(c.id) && c.treeIncentiveTitle === rewardOf(local.children, c.id)
+              ? { ...c, treeIncentiveTitle: rewardOf(remote.children, c.id) }
+              : c
+          )
+        },
         remote,
         householdId
       );
-      // An item edited again meanwhile stays pending and goes out with the next sync
+      // An item edited again meanwhile stays pending and goes out with the next sync. An ID whose
+      // item is gone has nothing to send, and would otherwise keep the phone syncing forever.
       const stillPending = (
         pending: Set<string>,
-        { saved, failed }: { saved: Set<string>; failed: Set<string> }
-      ) =>
-        new Set([...[...pending].filter((id) => !unchanged || !saved.has(id)), ...failed]);
+        { saved, failed }: { saved: Set<string>; failed: Set<string> },
+        items: readonly { id: string }[]
+      ) => {
+        const existing = new Set(items.map((i) => i.id));
+        const waiting = [...pending].filter((id) => !unchanged || !saved.has(id));
+        return new Set([...waiting, ...failed].filter((id) => existing.has(id)));
+      };
       return {
         ...mergedVault,
         householdId,
-        pendingChildUpserts: stillPending(mergedVault.pendingChildUpserts, children),
-        pendingRoutineUpserts: stillPending(mergedVault.pendingRoutineUpserts, routines),
-        pendingIconUpserts: stillPending(mergedVault.pendingIconUpserts, icons),
+        pendingChildUpserts: stillPending(
+          mergedVault.pendingChildUpserts,
+          children,
+          mergedVault.children
+        ),
+        pendingRoutineUpserts: stillPending(
+          mergedVault.pendingRoutineUpserts,
+          routines,
+          mergedVault.routines
+        ),
+        pendingIconUpserts: stillPending(
+          mergedVault.pendingIconUpserts,
+          icons,
+          mergedVault.customIcons
+        ),
         ledger: {
           settledEntryIds: [
             ...settledEntryIds,

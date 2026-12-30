@@ -187,8 +187,16 @@ export interface RoutineStoreContextValue {
   signInWithMagicLink(email: string): Promise<void>;
   signInWithOAuth(provider: SocialAuthProvider): Promise<void>;
   signOut(): Promise<void>;
-  createHousehold(name: string): Promise<Household>;
-  joinHouseholdByCode(joinCode: string, displayName?: string): Promise<Household>;
+  /**
+   * Both send unsent changes first and throw `UnsentChangesError` if they cannot. With
+   * `leaveUnsent`, those changes stay on this phone until it returns to the old household.
+   */
+  createHousehold(name: string, options?: { leaveUnsent?: boolean }): Promise<Household>;
+  joinHouseholdByCode(
+    joinCode: string,
+    displayName?: string,
+    options?: { leaveUnsent?: boolean }
+  ): Promise<Household>;
   regenerateJoinCode(): Promise<string>;
   /** Sends unsent changes first. Throws `UnsentChangesError` if it cannot, unless told to discard. */
   leaveHousehold(options?: { discardUnsent?: boolean }): Promise<void>;
@@ -726,39 +734,44 @@ export function RoutineStoreProvider({
     let cancelled = false;
 
     async function hydrate() {
-      const [initialized, storedSnapshot, storedSettings, resolvedDeviceId, persisted] =
-        await Promise.all([
+      // May wait on a browser prompt, so nothing else waits for it
+      void requestPersistentStorage().then((storagePersisted) => {
+        if (!cancelled) setSyncStatus((prev) => ({ ...prev, storagePersisted }));
+      });
+
+      // First in line: a sign-in that is already under way switches households only after this
+      await inScopeOrder(async () => {
+        const [initialized, storedSnapshot, storedSettings, resolvedDeviceId] = await Promise.all([
           vaultInstance.isInitialized(),
           vaultInstance.loadScopedVaultSnapshot("local"),
           vaultInstance.loadParentSettings(),
-          vaultInstance.getOrCreateDeviceId(),
-          requestPersistentStorage()
+          vaultInstance.getOrCreateDeviceId()
         ]);
 
-      let activeSnapshot: CloudVaultSnapshot;
-      if (!initialized && (!storedSnapshot || storedSnapshot.routines.length === 0)) {
-        activeSnapshot = createSeededSnapshot();
-        await vaultInstance.saveScopedVaultSnapshot("local", activeSnapshot);
-        await vaultInstance.markInitialized();
-      } else {
-        activeSnapshot = storedSnapshot ?? createEmptySnapshot(LOCAL_HOUSEHOLD_ID);
-        if (!initialized) {
+        let activeSnapshot: CloudVaultSnapshot;
+        if (!initialized && (!storedSnapshot || storedSnapshot.routines.length === 0)) {
+          activeSnapshot = createSeededSnapshot();
+          await vaultInstance.saveScopedVaultSnapshot("local", activeSnapshot);
           await vaultInstance.markInitialized();
+        } else {
+          activeSnapshot = storedSnapshot ?? createEmptySnapshot(LOCAL_HOUSEHOLD_ID);
+          if (!initialized) {
+            await vaultInstance.markInitialized();
+          }
         }
-      }
 
+        if (cancelled) return;
+
+        settingsRef.current = storedSettings;
+        setParentSettings(storedSettings);
+        setDeviceId(resolvedDeviceId);
+        setSyncStatus((prev) => ({ ...prev, isCloudConfigured: adapter.isConfigured }));
+        if (activeScopeRef.current === "local") {
+          keepLocalState(activeSnapshot, []);
+          showLocalState();
+        }
+      });
       if (cancelled) return;
-
-      settingsRef.current = storedSettings;
-      setParentSettings(storedSettings);
-      setDeviceId(resolvedDeviceId);
-      setSyncStatus((prev) => ({
-        ...prev,
-        isCloudConfigured: adapter.isConfigured,
-        storagePersisted: persisted
-      }));
-      keepLocalState(activeSnapshot, []);
-      showLocalState();
 
       // Open straight into the last household. A phone that starts offline then keeps showing it,
       // and new stars wait in that household's outbox instead of the signed-out one.
@@ -816,6 +829,7 @@ export function RoutineStoreProvider({
   }, [
     activateCloudScope,
     adapter,
+    inScopeOrder,
     keepLocalState,
     resetToLocalScope,
     showLocalState,
@@ -1289,7 +1303,7 @@ export function RoutineStoreProvider({
       if (scope !== "local") {
         if (vaultRef.current.ledger?.settledEntryIds.includes(id)) return null;
         const saved = await outboxInstance.add(scope, entry);
-        if (!saved) setUnsentChangesAtRisk(true);
+        setUnsentChangesAtRisk(!saved);
         await refreshOutbox(scope);
         return entry;
       }
@@ -1842,9 +1856,11 @@ export function RoutineStoreProvider({
         householdRef.current?.id ?? current.householdId ?? LOCAL_HOUSEHOLD_ID;
       const targetUserId = authUserRef.current?.id ?? LOCAL_USER_ID;
 
+      // With unsent stars included, so a child who only has those is not taken for a placeholder
+      const shownChildren = readShown().children;
       const preserveExistingIds = {
         children: new Set(
-          current.children
+          shownChildren
             .filter((c) => !BackupMergePlanner.isUntouchedDefaultChild(c))
             .map((c) => c.id)
         ),
@@ -1860,7 +1876,7 @@ export function RoutineStoreProvider({
         preserveExistingIds
       });
 
-      const childPlan = BackupMergePlanner.planChildMerge(current.children, decoded.bundle);
+      const childPlan = BackupMergePlanner.planChildMerge(shownChildren, decoded.bundle);
       const nextPendingChildren = new Set(current.pendingChildUpserts);
       const nextTombstones = { ...current.tombstones };
       for (const removedId of childPlan.childIdsToDelete) {
@@ -1931,7 +1947,7 @@ export function RoutineStoreProvider({
         remappedIdsCount
       };
     },
-    [commitVaultSnapshot, scheduleCloudSync, updateParentSettings]
+    [commitVaultSnapshot, readShown, scheduleCloudSync, updateParentSettings]
   );
 
   const exportCustomIconsJson = useCallback((): string => {
@@ -2098,45 +2114,49 @@ export function RoutineStoreProvider({
     }));
   }, [adapter, resetToLocalScope]);
 
-  /** Sends all it can before leaving or switching. Returns how many changes are still unsent. */
-  const sendEverything = useCallback(async (): Promise<number> => {
-    if (!householdRef.current) return 0;
+  /** Sends all it can before leaving or switching. Throws if anything is still unsent. */
+  const requireEverythingSent = useCallback(async (): Promise<void> => {
+    if (!householdRef.current) return;
     let unsent = 0;
     // A sync already under way may have started before the latest change, so allow a few rounds
     for (let round = 0; round < 3; round++) {
       await syncNow();
       unsent = countPendingWrites(vaultRef.current, outboxRef.current);
-      if (unsent === 0) break;
+      if (unsent === 0) return;
     }
-    return unsent;
+    throw new UnsentChangesError(unsent);
   }, [syncNow]);
 
   const createHousehold = useCallback(
-    async (name: string): Promise<Household> => {
+    async (name: string, options?: { leaveUnsent?: boolean }): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to create a family household.");
+      if (!options?.leaveUnsent) await requireEverythingSent();
       explicitlyLeftHouseholdRef.current = false;
-      await sendEverything();
       const hh = await adapter.createHousehold(user, name);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [activateCloudScope, adapter, sendEverything, syncNow]
+    [activateCloudScope, adapter, requireEverythingSent, syncNow]
   );
 
   const joinHouseholdByCode = useCallback(
-    async (joinCode: string, displayName?: string): Promise<Household> => {
+    async (
+      joinCode: string,
+      displayName?: string,
+      options?: { leaveUnsent?: boolean }
+    ): Promise<Household> => {
       const user = authUserRef.current;
       if (!user) throw new Error("Sign in first to join a family household.");
+      if (!options?.leaveUnsent) await requireEverythingSent();
       explicitlyLeftHouseholdRef.current = false;
-      await sendEverything();
       const hh = await adapter.joinHouseholdByCode(user, joinCode, displayName);
       await activateCloudScope(user, hh, { allowSeedFromLocal: false });
       await syncNow();
       return hh;
     },
-    [activateCloudScope, adapter, sendEverything, syncNow]
+    [activateCloudScope, adapter, requireEverythingSent, syncNow]
   );
 
   const regenerateJoinCode = useCallback(async (): Promise<string> => {
@@ -2154,17 +2174,14 @@ export function RoutineStoreProvider({
       const hh = householdRef.current;
       if (!hh) return;
       const scope = activeScopeRef.current;
-      if (!options?.discardUnsent) {
-        const unsent = await sendEverything();
-        if (unsent > 0) throw new UnsentChangesError(unsent);
-      }
+      if (!options?.discardUnsent) await requireEverythingSent();
       explicitlyLeftHouseholdRef.current = true;
       await adapter.leaveHousehold(hh.id);
       await outboxInstance.clear(scope);
       await resetToLocalScope();
       setSyncStatus((prev) => ({ ...prev, state: "local", lastError: null }));
     },
-    [adapter, outboxInstance, resetToLocalScope, sendEverything]
+    [adapter, outboxInstance, requireEverythingSent, resetToLocalScope]
   );
 
   const deleteAccountAndCloudData = useCallback(async (): Promise<void> => {

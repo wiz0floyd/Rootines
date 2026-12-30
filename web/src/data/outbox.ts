@@ -77,21 +77,35 @@ export class Outbox {
     return IDBKeyRange.bound([scope, 0], [scope, Number.MAX_SAFE_INTEGER]);
   }
 
-  /** Adds an entry unless its ID is already there. Resolves false if the browser cannot save it. */
+  /**
+   * Adds an entry unless its ID is already there, along with any earlier ones that could not be
+   * saved, so the order holds. Resolves false if the browser still cannot save them.
+   */
   async add(scope: string, entry: OutboxEntry): Promise<boolean> {
+    const memory = this.unsaved.get(scope) ?? [];
+    const unsaved = memory.some((e) => e.id === entry.id) ? memory : [...memory, entry];
+    this.unsaved.set(scope, unsaved);
     try {
       await this.transact("readwrite", async (store) => {
-        if (await requestResult(store.get([scope, entry.id]))) return;
         const last = await requestResult(
           store.index(BY_ORDER).openCursor(this.scopeRange(scope), "prev")
         );
-        const seq = ((last?.value as OutboxRecord | undefined)?.seq ?? 0) + 1;
-        await requestResult(store.put({ scope, id: entry.id, seq, entry } satisfies OutboxRecord));
+        let seq = (last?.value as OutboxRecord | undefined)?.seq ?? 0;
+        for (const item of unsaved) {
+          if (await requestResult(store.get([scope, item.id]))) continue;
+          seq += 1;
+          await requestResult(
+            store.put({ scope, id: item.id, seq, entry: item } satisfies OutboxRecord)
+          );
+        }
       });
+      const saved = new Set(unsaved.map((e) => e.id));
+      this.unsaved.set(
+        scope,
+        (this.unsaved.get(scope) ?? []).filter((e) => !saved.has(e.id))
+      );
       return true;
     } catch {
-      const memory = this.unsaved.get(scope) ?? [];
-      if (!memory.some((e) => e.id === entry.id)) this.unsaved.set(scope, [...memory, entry]);
       return false;
     }
   }
@@ -103,7 +117,9 @@ export class Outbox {
       const records = (await this.transact("readonly", (store) =>
         requestResult(store.index(BY_ORDER).getAll(this.scopeRange(scope)))
       )) as OutboxRecord[];
-      return [...records.map((r) => r.entry), ...memory];
+      // An entry is in both places only while it is being saved
+      const stored = new Set(records.map((r) => r.id));
+      return [...records.map((r) => r.entry), ...memory.filter((e) => !stored.has(e.id))];
     } catch {
       return [...memory];
     }
