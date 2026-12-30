@@ -64,7 +64,7 @@ It shows the time the step ends, not a ticking countdown. There are no Done or P
 - **Works offline:** **Show Current Step** needs no connection or account. When you are signed in and someone changes the same run on another device, the notification keeps up.
 - **Your own devices count as other devices:** start on your phone, and your tablet can follow. The start is silent there, because you already know about it. When another family member starts, you get the normal [start alert](routine-start-alerts.md) with sound.
 - **The device that made a change** gets no update about it.
-- **Overtime alerts** reach devices that are running or following the routine. They come once per step, normally within 5 seconds of the step's end time. Steps that ended more than 5 minutes ago stay quiet.
+- **Overtime alerts** reach devices that are running or following the routine. They come once each time a step runs out of time, normally within 5 seconds. If you add time or go back to a step and it runs over again, you get another alert. Pausing during overtime does not repeat it. Steps that ended more than 5 minutes ago stay quiet.
 - **On iPhone and iPad:** Rootines must be added to the Home Screen. When following another device, you see the start and finish but not every step. **Show Current Step** there shows the step as you left it, even if another device moves on.
 - **Privacy:** the child's name, step, and routine may be visible on a lock screen.
 
@@ -83,7 +83,7 @@ It shows the time the step ends, not a ticking countdown. There are no Done or P
 - **AC-RRN9 (Newest state wins):** Given several quick changes, or an update that arrives late, then the device ends on the newest step and never returns to an older one.
 - **AC-RRN10 (One start message):** Given **Follow Other Devices** is on, when a routine starts on another device, then exactly one start message arrives: with sound if another family member started it, silent if the same account did.
 - **AC-RRN11 (End state):** Given a followed run finishes or is ended early, then the notification says so.
-- **AC-RRN12 (Overtime once):** Given **Step Overtime** is on and a running step passes its end time, then each device that has changed or follows this run is alerted at most once for that step, with the alert sent within 5 seconds of the end time, and never when it ended more than 5 minutes ago.
+- **AC-RRN12 (Overtime once):** Given **Step Overtime** is on and a running step passes its end time, then each device that has changed or follows this run is alerted once, within 5 seconds of the end time; it is alerted again only after the step has had time left again, and never when it ended more than 5 minutes ago.
 - **AC-RRN13 (iPhone and iPad):** Given a followed run on an iPhone or iPad, then only its start and end are sent.
 - **AC-RRN14 (Never blocks a routine):** Given queueing or delivery fails, then the routine still saves and syncs normally.
 - **AC-RRN15 (Server-only queue):** Given any signed-in user, then they cannot read or claim the update or overtime queues.

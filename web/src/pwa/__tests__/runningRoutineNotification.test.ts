@@ -215,6 +215,14 @@ describe("Service worker (AC-RRN2, AC-RRN3, AC-RRN9)", () => {
     expect(sw.titles()).toEqual(["two"]);
   });
 
+  it("replaces a step notification that was left showing with an audible overtime alert (AC-RRN12)", async () => {
+    const sw = loadWorker();
+    await sw.message(show("Brush Teeth until 7:42 PM", 100));
+    await sw.push({ ...step("Brush Teeth is taking extra time", 200), silent: false });
+    expect(sw.titles()).toEqual(["Brush Teeth is taking extra time"]);
+    expect(sw.notes()[0]).toMatchObject({ silent: false, renotify: true });
+  });
+
   it("ignores an update older than the one showing", async () => {
     const sw = loadWorker();
     await sw.push(step("newer", 20));
