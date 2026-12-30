@@ -132,10 +132,8 @@ BEGIN
   SELECT * INTO c FROM public.children WHERE household_id = 'hh_ledger' AND id = 'kid_b';
   ASSERT c.on_time_completions = 2 AND c.tree_number = 2 AND jsonb_array_length(c.tree_grove_history) = 1, 'RL6 accepted legacy adds';
 
-  -- AC-RL18: an old app writing counters directly moves the opening balance
-  UPDATE public.children SET on_time_completions = on_time_completions + 1, total_completions = total_completions + 1,
-         opening_total = 999, opening_on_time = 999
-   WHERE household_id = 'hh_ledger' AND id = 'kid_b';
+  -- AC-RL18: each counter equals its opening balance plus counted entries
+  PERFORM public.adjust_stars('hh_ledger', 'adj_3', 'kid_b', 1, 1, NULL);
   PERFORM public.record_run('hh_ledger', 'run_5', 'kid_b', 'rt_1', true, t0 + interval '3 hour', t0 + interval '190 min', true);
   SELECT * INTO c FROM public.children WHERE household_id = 'hh_ledger' AND id = 'kid_b';
   ASSERT c.on_time_completions = 4 AND c.total_completions = 4, 'RL18 direct write and ledger both count';

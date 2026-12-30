@@ -55,13 +55,8 @@ BEGIN
   END;
   ASSERT v_failed, 'Stale star decrease at same progress_revision MUST be rejected';
 
-  -- 7. Parent manual adjustment (Parents Corner) SUCCEEDS when progress_revision strictly increases
-  UPDATE public.children
-  SET on_time_completions = 4,
-      total_completions = 6,
-      progress_revision = 1,
-      star_adjustment_history = '["-1 fix mistake"]'::jsonb
-  WHERE household_id = 'hh_family_1' AND id = 'child_1';
+  -- 7. Parent manual adjustment (Parents Corner) SUCCEEDS through the ledger
+  PERFORM public.adjust_stars('hh_family_1', 'adj_s7', 'child_1', -1, 0, '-1 fix mistake');
 
   -- 8. Explicit tombstone guard: bare DELETE without delete_register MUST fail
   v_failed := false;
@@ -612,10 +607,9 @@ BEGIN
 
   UPDATE public.children
   SET tree_incentive_title = 'Ice cream trip',
-      tree_incentive_target_stars = 20,
-      on_time_completions = 20,
-      total_completions = 20
+      tree_incentive_target_stars = 20
   WHERE household_id = 'hh_family_1' AND id = 'child_tree';
+  PERFORM public.adjust_stars('hh_family_1', 'adj_s16', 'child_tree', 20, 20, NULL);
 
   v_failed := false;
   BEGIN
@@ -627,13 +621,8 @@ BEGIN
   END;
   ASSERT v_failed, 'tree_incentive_target_stars = 0 MUST be rejected';
 
-  UPDATE public.children
-  SET on_time_completions = 0,
-      total_completions = 0,
-      progress_revision = progress_revision + 1,
-      tree_incentive_title = '',
-      tree_grove_history = '["grv_test1|1735000000000|20|20|starlight_tree|Ice cream trip"]'::jsonb
-  WHERE household_id = 'hh_family_1' AND id = 'child_tree';
+  PERFORM public.redeem_tree('hh_family_1', 'claim_s16', 'child_tree', 1, 20, 20,
+    'grv_test1|1735000000000|20|20|starlight_tree|Ice cream trip', false);
 
   SELECT count(*) INTO v_count
   FROM public.children
@@ -642,7 +631,7 @@ BEGIN
     AND on_time_completions = 0
     AND total_completions = 0
     AND jsonb_array_length(tree_grove_history) = 1;
-  ASSERT v_count = 1, 'Tree incentive restart with incremented progress_revision MUST persist grove entry and 0 stars';
+  ASSERT v_count = 1, 'Tree claim MUST persist grove entry and 0 stars';
 
   -- 17. Account deletion: Owner (Parent A) deletes account in multi-member household -> ownership transfers to Parent B & Parent A push_subscriptions deleted!
   PERFORM set_config('request.jwt.claim.sub', parent_a::text, true);
