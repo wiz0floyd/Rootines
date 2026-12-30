@@ -13,7 +13,7 @@ Follow this exact sequence for every new feature or UI modification in Rootines 
 
 ## 1. Interactive Mock-Up & UI/UX Expert Review (Before Editing UI Code)
 For any visual layout, component, or interaction change:
-1. Inspect live PWA source files directly (skip `graphify-out/`), and check the frozen Android POC (`app/src/main/java/`) only as a behavioral/visual reference when matching parity.
+1. Locate the relevant code (`graphify query` if `graphify-out/` exists), then inspect the live PWA source files, and check the frozen Android POC (`app/src/main/java/`) only as a behavioral/visual reference when matching parity.
 2. Build an interactive `360px`-wide HTML mock-up artifact (via `generative_ui`) with live theme toggles (all 4 themes) and state toggles (e.g., opt-in `showReorderButtons`, flexible steps, `200%` text scale).
 3. Run a critical **UI/UX & WCAG 2.1 AA Expert Review** (use a dedicated `research` subagent for non-trivial redesigns) checking:
    - **Remove extra taps & clutter**: Direct actions over hidden accordions/mode toggles; gate secondary accessibility controls behind opt-in settings (`ParentSettings.showReorderButtons`, default `false`).
