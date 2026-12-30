@@ -12,7 +12,7 @@ This document specifies the **Phase 1 Scaffolding** foundation — workspace arc
 
 - *As a parent or caregiver on iPhone, iPad, Android, or Desktop, I want to install Rootines directly from `https://rootines.wiz0floyd.do` and open it offline with full storybook theming, so that our family's routines work identically across every device.*
 - *As a parent or child using Rootines in bright daylight, dim bedtime lighting, large system font sizes (`200%`), or with a screen reader, I want every theme and control in the web app to meet WCAG 2.1 Level AA standards from day one.*
-- *As an engineer maintaining Rootines, I want a clean monorepo separating pure domain logic (`@rootines/domain`), the installable PWA (`@rootines/web`), and versioned Supabase SQL migrations (`supabase/`), protected by automated Vitest, Playwright + `axe-core`, and PostgreSQL 16 invariant tests in CI.*
+- *As an engineer maintaining Rootines, I want a clean monorepo separating pure domain logic (`@rootines/domain`), the installable PWA (`@rootines/web`), and versioned Supabase SQL migrations (`supabase/`), protected by automated Vitest, Playwright + `axe-core`, and PostgreSQL 17 invariant tests in CI.*
 
 ---
 
@@ -34,7 +34,7 @@ This document specifies the **Phase 1 Scaffolding** foundation — workspace arc
 ### 3. Automated Quality Gates (Local & CI)
 - **Domain & Component Unit Tests (Vitest):** Strict WCAG contrast ratio verification across all 4 themes, `ScheduleDays`, `SketchStrokeCodec`, `TreeGrowthEngine`, and accessible PWA shell interaction tests.
 - **Browser Accessibility & Layout E2E (Playwright + `@axe-core/playwright`):** Automated audits on `360×800` (compact phone), `375×812` (iPhone), and `360×800` at `200%` text scaling across all 4 themes verifying zero WCAG 2.1 AA violations, `>= 48px` interactive targets, and zero horizontal overflow.
-- **Database Sync & RLS Invariants (PostgreSQL 16):** Executes `supabase/migrations/*.sql` + `supabase/tests/verify_sync_invariants.sql` verifying all 11 RLS, monotonic star/watermark, explicit tombstone, and account-deletion guarantees.
+- **Database Sync & RLS Invariants (PostgreSQL 17):** Executes `supabase/migrations/*.sql` + `supabase/tests/verify_sync_invariants.sql` verifying all 11 RLS, monotonic star/watermark, explicit tombstone, and account-deletion guarantees.
 
 ---
 
@@ -46,4 +46,4 @@ This document specifies the **Phase 1 Scaffolding** foundation — workspace arc
 - **AC-P1S4 (Accessible PWA Shell & Theme Switching):** Given the `@rootines/web` shell rendered on desktop and compact `360px` viewports, users can switch between all 4 themes using accessible controls with non-color cues (checkmark/label/border), full-row `role="switch"` toggles announce state properly, and every interactive element measures at least `48px × 48px` with zero sibling overlap.
 - **AC-P1S5 (200% Font Scaling & Zero `axe-core` Violations):** Given Playwright rendering `@rootines/web` across all 4 themes at `360×800`, `375×812`, and `360×800` with `200%` root font scaling, `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) reports zero violations and `document.documentElement.scrollWidth <= window.innerWidth`.
 - **AC-P1S6 (Offline-Capable Production Build):** Given `pnpm build`, Vite produces a production bundle in `web/dist/` containing `manifest.webmanifest` and a Workbox Service Worker (`sw.js`) precaching app shell assets.
-- **AC-P1S7 (Supabase Migration & 11/11 SQL Invariants):** Given a clean PostgreSQL 16 database, applying `supabase/migrations/20261224000001_rootines_initial_schema.sql` and executing `supabase/tests/verify_sync_invariants.sql` passes all 11 RLS, monotonic progress/watermark, explicit delete tombstone, and account deletion invariants.
+- **AC-P1S7 (Supabase Migration & 11/11 SQL Invariants):** Given a clean PostgreSQL 17 database, applying `supabase/migrations/20261224000001_rootines_initial_schema.sql` and executing `supabase/tests/verify_sync_invariants.sql` passes all 11 RLS, monotonic progress/watermark, explicit delete tombstone, and account deletion invariants.

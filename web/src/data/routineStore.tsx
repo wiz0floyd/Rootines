@@ -398,6 +398,7 @@ export function RoutineStoreProvider({
   const runningSyncRef = useRef<Promise<void> | null>(null);
   const rerunSyncRef = useRef(false);
   const scopeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const settingsQueueRef = useRef<Promise<void>>(Promise.resolve());
   const outboxRef = useRef<OutboxEntry[]>([]);
   const confirmingRunsRef = useRef<Set<Promise<void>>>(new Set());
 
@@ -672,6 +673,16 @@ export function RoutineStoreProvider({
     return next;
   }, []);
 
+  /**
+   * Settings load and change one at a time. A tap made while the app is still opening waits for the
+   * saved settings, so neither overwrites the other.
+   */
+  const inSettingsOrder = useCallback((change: () => Promise<void>): Promise<void> => {
+    const next = settingsQueueRef.current.catch(() => {}).then(change);
+    settingsQueueRef.current = next;
+    return next;
+  }, []);
+
   /** Switches everything that belongs to a household in one step, once its data is loaded. */
   const enterScope = useCallback(
     (
@@ -754,13 +765,21 @@ export function RoutineStoreProvider({
         if (!cancelled) setSyncStatus((prev) => ({ ...prev, storagePersisted }));
       });
 
+      // Queued before anyone can tap, so every settings change builds on what was saved
+      const settingsLoaded = inSettingsOrder(async () => {
+        const storedSettings = await vaultInstance.loadParentSettings();
+        if (cancelled) return;
+        settingsRef.current = storedSettings;
+        setParentSettings(storedSettings);
+      });
+
       // First in line: a sign-in that is already under way switches households only after this
       await inScopeOrder(async () => {
-        const [initialized, storedSnapshot, storedSettings, resolvedDeviceId] = await Promise.all([
+        const [initialized, storedSnapshot, resolvedDeviceId] = await Promise.all([
           vaultInstance.isInitialized(),
           vaultInstance.loadScopedVaultSnapshot("local"),
-          vaultInstance.loadParentSettings(),
-          vaultInstance.getOrCreateDeviceId()
+          vaultInstance.getOrCreateDeviceId(),
+          settingsLoaded
         ]);
 
         let activeSnapshot: CloudVaultSnapshot;
@@ -777,8 +796,6 @@ export function RoutineStoreProvider({
 
         if (cancelled) return;
 
-        settingsRef.current = storedSettings;
-        setParentSettings(storedSettings);
         setDeviceId(resolvedDeviceId);
         setSyncStatus((prev) => ({ ...prev, isCloudConfigured: adapter.isConfigured }));
         if (activeScopeRef.current === "local") {
@@ -845,6 +862,7 @@ export function RoutineStoreProvider({
     activateCloudScope,
     adapter,
     inScopeOrder,
+    inSettingsOrder,
     keepLocalState,
     resetToLocalScope,
     showLocalState,
@@ -1139,13 +1157,15 @@ export function RoutineStoreProvider({
 
   const updateParentSettings = useCallback(
     async (patch: Partial<ParentSettings>) => {
-      const next: ParentSettings = {
-        ...settingsRef.current,
-        ...patch
-      };
-      await vaultInstance.saveParentSettings(next);
-      settingsRef.current = next;
-      setParentSettings(next);
+      await inSettingsOrder(async () => {
+        const next: ParentSettings = {
+          ...settingsRef.current,
+          ...patch
+        };
+        await vaultInstance.saveParentSettings(next);
+        settingsRef.current = next;
+        setParentSettings(next);
+      });
 
       if (
         patch.defaultReminderLeadMinutes !== undefined &&
@@ -1156,14 +1176,14 @@ export function RoutineStoreProvider({
         void adapter
           .updatePushSubscriptionPreferences?.(deviceId, {
             timezone: detectDeviceTimezone(),
-            defaultReminderLeadMinutes: next.defaultReminderLeadMinutes
+            defaultReminderLeadMinutes: settingsRef.current.defaultReminderLeadMinutes
           })
           .catch(() => {
             // Best-effort preference sync; refreshed again on next app open
           });
       }
     },
-    [adapter, authUser, deviceId, household, vaultInstance]
+    [adapter, authUser, deviceId, household, inSettingsOrder, vaultInstance]
   );
 
   const createChild = useCallback(

@@ -12,7 +12,8 @@ There is no status file. Feature specs, git history, and GitHub hold the project
 3. **Record work in the pull request**: put what changed, test results, deploy steps, and open checks in the PR description, and close related issues with `Closes #N`. Do not create a separate status or checkpoint file. `docs/archive/STATUS.md` is the retired Phase 1 log: do not update it.
 4. **Default Branch (`main`)**: Phase 1 PWA + Supabase MVP has cut over to **`main`** (deployed to `https://rootines.wiz0floyd.do` via `pwa-ci.yml`). Branch every new feature or fix slice from `main` and merge back into `main`.
 5. **Android POC (`app/`) is frozen**: use it only as a behavioral and visual reference. Do not modify it unless explicitly requested.
-6. **Skills hold steps, not context**: files in `.agents/skills/` contain only repeatable steps to do the work. Project facts, state, and rules belong in this file.
+6. **Skills hold steps, not context**: files in `.agents/skills/` contain only repeatable steps to do the work. `.claude/skills` is a symlink to that folder, so every agent reads the same files. On Windows, enable Developer Mode and set `git config core.symlinks true` before checkout, or the link is a plain text file. Project facts, state, and rules belong in this file or in `docs/reference/`.
+7. **Reference notes, read when relevant**: [`docs/reference/local-dev.md`](docs/reference/local-dev.md) before building or testing; [`docs/reference/sync-and-ui-gotchas.md`](docs/reference/sync-and-ui-gotchas.md) before changing sync, stars, or theme surfaces.
 
 ---
 
@@ -35,7 +36,7 @@ Before writing tests or production code for any feature:
 ## 2. UI/UX Architecture & Mandatory WCAG 2.1 AA Gate
 
 Before modifying any visual layout, component structure, or interaction flow in Rootines:
-- **Mock-Up & UI/UX Expert Review First (Mandatory Gate)**: Always create an interactive `360px` HTML visual mock-up artifact (using `generative_ui`, with theme and state toggles) and run a critical UI/UX & WCAG 2.1 AA expert review (checking `360px` fit, vertical density, touch targets, and `200%` text scaling) — then wait for explicit user approval **before** editing production UI code.
+- **Mock-Up & UI/UX Expert Review First (Mandatory Gate)**: Always create an interactive HTML visual mock-up artifact (with theme and state toggles) that fills the screen on phones and shows a `360px` frame on desktop and run a critical UI/UX & WCAG 2.1 AA expert review (checking `360px` fit, vertical density, touch targets, and `200%` text scaling) — then wait for explicit user approval **before** editing production UI code.
 - **Zero Default Clutter (Opt-In Accessibility Controls)**: Keep default surfaces calm and uncluttered (e.g., direct drag grips with built-in keyboard `ArrowUp`/`ArrowDown` reordering rather than always-on `↑`/`↓` button rows; gate explicit single-tap move buttons behind `ParentSettings.showReorderButtons`, default `false`).
 
 Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/accessibility-wcag-aa.md`):
@@ -56,7 +57,7 @@ Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline fo
    - **Phase 1 PWA + Supabase (`packages/domain`, `web/`, `supabase/`)**:
      - **Unit, Component & Regression tests (Vitest + Testing Library)** in `packages/domain/` and `web/` covering domain logic, edge cases, bug-fix regressions, 4-theme WCAG contrast ratios, and accessible interactions.
      - **Real Browser E2E & WCAG 2.1 AA audits (Playwright + `@axe-core/playwright`)** in `web/e2e/` verifying real rendering, `>= 48px` touch targets, keyboard/screen-reader semantics, `360×800` & `375×812` layouts, and `200%` text scaling across all 4 themes with zero `axe-core` violations.
-     - **Database Sync & RLS Invariants (PostgreSQL 16)** in `supabase/tests/verify_sync_invariants.sql` whenever schema, RLS, triggers, or RPCs change.
+     - **Database Sync & RLS Invariants (PostgreSQL 17)** in `supabase/tests/verify_sync_invariants.sql` whenever schema, RLS, triggers, or RPCs change.
      - Run the full PWA verification suite before finishing:
        ```bash
        pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e && pnpm test:db
@@ -96,4 +97,13 @@ Whenever adding or modifying fields on `Routine`, `RoutineSegment`, `ChildProfil
   2. Run `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` and ensure 100% pass.
   3. Commit the version bump on the target branch (keep `main` untouched when working on an `rc/*` branch unless explicitly asked to merge), push branch, create annotated tag `v<versionName>` (`git tag -a v21.0 -m "Rootines v21.0"`), and push the tag.
   4. Publish the GitHub Release named `Rootines v<versionName> (dev build)` with `rootines-v<versionName>-debug.apk` (copied from `app/build/outputs/apk/debug/app-debug.apk`) attached via `gh release create`.
-- Never commit untracked local folders/secrets (`.claude/`, `app/google-services.json`, `graphify-out/`).
+- Never commit local folders or secrets (`app/google-services.json`, `graphify-out/`, or anything under `.claude/` other than the `.claude/skills` link).
+
+---
+
+## 6. PWA Deployment & Web Releases
+
+- **Merging to `main` deploys only the web app** to GitHub Pages. Pushes that change only `docs/` or `*.md` files skip CI and the deploy.
+- **Database migrations and Edge Functions are not deployed by CI.** Apply them to Cloud by hand, and do it before merging whenever the new client writes new columns or calls new functions. Steps: the `rootines-ship-cloud` skill.
+- **Cloud project**: Supabase ref `mcsxeoslouxcrhlksogt`, PostgreSQL 17. Cloud migration versions are apply timestamps, so match them to repo files by name.
+- **Web releases** are tagged `web-v<semver>`, with no APK. The tag is the only source of the version shown in Parents Corner (`package.json` versions are not used), and publishing the release redeploys `main` through `web-release.yml`. Steps: the `rootines-release` skill. Section 5 covers the frozen Android releases only.

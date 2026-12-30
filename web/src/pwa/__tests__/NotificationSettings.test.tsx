@@ -24,6 +24,7 @@ async function setVisibility(state: "hidden" | "visible") {
 
 describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", () => {
   beforeEach(async () => {
+    vi.restoreAllMocks();
     worker.postMessage.mockClear();
     stubNotifications("granted");
     Object.defineProperty(navigator, "serviceWorker", {
@@ -101,6 +102,31 @@ describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", 
     worker.postMessage.mockClear();
     await setVisibility("visible");
     expect(sentTypes()).toEqual(["ROOTINES_CLEAR_STEP"]);
+  });
+
+  it("keeps a switch tapped while saved settings are still loading (AC-SSR9)", async () => {
+    let finishLoading!: () => void;
+    const loading = new Promise<void>((resolve) => (finishLoading = resolve));
+    const load = vault.loadParentSettings.bind(vault);
+    vi.spyOn(vault, "loadParentSettings").mockImplementation(async () => {
+      const stored = await load();
+      await loading;
+      return stored;
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Notification settings/i }));
+    await user.click(await screen.findByRole("switch", { name: /Gentle Chimes/ }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    finishLoading();
+
+    // The routines appear only after loading, so a tap that loading overwrote would show by now
+    await screen.findByRole("heading", { name: /morning preschool/i, hidden: true });
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: /Gentle Chimes/ })).not.toBeChecked()
+    );
+    expect((await load()).chimesEnabled).toBe(false);
   });
 
   it("launches matching routine from ?startRoutine=<id> deep-link and cleans URL", async () => {

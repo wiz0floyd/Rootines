@@ -10,8 +10,8 @@ Rootines is a storybook-inspired visual routine timer for families — growing f
 
 ### Cross-Platform PWA + Supabase (`packages/domain`, `web/`, `supabase/`)
 - Active default branch: **`main`** (Phase 1 MVP cut over to `main`, deployed to `https://rootines.wiz0floyd.do`).
-- Node.js 22+ & `pnpm` 10+
-- Docker (for PostgreSQL 16 SQL invariant tests and local `supabase start`)
+- Node.js 22+ & `pnpm` 12 (exact version in `packageManager`)
+- Docker (for PostgreSQL 17 SQL invariant tests and local `supabase start`)
 
 ```bash
 pnpm install
@@ -21,7 +21,7 @@ pnpm test           # Vitest unit & component tests (including 4-theme WCAG cont
 pnpm build          # Production PWA bundle + Workbox offline Service Worker
 pnpm test:e2e       # Playwright + axe-core WCAG 2.1 AA audits (360px/375px + 200% font scale)
 pnpm --filter @rootines/web test:e2e:cloud  # Two browsers against a local Supabase stack (see web/playwright.cloud.config.ts)
-pnpm test:db        # PostgreSQL 16 RLS, monotonic trigger, and tombstone invariant suite
+pnpm test:db        # PostgreSQL 17 RLS, monotonic trigger, and tombstone invariant suite
 ```
 
 ### Android POC Reference (`app/`, frozen on `main`)
@@ -56,6 +56,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Accessibility Standards (WCAG 2.1 AA)](docs/features/accessibility-wcag-aa.md)
 - [Storybook Drawn Style: Crayon Buttons & Paper-Stack Cards](docs/features/storybook-drawn-style.md) — flat hand-drawn crayon buttons with a playful tap wiggle (Reduce Motion safe) and paper-stack cards whose stack depth reflects routine length.
 - [Icons in Your Card Colors](docs/features/icon-card-colors.md) — built-in icons use the same one-color shapes as Android, tinted with the step, routine, or child color.
+- [App Version](docs/features/app-version.md) — the version in Parents Corner matches the published web release, with a build code between releases.
 - [Contributing & TDD Workflow](CONTRIBUTING.md)
 
 ---

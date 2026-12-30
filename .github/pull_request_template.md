@@ -1,12 +1,19 @@
 ## Summary
-<!-- Briefly describe the feature or change -->
+<!-- What changed and why. Close issues with "Closes #N". -->
 
 ## Acceptance Criteria
-<!-- Every task must have clear, testable AC before development begins -->
+<!-- From docs/features/. Delete for docs or chore changes. -->
 - [ ] **AC1**: Given ..., when ..., then ...
 
-## TDD Checklist
-- [ ] Acceptance criteria were clear and testable before work began
-- [ ] Failing test(s) covering the AC were written, verified red, and committed before any feature implementation
-- [ ] Feature implemented to make the AC tests pass
-- [ ] Full test suite passes (`gradle :app:testDebugUnitTest`)
+## Verification
+<!-- Commands run with their results and test counts. Say what was skipped. -->
+- [ ] Failing tests were written and seen to fail before the fix or feature
+- [ ] `pnpm typecheck && pnpm test && pnpm build`
+- [ ] `pnpm test:e2e` (UI changes; approved mock-up compared in all 4 themes)
+- [ ] `pnpm test:db` (changes under `supabase/`)
+
+## Deploy steps
+<!-- Migrations or Edge Functions to apply to Cloud, before or after merge. "None" if none. -->
+
+## Open checks
+<!-- For example, real-phone tests still to do. "None" if none. -->

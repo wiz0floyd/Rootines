@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" data-mock-theme="daylight">
+<head>
+<meta charset="utf-8">
+<title>Rootines mock-up</title>
+<meta name="claude:search" content="Interactive phone mock-up of a Rootines screen with switches for theme, state, text size and width.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap">
+<style>
+/* Colors match web/src/styles/tokens.css (checked by mockupTemplate.test.ts).
+   Copy any other token the mock-up needs from there, for all 4 themes. */
+:root[data-mock-theme="daylight"] {
+  color-scheme: light;
+  --color-paper: #fbf6e9;
+  --color-card: #fffdf7;
+  --color-paper-warm: #f5ecd7;
+  --color-ink: #2d2926;
+  --color-ink-muted: #5e564f;
+  --color-primary-fill: #2b6e36;
+  --color-on-primary: #fffdf7;
+  --color-chip-border-unselected: #6b625b;
+  --color-accent-text: #2b6e36;
+  --color-card-border: #8b5e3c;
+}
+:root[data-mock-theme="bedtime-dark"] {
+  color-scheme: dark;
+  --color-paper: #191b26;
+  --color-card: #232636;
+  --color-paper-warm: #2c3044;
+  --color-ink: #f7f2e7;
+  --color-ink-muted: #b7b0a4;
+  --color-primary-fill: #72c97d;
+  --color-on-primary: #0a2410;
+  --color-chip-border-unselected: #8e95b0;
+  --color-accent-text: #72c97d;
+  --color-card-border: #8e95b0;
+}
+:root[data-mock-theme="christmas-daylight"] {
+  color-scheme: light;
+  --color-paper: #f9f7f1;
+  --color-card: #fffdf9;
+  --color-paper-warm: #f2ece0;
+  --color-ink: #2d2926;
+  --color-ink-muted: #5c544d;
+  --color-primary-fill: #1e6b43;
+  --color-on-primary: #fffdf9;
+  --color-chip-border-unselected: #6b625b;
+  --color-accent-text: #1e6b43;
+  --color-card-border: #6b625b;
+}
+:root[data-mock-theme="christmas-dark"] {
+  color-scheme: dark;
+  --color-paper: #111c19;
+  --color-card: #1a2a25;
+  --color-paper-warm: #223630;
+  --color-ink: #f8f5ec;
+  --color-ink-muted: #b5c4bc;
+  --color-primary-fill: #5fd08b;
+  --color-on-primary: #072312;
+  --color-chip-border-unselected: #8aa39a;
+  --color-accent-text: #5fd08b;
+  --color-card-border: #8aa39a;
+}
+
+/* Page shell. Sized in px so the 200% text switch scales only the mock-up. */
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-family: Nunito, system-ui, sans-serif; line-height: 1.5; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--color-accent-text); outline-offset: 2px; }
+.controls, .notes { padding: 0 16px; font-size: 16px; background: var(--color-paper-warm); }
+.controls summary { display: flex; align-items: center; min-height: 48px; font-weight: 700; cursor: pointer; }
+.controls summary::after { content: "Show"; margin-left: auto; color: var(--color-accent-text); }
+.controls[open] summary::after { content: "Hide"; }
+.controls form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-bottom: 16px; }
+.controls label { font-size: 14px; font-weight: 700; }
+.controls select { display: block; width: 100%; min-height: 48px; margin-top: 4px; padding: 0 8px; font: 16px Nunito, system-ui, sans-serif; color: var(--color-ink); background: var(--color-card); border: 2px solid var(--color-chip-border-unselected); border-radius: 12px; }
+.notes { padding-block: 24px; }
+.notes h2 { margin: 0; font: 600 22px/1.2 Fredoka, system-ui, sans-serif; }
+
+/* The mock-up: edge to edge on phones. Use @container, not @media, inside it. */
+.screen { container-type: inline-size; width: 100%; min-height: 100svh; background: var(--color-paper); }
+:root[data-mock-width="360"] .screen { width: 360px; }
+
+/* Wide screens: a 360px phone frame beside the controls and notes. */
+@media (min-width: 600px) {
+  body { display: grid; grid-template: "controls screen" auto "notes screen" 1fr / minmax(0, 1fr) auto; gap: 24px; max-width: 960px; margin: auto; padding: 24px; }
+  .controls { grid-area: controls; border-radius: 16px; }
+  .notes { grid-area: notes; align-self: start; border-radius: 16px; }
+  .screen { grid-area: screen; box-sizing: content-box; width: 360px; min-height: 800px; border: 3px solid var(--color-card-border); border-radius: 22px; overflow: clip; }
+  .width-control { display: none; }
+}
+
+/* EDIT: mock-up styles. Use rem for text and spacing so 200% text works. */
+.app { display: grid; gap: 1rem; padding: 1rem; }
+.app h1 { margin: 0; font: 600 1.75rem/1.2 Fredoka, system-ui, sans-serif; }
+.app p { margin: 0; color: var(--color-ink-muted); }
+.card { display: grid; gap: 0.75rem; padding: 1rem; background: var(--color-card); border: 3px solid var(--color-card-border); border-radius: 30px 12px 26px 14px / 14px 28px 12px 30px; }
+.card h2 { margin: 0; font: 600 1.25rem/1.2 Fredoka, system-ui, sans-serif; }
+.primary { min-height: 48px; padding: 0.5rem 1rem; font: 700 1rem Nunito, system-ui, sans-serif; color: var(--color-on-primary); background: var(--color-primary-fill); border: 0; border-radius: 28px 10px 24px 8px / 8px 24px 10px 28px; }
+</style>
+</head>
+<body>
+<details class="controls">
+  <summary>Mock-up controls</summary>
+  <form>
+    <label>Theme
+      <select id="theme">
+        <option value="daylight">Daylight</option>
+        <option value="bedtime-dark">Bedtime Dark</option>
+        <option value="christmas-daylight">Christmas Daylight</option>
+        <option value="christmas-dark">Christmas Dark</option>
+      </select>
+    </label>
+    <label>State
+      <!-- EDIT: one option per state. Mark matching elements with data-state="value". -->
+      <select id="state">
+        <option value="ready">Ready</option>
+        <option value="empty">Empty</option>
+      </select>
+    </label>
+    <label>Text size
+      <select id="text">
+        <option value="100">100%</option>
+        <option value="200">200%</option>
+      </select>
+    </label>
+    <label class="width-control">Width
+      <select id="width">
+        <option value="full">Full screen</option>
+        <option value="360">360px</option>
+      </select>
+    </label>
+  </form>
+</details>
+
+<main class="screen">
+  <!-- EDIT: replace this sample with the proposed screen. -->
+  <div class="app">
+    <h1>Today</h1>
+    <section class="card" data-state="ready">
+      <h2>Bedtime</h2>
+      <p>5 steps, 20 minutes</p>
+      <button class="primary" type="button">Start routine</button>
+    </section>
+    <section class="card" data-state="empty">
+      <h2>No routines yet</h2>
+      <p>Add one to get started.</p>
+      <button class="primary" type="button">Add routine</button>
+    </section>
+  </div>
+</main>
+
+<aside class="notes">
+  <!-- EDIT: the review findings and recommendation. -->
+  <h2>Review notes</h2>
+  <p>What changes, what was checked, and the recommendation.</p>
+</aside>
+
+<script>
+{
+  const root = document.documentElement;
+  const $ = (id) => document.getElementById(id);
+  const apply = () => {
+    root.dataset.mockTheme = $("theme").value;
+    root.dataset.mockWidth = $("width").value;
+    root.style.fontSize = $("text").value + "%";
+    document.querySelectorAll("[data-state]").forEach((el) => {
+      el.hidden = !el.dataset.state.split(" ").includes($("state").value);
+    });
+  };
+  document.querySelector(".controls").open = matchMedia("(min-width: 600px)").matches;
+  document.querySelector(".controls form").addEventListener("change", apply);
+  apply();
+}
+</script>
+</body>
+</html>
