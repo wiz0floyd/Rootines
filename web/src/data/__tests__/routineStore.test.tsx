@@ -61,6 +61,38 @@ describe("routineStore", () => {
     expect(result.current.children).toHaveLength(1);
   });
 
+  it("shows an edit only once it is saved, and loses neither of two edits made at once", async () => {
+    const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isReady).toBe(true));
+    const [first, second] = result.current.routines;
+    let finishSaving!: () => void;
+    const saving = new Promise<void>((resolve) => (finishSaving = resolve));
+    const save = vault.saveScopedVaultSnapshot.bind(vault);
+    vi.spyOn(vault, "saveScopedVaultSnapshot").mockImplementation(async (scope, snapshot) => {
+      await saving;
+      await save(scope, snapshot);
+    });
+
+    let edits!: Promise<unknown>;
+    await act(async () => {
+      edits = Promise.all([
+        result.current.updateRoutine({ ...first!, title: "First edit" }),
+        result.current.updateRoutine({ ...second!, title: "Second edit" })
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // Closing the app now would lose these, so the screen must not claim otherwise
+    expect(result.current.routines.map((r) => r.title)).toEqual([first!.title, second!.title]);
+
+    await act(async () => {
+      finishSaving();
+      await edits;
+    });
+    expect(result.current.routines.map((r) => r.title)).toEqual(["First edit", "Second edit"]);
+    const saved = await vault.loadVaultSnapshot();
+    expect(saved?.routines.map((r) => r.title)).toEqual(["First edit", "Second edit"]);
+  });
+
   it("supports child CRUD while enforcing at least 1 child", async () => {
     const { result } = renderHook(() => useRoutineStore(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isReady).toBe(true));

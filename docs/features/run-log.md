@@ -18,8 +18,10 @@ Every star change is written once to the household's star ledger, and the server
 - **Leaving:** Sent changes stay with the household. Signing out keeps unsent changes for next time. Leaving a household sends them first and warns if it cannot.
 - **Clashes:** A run is held, and earns nothing yet, when the same child already has a counted run of the same routine whose time overlaps it, when the same run was already counted with a different result, or when its clock time makes no sense.
 - **Stars found on one phone:** After updating or first signing in, stars that existed only on that phone are listed for a parent to accept.
-- **Failing loud:** Held items show an alert on Home of every family phone. A grown-up, behind the Parent Gate if it is on, picks **Count it** or **Discard**. The first decision wins and the alert clears everywhere.
-- **Refused changes:** A change the server refuses stays visible until a parent dismisses it.
+- **Failing loud:** Held items show one card on Home of every family phone, under the child names. **Check stars**, behind the Parent Gate if it is on, lists each item with what happened, which phone it came from, and two choices such as **Count it** or **Discard**. The first decision wins and the card clears everywhere. Deciding needs a connection; without one, the item stays and the app says so.
+- **Refused changes:** A change the server refuses stays visible, on the phone that made it, until a parent dismisses it.
+- **Full or blocked storage:** If the browser cannot save an unsent star, Home asks the parent to keep the app open until it is sent.
+- **Checking for updates:** The bottom of Parents Corner shows the app version, so each phone can be compared.
 - **Manual changes:** A Parents Corner adjustment adds or subtracts the difference from what the parent saw, never below zero. A tree claim removes the stars the parent saw; stars that arrive later count toward the new tree. A second claim of the same tree is dropped with a notice.
 - **Backup import:** Restores names and settings. It does not change the stars of a child or routine that already exists.
 - **Not covered:** Signed-out use keeps today's behavior. There is no run history screen. Changes on a phone that is lost, wiped or cleared before sending are gone.

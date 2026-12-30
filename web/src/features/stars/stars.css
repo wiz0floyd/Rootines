@@ -1,0 +1,78 @@
+/* Star check card (Home) and review sheet */
+.star-check-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border: 2.5px solid var(--color-star-gold-border);
+  border-radius: var(--sketch-radius-card);
+  background-color: var(--color-star-gold-fill);
+  color: var(--color-ink);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.star-check-star {
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--color-star-gold-border);
+}
+
+.star-check-text {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.star-check-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--color-ink);
+}
+
+.star-check-open {
+  flex: 1 1 100%;
+}
+
+.star-check-status:empty {
+  display: none;
+}
+
+.star-check-status:focus {
+  outline: none;
+}
+
+.star-check-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-bottom: 1rem;
+  border-bottom: 2px dashed var(--color-card-border);
+  overflow-wrap: anywhere;
+}
+
+.star-check-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.star-check-meta {
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-ink-muted);
+}
+
+.star-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.star-check-actions > button {
+  flex: 1 1 7rem;
+}

@@ -416,22 +416,23 @@ export function RoutineStoreProvider({
     [vaultInstance]
   );
 
-  /** Shows new local state. Runs without waiting, so two quick changes never lose each other. */
-  const showLocalState = useCallback(
+  /** What the next change builds on. Set at once, so two quick changes never lose each other. */
+  const keepLocalState = useCallback(
     (snapshot: CloudVaultSnapshot, entries: readonly OutboxEntry[]) => {
       const settled = new Set(snapshot.ledger?.settledEntryIds);
-      const unsettled = entries.filter((e) => !settled.has(e.id));
       vaultRef.current = snapshot;
-      outboxRef.current = unsettled;
-      setVaultState(snapshot);
-      setOutboxEntries(unsettled);
-      setSyncStatus((prev) => ({
-        ...prev,
-        pendingWriteCount: countPendingWrites(snapshot, unsettled)
-      }));
+      outboxRef.current = entries.filter((e) => !settled.has(e.id));
     },
     []
   );
+
+  /** Puts the kept state on screen, counters and unsent changes together. */
+  const showLocalState = useCallback(() => {
+    setVaultState(vaultRef.current);
+    setOutboxEntries(outboxRef.current);
+    const pendingWriteCount = countPendingWrites(vaultRef.current, outboxRef.current);
+    setSyncStatus((prev) => ({ ...prev, pendingWriteCount }));
+  }, []);
 
   const commitVaultSnapshot = useCallback(
     async (next: CloudVaultSnapshot, entries?: readonly OutboxEntry[]): Promise<void> => {
@@ -441,19 +442,23 @@ export function RoutineStoreProvider({
         routines: sortRoutinesList(next.routines),
         updatedAtMillis: Date.now()
       };
-      showLocalState(stamped, entries ?? outboxRef.current);
+      keepLocalState(stamped, entries ?? outboxRef.current);
+      // On screen only once saved: closing the app must never lose something it showed
       await enqueueVaultWrite(stamped);
+      showLocalState();
     },
-    [enqueueVaultWrite, showLocalState]
+    [enqueueVaultWrite, keepLocalState, showLocalState]
   );
 
   /** Re-reads unsent changes, which other tabs may also have added to. */
   const refreshOutbox = useCallback(
     async (scope: string): Promise<void> => {
       const entries = await outboxInstance.list(scope);
-      if (activeScopeRef.current === scope) showLocalState(vaultRef.current, entries);
+      if (activeScopeRef.current !== scope) return;
+      keepLocalState(vaultRef.current, entries);
+      showLocalState();
     },
-    [outboxInstance, showLocalState]
+    [keepLocalState, outboxInstance, showLocalState]
   );
 
   const calibrateClockIfStale = useCallback(async (): Promise<void> => {
@@ -660,9 +665,10 @@ export function RoutineStoreProvider({
       setLiveSessions({});
       setHeldEntries([]);
       setUnsentChangesAtRisk(false);
-      showLocalState(snapshot, entries);
+      keepLocalState(snapshot, entries);
+      showLocalState();
     },
-    [showLocalState]
+    [keepLocalState, showLocalState]
   );
 
   const activateCloudScope = useCallback(
@@ -751,7 +757,8 @@ export function RoutineStoreProvider({
         isCloudConfigured: adapter.isConfigured,
         storagePersisted: persisted
       }));
-      showLocalState(activeSnapshot, []);
+      keepLocalState(activeSnapshot, []);
+      showLocalState();
 
       // Open straight into the last household. A phone that starts offline then keeps showing it,
       // and new stars wait in that household's outbox instead of the signed-out one.
@@ -806,7 +813,15 @@ export function RoutineStoreProvider({
     return () => {
       cancelled = true;
     };
-  }, [activateCloudScope, adapter, syncNow, vaultInstance]);
+  }, [
+    activateCloudScope,
+    adapter,
+    keepLocalState,
+    resetToLocalScope,
+    showLocalState,
+    syncNow,
+    vaultInstance
+  ]);
 
   // Auth state subscription
   useEffect(() => {

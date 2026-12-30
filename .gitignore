@@ -24,6 +24,7 @@ debug.keystore
 node_modules/
 dist/
 web/dist/
+web/dist-cloud/
 packages/*/dist/
 web/playwright-report/
 web/test-results/
