@@ -687,15 +687,35 @@ BEGIN
   WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
   RESET ROLE;
   UPDATE public.push_subscriptions SET step_overtime_enabled = true WHERE device_id = 'quiet_b';
+  -- The every-2-seconds check queues a step that just ended, once, without claiming it
+  ASSERT public.queue_step_overtime_alerts(true) = 2, 'The quick check MUST queue a step as soon as it ends';
+  ASSERT public.queue_step_overtime_alerts(true) = 0, 'The quick check MUST NOT wake the sender twice for one step';
   SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts() c
   WHERE c.step_title = 'Story' AND c.segment_id = 's3' AND c.child_name = 'Ava' AND c.step_number = 3;
   ASSERT v_count = 2, 'Overtime MUST alert the phone running it and the follower, not an uninvolved device';
   SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts();
-  ASSERT v_count = 0, 'Overtime MUST alert once per step';
+  ASSERT v_count = 0, 'Overtime MUST alert once each time a step runs over';
+  -- Resuming a pause taken during overtime moves the end time, but it is still the same overtime
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 7, segment_end_epoch_millis = v_now - 500, watermark_epoch_millis = v_now + 6
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  ASSERT public.queue_step_overtime_alerts(true) = 0, 'A pause during overtime MUST NOT alert again';
+  -- Adding time, or going back to the step, lets it alert again
+  SET LOCAL ROLE authenticated;
+  UPDATE public.active_sessions
+  SET revision = 8, segment_end_epoch_millis = v_now + 60000, watermark_epoch_millis = v_now + 7
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  UPDATE public.active_sessions
+  SET revision = 9, segment_end_epoch_millis = v_now - 1000, watermark_epoch_millis = v_now + 8
+  WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
+  RESET ROLE;
+  ASSERT public.queue_step_overtime_alerts(true) = 2, 'A step that got more time and ran over again MUST alert again';
   DELETE FROM public.step_overtime_alerts;
   SET LOCAL ROLE authenticated;
   UPDATE public.active_sessions
-  SET revision = 7, segment_end_epoch_millis = v_now - 301000, watermark_epoch_millis = v_now + 6
+  SET revision = 10, segment_end_epoch_millis = v_now - 301000, watermark_epoch_millis = v_now + 9
   WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
   RESET ROLE;
   SELECT count(*) INTO v_count FROM public.claim_step_overtime_alerts();
@@ -723,10 +743,14 @@ BEGIN
   BEGIN PERFORM count(*) FROM public.claim_step_overtime_alerts();
   EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
   ASSERT v_failed, 'Signed-in users MUST NOT claim overtime alerts';
+  v_failed := false;
+  BEGIN PERFORM public.queue_step_overtime_alerts(true);
+  EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'Signed-in users MUST NOT trigger overtime alerts';
 
   -- Finish reaches Apple devices too; a finished run that is cleared later says nothing more
   UPDATE public.active_sessions
-  SET revision = 8, status = 'finished', updated_by_device_id = 'device_parent_a', watermark_epoch_millis = v_now + 7
+  SET revision = 11, status = 'finished', updated_by_device_id = 'device_parent_a', watermark_epoch_millis = v_now + 10
   WHERE household_id = 'hh_family_1' AND child_id = 'c_run';
   RESET ROLE;
   SELECT count(*) INTO v_count FROM public.claim_running_routine_updates() c WHERE c.kind = 'finished';
