@@ -23,3 +23,4 @@ description: >-
    gh release create web-v<semver> --target <main-commit-sha> --title "Rootines Web v<semver>" --notes-file <notes-file-outside-repo>
    ```
 7. Open the returned URL and check the tag and title.
+8. Wait for the `web-release.yml` run and the `pwa-ci.yml` run it starts on `main`, then check that Parents Corner on the live site shows the new version (`docs/features/app-version.md`).

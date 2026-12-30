@@ -106,4 +106,4 @@ Whenever adding or modifying fields on `Routine`, `RoutineSegment`, `ChildProfil
 - **Merging to `main` deploys only the web app** to GitHub Pages. Pushes that change only `docs/` or `*.md` files skip CI and the deploy.
 - **Database migrations and Edge Functions are not deployed by CI.** Apply them to Cloud by hand, and do it before merging whenever the new client writes new columns or calls new functions. Steps: the `rootines-ship-cloud` skill.
 - **Cloud project**: Supabase ref `mcsxeoslouxcrhlksogt`, PostgreSQL 17. Cloud migration versions are apply timestamps, so match them to repo files by name.
-- **Web releases** are tagged `web-v<semver>`, with no APK. Steps: the `rootines-release` skill. Section 5 covers the frozen Android releases only.
+- **Web releases** are tagged `web-v<semver>`, with no APK. The tag is the only source of the version shown in Parents Corner (`package.json` versions are not used), and publishing the release redeploys `main` through `web-release.yml`. Steps: the `rootines-release` skill. Section 5 covers the frozen Android releases only.

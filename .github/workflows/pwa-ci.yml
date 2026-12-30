@@ -101,7 +101,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Full history and tags: the build reads its version from the newest web-v* tag.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check that the release version is available
+        run: git describe --tags --long --match 'web-v[0-9]*' HEAD
 
       - uses: pnpm/action-setup@v4
 

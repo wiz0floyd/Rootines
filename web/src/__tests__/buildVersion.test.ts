@@ -52,8 +52,10 @@ describe("App version from release tags (docs/features/app-version.md)", () => {
     expect(readAppVersion(repo)).toBe(`dev (${hash})`);
   });
 
-  it("AC-VER4: still builds outside a git checkout", () => {
+  it("AC-VER4: still builds when git cannot read a checkout", () => {
+    // An invalid .git file, because the temp folder can itself sit inside a git repo.
     fs.rmSync(path.join(repo, ".git"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(repo, ".git"), "not a repository");
     expect(readAppVersion(repo)).toBe("dev (unknown)");
   });
 });
