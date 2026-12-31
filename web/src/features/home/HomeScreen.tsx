@@ -432,6 +432,7 @@ export function HomeScreen({
           <button
             type="button"
             className="primary-button home-routine-start-btn"
+            data-testid={`home-routine-start-btn-${routine.id}`}
             aria-label={`${activeSession ? "View" : "Start"} ${routine.title}`}
             onClick={() => {
               if (activeSession && onResumeLiveSession) {
@@ -610,6 +611,7 @@ export function HomeScreen({
                   <button
                     type="button"
                     className="primary-button home-active-banner-resume"
+                    data-testid={`home-active-banner-open-${session.childId}`}
                     aria-label={`View ${session.childName}'s ${session.routineSnapshot.title}`}
                     onClick={() => onResumeLiveSession(session)}
                   >
