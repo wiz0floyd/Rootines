@@ -163,7 +163,7 @@ async function runRoutine(page: Page, title?: string) {
 test("a watched finish counts once and both phones agree (AC-RL1, AC-RL4, AC-RL17)", async ({ family }) => {
   const { mom, dad } = family;
   await startRun(mom.page);
-  await dad.page.getByRole("button", { name: "Resume Morning Preschool" }).click();
+  await dad.page.getByRole("button", { name: "View Morning Preschool" }).click();
   await expect(dad.page.getByTestId("timer-clock")).toBeVisible();
 
   await finishRun(mom.page);

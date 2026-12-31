@@ -659,7 +659,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     });
   });
 
-  it("shows Resume button for active live session, assigned-child badges, and Install App / iOS guidance", async () => {
+  it("shows View button for active live session, assigned-child badges, and Install App / iOS guidance", async () => {
     const user = userEvent.setup();
     const onResumeLiveSession = vi.fn();
     const onPromptInstall = vi.fn();
@@ -728,7 +728,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     expect(screen.getByText("For Zoe")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("seed-live-session"));
-    const resumeBtn = await screen.findByRole("button", { name: "Resume Morning Preschool" });
+    const resumeBtn = await screen.findByRole("button", { name: "View Morning Preschool" });
     await user.click(resumeBtn);
     expect(onResumeLiveSession).toHaveBeenCalledWith(expect.objectContaining({ runId: "run_resume" }));
   });
@@ -865,9 +865,9 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     await screen.findByRole("heading", { name: "Shared Morning" });
     await user.click(screen.getByTestId("seed-live-session"));
 
-    // Maya's Shared Morning card must still offer Start (NOT Leo's Resume), while Leo's session appears in top resume banner
+    // Maya's Shared Morning card must still offer Start (NOT Leo's View), while Leo's session appears in top resume banner
     expect(screen.getByRole("button", { name: "Start Shared Morning" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /resume leo/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /view leo/i })).toBeInTheDocument();
 
     // Starting outside the 1m..3h target window opens StartDeadlinePromptSheet
     await user.click(screen.getByRole("button", { name: "Start Shared Morning" }));
@@ -1119,7 +1119,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
     const banner = await screen.findByTestId("active-routine-resume-banner");
     expect(within(banner).getByText("Maya active now")).toBeInTheDocument();
     const bannerResumeBtn = within(banner).getByRole("button", {
-      name: "Resume Maya's Morning Preschool"
+      name: "View Maya's Morning Preschool"
     });
     await user.click(bannerResumeBtn);
     expect(onResumeLiveSession).toHaveBeenCalledWith(

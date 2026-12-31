@@ -432,7 +432,7 @@ export function HomeScreen({
           <button
             type="button"
             className="primary-button home-routine-start-btn"
-            aria-label={`${activeSession ? "Resume" : "Start"} ${routine.title}`}
+            aria-label={`${activeSession ? "View" : "Start"} ${routine.title}`}
             onClick={() => {
               if (activeSession && onResumeLiveSession) {
                 onResumeLiveSession(activeSession);
@@ -442,7 +442,7 @@ export function HomeScreen({
             }}
           >
             <span aria-hidden="true">▶</span>
-            <span>{activeSession ? "Resume" : "Start"}</span>
+            <span>{activeSession ? "View" : "Start"}</span>
           </button>
           <button
             type="button"
@@ -610,10 +610,10 @@ export function HomeScreen({
                   <button
                     type="button"
                     className="primary-button home-active-banner-resume"
-                    aria-label={`Resume ${session.childName}'s ${session.routineSnapshot.title}`}
+                    aria-label={`View ${session.childName}'s ${session.routineSnapshot.title}`}
                     onClick={() => onResumeLiveSession(session)}
                   >
-                    Resume {session.childName}
+                    View {session.childName}
                   </button>
                 </div>
                 <div className="tree-progress-track" aria-hidden="true">
