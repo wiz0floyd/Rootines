@@ -11,6 +11,7 @@ import { TREE_STAGES, TreeGrowthEngine, type ChildProfile } from "@rootines/doma
 import { GrowingTreeIllustration } from "../../components/GrowingTreeIllustration";
 import "../../components/shared.css";
 import "./home.css";
+import { useCloseOnBack } from "../../components/useCloseOnBack";
 
 export interface TreeFullScreenModalProps {
   isOpen: boolean;
@@ -53,6 +54,7 @@ export function TreeFullScreenModal({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useCloseOnBack(isOpen, onClose);
 
   const [zoom, setZoom] = useState(MIN_ZOOM);
   const [pan, setPan] = useState({ x: 0, y: 0 });

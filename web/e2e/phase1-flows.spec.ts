@@ -1435,3 +1435,65 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     });
   }
 });
+
+test("AC-P1BACK2/5: device Back after on-screen Back or a reload leaves no extra Home entry", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.goto("./");
+
+  await page.getByTestId("home-drawing-button").click();
+  await page.getByTestId("drawing-back-button").click();
+  await expect(page.getByTestId("home-drawing-button")).toBeVisible();
+
+  await page.getByTestId("home-drawing-button").click();
+  await page.reload();
+  await expect(page.getByTestId("home-drawing-button")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.history.state?.rootinesView)).toBe("home");
+
+  // One Back from Home leaves the app.
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("AC-P1BACK1: device Back closes the full-screen tree and sheets, then leaves from Home", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.goto("./");
+  const viewer = page.getByTestId("tree-fullscreen-viewer");
+  const sheet = page.getByTestId("tree-garden-progress-sheet");
+
+  await page.getByTestId("home-tree-zoom-button").click();
+  await expect(viewer).toBeVisible();
+  await page.goBack();
+  await expect(viewer).toBeHidden();
+
+  // One overlay replacing another keeps a single entry.
+  await page.getByTestId("home-tree-progress-button").click();
+  await expect(sheet).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toBeHidden();
+
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
+
+test("AC-P1BACK1: Back on an unsaved drawing keeps it open until discarded", async ({ page }) => {
+  await page.goto("./");
+  await page.getByTestId("home-drawing-button").click();
+  await page.getByTestId("new-drawing-button").first().click();
+  const modal = page.getByTestId("sketch-canvas-modal");
+  const box = (await modal.locator("canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.8, { steps: 6 });
+  await page.mouse.up();
+
+  const discardPrompt = modal.getByRole("alertdialog");
+  await page.goBack();
+  await expect(discardPrompt).toBeVisible();
+  await page.goBack();
+  await expect(discardPrompt).toBeVisible();
+
+  await discardPrompt.locator(".danger-button").click();
+  await expect(modal).toBeHidden();
+  await page.goBack();
+  await expect(page.getByTestId("home-drawing-button")).toBeVisible();
+});

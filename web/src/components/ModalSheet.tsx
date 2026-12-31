@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
+import { useCloseOnBack } from "./useCloseOnBack";
 import "./shared.css";
 
 export interface ModalSheetProps {
@@ -36,6 +37,7 @@ export function ModalSheet({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useCloseOnBack(isOpen, onClose);
 
   useEffect(() => {
     if (!isOpen) return;

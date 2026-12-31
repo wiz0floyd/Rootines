@@ -419,7 +419,7 @@ export function DrawingSpaceScreen({
       />
 
       <header className="drawing-topbar">
-        <button type="button" className="secondary-button" onClick={onBack} aria-label="Back">
+        <button type="button" className="secondary-button" onClick={onBack} aria-label="Back" data-testid="drawing-back-button">
           <span aria-hidden="true">←</span>
           <span>Back</span>
         </button>
@@ -495,6 +495,7 @@ export function DrawingSpaceScreen({
             <button
               type="button"
               className="primary-button"
+              data-testid="new-drawing-button"
               onClick={openNewDrawing}
               disabled={isBusy}
             >
@@ -586,6 +587,7 @@ export function DrawingSpaceScreen({
                   <button
                     type="button"
                     className="primary-button"
+                    data-testid="new-drawing-button"
                     onClick={openNewDrawing}
                     disabled={isBusy}
                   >
@@ -740,6 +742,7 @@ export function DrawingSpaceScreen({
             <button
               type="button"
               className="primary-button"
+              data-testid="new-drawing-button"
               onClick={openNewDrawing}
               disabled={isBusy}
             >
