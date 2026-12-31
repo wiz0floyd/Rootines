@@ -43,6 +43,7 @@ import {
   toLiveRoutineSession,
   type ActiveTimerState
 } from "./timer/timerEngine";
+import { leaveViewEntry, showViewEntry } from "./navigation/viewHistory";
 
 type AppView = "home" | "timer" | "drawing" | "parents";
 
@@ -92,11 +93,6 @@ function writeInstallDismissed(): void {
   }
 }
 
-function pushAppViewHistory(nextView: AppView): void {
-  if (typeof window === "undefined" || !window.history?.pushState) return;
-  window.history.pushState({ rootinesView: nextView }, "");
-}
-
 function replaceAppViewHistory(nextView: AppView): void {
   if (typeof window === "undefined" || !window.history?.replaceState) return;
   window.history.replaceState({ rootinesView: nextView }, "");
@@ -132,6 +128,8 @@ function RootinesAppContent() {
   } = useRoutineStore();
 
   const [view, setView] = useState<AppView>("home");
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [showQuickNotifications, setShowQuickNotifications] = useState(false);
   const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
   const [showQuickSyncBackup, setShowQuickSyncBackup] = useState(false);
@@ -189,12 +187,13 @@ function RootinesAppContent() {
   // Return cleanly to Home on browser Back; re-enforce Parent Gate on browser Forward to Parents Corner.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    replaceAppViewHistory("home");
+    // A reload keeps its entry, so only label an unlabelled one (never turn a view entry into Home).
+    if (!window.history.state?.rootinesView) replaceAppViewHistory("home");
     const handlePopState = (event: PopStateEvent) => {
       const targetView = (event.state as { rootinesView?: AppView } | null)?.rootinesView;
       if (targetView === "parents") {
         if (requireParentGateRef.current && !parentGateUnlockedRef.current) {
-          replaceAppViewHistory("home");
+          leaveViewEntry();
           setView("home");
           setShowParentGate(true);
           return;
@@ -232,6 +231,7 @@ function RootinesAppContent() {
   useEffect(() => {
     if (!isReady || timerHydrated) return;
     let cancelled = false;
+    let restored = false;
     const MAX_TIMER_AGE_MS = 18 * 60 * 60 * 1000;
     void (async () => {
       try {
@@ -258,14 +258,17 @@ function RootinesAppContent() {
               overtimeCuePlayedForSegmentId: activeSeg.segmentId
             };
           }
+          restored = true;
           setActiveTimerState(reconciled);
-          pushAppViewHistory("timer");
+          showViewEntry("timer");
           setView("timer");
         }
       } catch {
         // Ignore corrupt saved timer payload and start cleanly on Home.
       } finally {
         if (!cancelled) {
+          // Reloaded on a view that is not restored: step back to the Home entry.
+          if (!restored && viewRef.current === "home") leaveViewEntry();
           setTimerHydrated(true);
         }
       }
@@ -361,7 +364,7 @@ function RootinesAppContent() {
           enabled: parentSettings.chimesEnabled
         });
       }
-      pushAppViewHistory("timer");
+      showViewEntry("timer");
       setView("timer");
     },
     [
@@ -440,7 +443,7 @@ function RootinesAppContent() {
       );
       setActiveTimerState(adopted);
       void vault.saveActiveTimerState(adopted);
-      pushAppViewHistory("timer");
+      showViewEntry("timer");
       setView("timer");
     },
     [serverClockOffsetMillis]
@@ -481,7 +484,7 @@ function RootinesAppContent() {
     if (action === "resume") {
       handleResumeLiveSession(liveSessions[pendingOpenTimerChildId]!);
     } else if (view !== "timer") {
-      pushAppViewHistory("timer");
+      showViewEntry("timer");
       setView("timer");
     }
   }, [
@@ -495,7 +498,7 @@ function RootinesAppContent() {
 
   const handleMinimizeTimerToHome = useCallback(() => {
     setView("home");
-    replaceAppViewHistory("home");
+    leaveViewEntry();
   }, []);
 
   const handleExitTimerToHome = useCallback(() => {
@@ -503,7 +506,7 @@ function RootinesAppContent() {
     setActiveTimerState(null);
     void vault.saveActiveTimerState(null);
     setView("home");
-    replaceAppViewHistory("home");
+    leaveViewEntry();
   }, []);
 
   // Remember that the cloud has this run (AC-P1SYNC8)
@@ -530,7 +533,7 @@ function RootinesAppContent() {
     void vault.saveActiveTimerState(null);
     if (view === "timer") {
       setView("home");
-      replaceAppViewHistory("home");
+      leaveViewEntry();
     }
   }, [activeTimerState, liveSessions, syncStatus.lastSyncedAtMillis, timerHydrated, view]);
 
@@ -539,7 +542,7 @@ function RootinesAppContent() {
       setShowParentGate(true);
     } else {
       parentGateUnlockedRef.current = true;
-      pushAppViewHistory("parents");
+      showViewEntry("parents");
       setView("parents");
     }
   }, [parentSettings.requireParentGate]);
@@ -547,13 +550,13 @@ function RootinesAppContent() {
   const handleParentGatePassed = useCallback(() => {
     parentGateUnlockedRef.current = true;
     setShowParentGate(false);
-    pushAppViewHistory("parents");
+    showViewEntry("parents");
     setView("parents");
   }, []);
 
   const handleOpenDrawingSpace = useCallback(() => {
     setDrawingInitialEditIconId(null);
-    pushAppViewHistory("drawing");
+    showViewEntry("drawing");
     setView("drawing");
   }, []);
 
@@ -780,7 +783,7 @@ function RootinesAppContent() {
             onBack={() => {
               setDrawingInitialEditIconId(null);
               setView("home");
-              replaceAppViewHistory("home");
+              leaveViewEntry();
             }}
             initialEditIconId={drawingInitialEditIconId}
             onClearInitialEdit={handleClearInitialEdit}
@@ -796,7 +799,7 @@ function RootinesAppContent() {
             onBack={() => {
               parentGateUnlockedRef.current = false;
               setView("home");
-              replaceAppViewHistory("home");
+              leaveViewEntry();
             }}
           />
         ) : (

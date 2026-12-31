@@ -1435,3 +1435,21 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     });
   }
 });
+
+test("AC-P1BACK2/5: device Back after on-screen Back or a reload leaves no extra Home entry", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.goto("./");
+
+  await page.getByRole("button", { name: /drawing space/i }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /rootines/i })).toBeVisible();
+
+  await page.getByRole("button", { name: /drawing space/i }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: /rootines/i })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.history.state?.rootinesView)).toBe("home");
+
+  // One Back from Home leaves the app.
+  await page.goBack();
+  expect(page.url()).toBe("about:blank");
+});
