@@ -1,6 +1,6 @@
 # Contributing & Development Workflow
 
-All feature development in **Rootines** follows two rules: **clear, testable acceptance criteria** before starting, and **test-driven development** with a failing test before any implementation.
+All feature development in **Rootines** follows two rules: **clear, testable acceptance criteria** before starting, and **test-driven development** for functional changes, with a failing test before any implementation.
 
 ## 1. Definition of ready
 
@@ -11,6 +11,8 @@ A task cannot begin until each acceptance criterion describes observable behavio
 ```
 
 ## 2. Red, green, refactor
+
+This applies to functional changes: anything that changes behavior. Minor edits (copy tweaks, comments, renames, formatting, small refactors or style cleanups) need no new or failing tests unless they break an existing one.
 
 1. **Red**: write tests for each criterion, run them, and confirm they fail for the expected reason. Commit them (`test(<scope>): ...`).
 2. **Green**: write the smallest implementation that passes (`feat(<scope>): ...`).
