@@ -1,0 +1,1 @@
+if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('/spike-s1/pr52/sw.js', { scope: '/spike-s1/pr52/' })})}
