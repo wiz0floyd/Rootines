@@ -51,9 +51,9 @@ Every new or modified UI surface MUST satisfy WCAG 2.1 Level AA (`docs/features/
 
 ## 3. Red-First Test-Driven Development (TDD) & Testing Conventions
 
-Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline for every change:
-1. **Unit & Regression Tests With Every Code Change**: Every single code change — new feature, bug fix, edge-case hardening, or refactor — MUST ship with automated **unit tests and regression tests** written **Red First** (confirming they fail for the expected reason before implementing or fixing production code) so fixed bugs and existing contracts can never regress.
-2. **TDD Includes Automated UI & Accessibility Testing for Every UI Change**:
+Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline for every **functional change** (new feature, bug fix, edge-case hardening, or anything else that changes behavior):
+1. **Unit & Regression Tests With Every Functional Change**: Every functional change MUST ship with automated **unit tests and regression tests** written **Red First** (confirming they fail for the expected reason before implementing or fixing production code) so fixed bugs and existing contracts can never regress. **Minor edits** that don't change behavior (copy tweaks, comments, renames, formatting, small refactors or style cleanups) need no new or failing tests; touch tests only if the edit breaks an existing one.
+2. **TDD Includes Automated UI & Accessibility Testing for Every Functional UI Change**:
    - **Phase 1 PWA + Supabase (`packages/domain`, `web/`, `supabase/`)**:
      - **Unit, Component & Regression tests (Vitest + Testing Library)** in `packages/domain/` and `web/` covering domain logic, edge cases, bug-fix regressions, 4-theme WCAG contrast ratios, and accessible interactions.
      - **Real Browser E2E & WCAG 2.1 AA audits (Playwright + `@axe-core/playwright`)** in `web/e2e/` verifying real rendering, `>= 48px` touch targets, keyboard/screen-reader semantics, `360×800` & `375×812` layouts, and `200%` text scaling across all 4 themes with zero `axe-core` violations.
