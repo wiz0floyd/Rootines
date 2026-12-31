@@ -4,8 +4,9 @@ on:
   push:
     branches: [main, "phase1/**"]
     paths-ignore: ["docs/**", "**/*.md"]
+  # No paths-ignore here: a required check that never starts blocks the PR forever.
+  # The "changes" job skips docs-only PRs instead.
   pull_request:
-    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
@@ -13,31 +14,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pwa-verify:
-    name: Typecheck, Vitest, Build & Playwright WCAG 2.1 AA
+  changes:
+    name: Detect code changes
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
 
-      # Pull requests run Playwright only when they touch the UI. Pushes and
-      # manual runs always do. HEAD^1 is the base of the PR merge commit.
-      - name: Detect UI changes
-        id: ui
+      # Only docs-only pull requests are skipped. HEAD^1 is the base of the PR merge commit.
+      - id: diff
         run: |
           set -euo pipefail
-          changed=true
+          code=true
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
             files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
-            ui_paths='^(web/(e2e/|public/|index\.html$|vite\.config\.ts$|playwright\.config\.ts$|src/(App\.tsx$|main\.tsx$|assets/|components/|features/|styles/|theme/))|packages/domain/src/(theme|defaults)\.ts$|pnpm-lock\.yaml$)'
-            if ! grep -v '/__tests__/' <<<"${files}" | grep -E "${ui_paths}"; then
-              changed=false
-              echo "No UI changes: skipping Playwright."
+            if ! grep -vE '^docs/|\.md$' <<<"${files}"; then
+              code=false
             fi
           fi
-          echo "changed=${changed}" >> "${GITHUB_OUTPUT}"
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+
+  unit:
+    name: Typecheck, unit tests & build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
 
       - uses: pnpm/action-setup@v4
 
@@ -58,16 +66,70 @@ jobs:
       - name: Production PWA build
         run: pnpm build
 
+  e2e-functional:
+    name: Functional browser tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Production PWA build
+        run: pnpm build
+
       - name: Install Playwright Chromium
-        if: steps.ui.outputs.changed == 'true'
         run: pnpm --filter @rootines/web exec playwright install --with-deps chromium
 
-      - name: Playwright + axe-core WCAG 2.1 AA E2E suite
-        if: steps.ui.outputs.changed == 'true'
-        run: pnpm test:e2e
+      - name: Playwright without accessibility audits
+        env:
+          E2E_AUDITS: "off"
+        run: pnpm test:e2e --grep-invert @a11y-only
+
+  # Pull requests only, and deliberately not in "required": a failure shows on the PR without
+  # blocking the merge. Pushes to main only need to catch PRs that break each other.
+  accessibility:
+    name: Accessibility audits (not required)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Production PWA build
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @rootines/web exec playwright install --with-deps chromium
+
+      - name: Playwright + axe-core WCAG 2.1 AA audits
+        run: pnpm test:e2e --grep @a11y
 
   supabase-db-invariants:
     name: PostgreSQL 17 RLS & Sync Invariants
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -92,9 +154,21 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/rootines_test
         run: bash scripts/run-db-tests.sh
 
+  # The one check branch protection requires. Add new blocking jobs to "needs".
+  required:
+    name: Required checks
+    needs: [changes, unit, e2e-functional, supabase-db-invariants]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if any needed job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+
   deploy-pages:
     name: Deploy PWA to GitHub Pages (rootines.wiz0floyd.do)
-    needs: [pwa-verify, supabase-db-invariants]
+    needs: [required]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10

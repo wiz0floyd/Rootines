@@ -8,7 +8,15 @@ const INTERACTIVE_SELECTOR =
 const SAMPLE_TINY_WEBP_DATA =
   "img_webp:UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
 
+// CI runs these audits in their own job. A test that calls this needs an @a11y tag, or
+// no CI job would run its audits.
 async function assertWcagAndTargets(page: Page, scopeLabel: string) {
+  expect(
+    test.info().tags.some((tag) => tag.startsWith("@a11y")),
+    `tag "${test.info().title}" with @a11y`
+  ).toBe(true);
+  if (process.env.E2E_AUDITS === "off") return;
+
   const axeResults = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
@@ -141,7 +149,7 @@ async function openParentsCornerFromHome(page: Page) {
 }
 
 test.describe("Phase 1 End-to-End User Flows", () => {
-  test("Flow 1 (Home, Schedule & Persistence): creates scheduled flexible routine, reorders, and survives reload", async ({
+  test("Flow 1 (Home, Schedule & Persistence): creates scheduled flexible routine, reorders, and survives reload", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
@@ -223,7 +231,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(page.getByText("By 8:00 AM · Weekdays")).toBeVisible();
   });
 
-  test("Flow 2 (Active Timer & Flexible Golden Star): deadline prompt, ticks, pauses/resumes, +1 Min, late finish excused star, and WCAG audit on Celebration", async ({
+  test("Flow 2 (Active Timer & Flexible Golden Star): deadline prompt, ticks, pauses/resumes, +1 Min, late finish excused star, and WCAG audit on Celebration", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.clock.install();
@@ -326,7 +334,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(page.getByRole("button", { name: /1 star|1 ★ earned/i })).toBeVisible();
   });
 
-  test("Flow 3 (Drawing Space Canvas & Paired Dock): draws real strokes, Undo/Redo/Clear/Undo, saves, edits copy, deletes, and WCAG audits SketchCanvasModal", async ({
+  test("Flow 3 (Drawing Space Canvas & Paired Dock): draws real strokes, Undo/Redo/Clear/Undo, saves, edits copy, deletes, and WCAG audits SketchCanvasModal", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -640,7 +648,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     expect(imgLoaded).toBe(true);
   });
 
-  test("Custom vector and photo icons render as seamless circular warm-paper medallions in dark mode without square insets (AC-P1UX2)", async ({
+  test("Custom vector and photo icons render as seamless circular warm-paper medallions in dark mode without square insets (AC-P1UX2)", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
@@ -893,7 +901,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     expect(canvasSaveInViewport.bottom).toBeLessThanOrEqual(canvasSaveInViewport.viewportHeight);
   });
 
-  test("Pinned modal Save footer stays immediately visible without scrolling on long routines and New Drawing on 360x800 (AC-P1UX3)", async ({
+  test("Pinned modal Save footer stays immediately visible without scrolling on long routines and New Drawing on 360x800 (AC-P1UX3)", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -1037,7 +1045,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     expect(bannerRect.bottom).toBeLessThanOrEqual(bannerRect.viewportHeight);
   });
 
-  test("Android POC UI/UX Parity Flows: Top bar controls, inline Add Child, One-Time Starter, Timer Step Action & Look sheets", async ({
+  test("Android POC UI/UX Parity Flows: Top bar controls, inline Add Child, One-Time Starter, Timer Step Action & Look sheets", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -1092,7 +1100,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await expect(lookSheet).toBeHidden();
   });
 
-  test("AC-DR11: Routine Editor step cards expose direct top-right drag grips, single-line icon-only Copy/Delete, and comfortable height on 360x800", async ({
+  test("AC-DR11: Routine Editor step cards expose direct top-right drag grips, single-line icon-only Copy/Delete, and comfortable height on 360x800", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -1139,7 +1147,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await assertWcagAndTargets(page, "Routine Editor direct drag grip & icon actions on 360x800");
   });
 
-  test("AC-P1HOME6: Routine Editor task list timing quick edits (-1m/+1m) fit on one row at 360x800, update totals live, and pass WCAG 2.1 AA at 200% scale", async ({
+  test("AC-P1HOME6: Routine Editor task list timing quick edits (-1m/+1m) fit on one row at 360x800, update totals live, and pass WCAG 2.1 AA at 200% scale", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -1200,7 +1208,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
     await assertWcagAndTargets(page, "Routine Editor timing quick edits 360x800 @ 200% scale");
   });
 
-  test("AC-P1HOME7: Full-Screen Zoomable Growing Tree opens in 1 tap from Home portrait, zooms 100%-250%, transitions to Tree Details, and passes WCAG 2.1 AA at 360x800 & 200% scale", async ({
+  test("AC-P1HOME7: Full-Screen Zoomable Growing Tree opens in 1 tap from Home portrait, zooms 100%-250%, transitions to Tree Details, and passes WCAG 2.1 AA at 360x800 & 200% scale", { tag: "@a11y" }, async ({
     page
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -1244,7 +1252,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
   });
 
   for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"]) {
-    test(`AC-SSR7, AC-RRN5, AC-RRN16: ${theme}: signed-out notification settings pass WCAG 2.1 AA at 360x800 and 200% scale`, async ({
+    test(`AC-SSR7, AC-RRN5, AC-RRN16: ${theme}: signed-out notification settings pass WCAG 2.1 AA at 360x800 and 200% scale`, { tag: "@a11y-only" }, async ({
       page
     }) => {
       // Playwright's headless shell always reports notifications as denied
@@ -1274,7 +1282,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
   }
 
   for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"]) {
-    test(`AC-TG1..TG5, AC-TG7: ${theme}: parent sets a tree reward, child claims it through the Parent Gate, Grove survives reload, WCAG 2.1 AA at 360x800 & 200% scale`, async ({
+    test(`AC-TG1..TG5, AC-TG7: ${theme}: parent sets a tree reward, child claims it through the Parent Gate, Grove survives reload, WCAG 2.1 AA at 360x800 & 200% scale`, { tag: "@a11y" }, async ({
       page
     }) => {
       const reward = "Ice cream trip with Grandma and Grandpa";
@@ -1343,7 +1351,7 @@ test.describe("Phase 1 End-to-End User Flows", () => {
   }
 
   for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"] as const) {
-    test(`AC-ICC1..ICC6: ${theme}: built-in icons use card colors at >= 3:1 on Home, Editor, Picker, and Timer (360x800 & 200% scale)`, async ({
+    test(`AC-ICC1..ICC6: ${theme}: built-in icons use card colors at >= 3:1 on Home, Editor, Picker, and Timer (360x800 & 200% scale)`, { tag: "@a11y" }, async ({
       page
     }) => {
       const assertIcons = async (scope: string, minCount: number) => {

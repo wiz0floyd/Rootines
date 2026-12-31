@@ -62,7 +62,7 @@ Follow `CONTRIBUTING.md` and strict **Red → Green → Refactor** discipline fo
        ```bash
        pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e && pnpm test:db
        ```
-       Playwright tests the built `web/dist` through `vite preview`, so build before every `pnpm test:e2e` run. `pnpm test:e2e` is needed only when the change modifies the UI. CI applies the same rule to pull requests (path list in `.github/workflows/pwa-ci.yml`).
+       Playwright tests the built `web/dist` through `vite preview`, so build before every `pnpm test:e2e` run. Locally, `pnpm test:e2e` is needed only when the change modifies the UI. CI (`.github/workflows/pwa-ci.yml`) runs it on every pull request that changes code, in two jobs: functional tests (required to merge) and accessibility audits (not required; read the result before merging). Tag a test that runs audits `@a11y`, or `@a11y-only` if it does nothing else.
    - **Frozen Android POC (`app/`, behavioral reference only)**:
      - JVM Compose / Robolectric UI & WCAG tests (`app/src/test/`) + real Android Emulator instrumented UI tests (`app/src/androidTest/` on `Pixel 6` and compact `360dp` `Small Phone`).
      - Reset `AppTapDebouncer.reset()` in Robolectric tests and use `RootinesTestStateRule` + `performTestClick()` in instrumented tests; wrap API 36 minor-release calls in `try { ... } catch (_: Throwable)`.

@@ -31,7 +31,7 @@ pnpm test:e2e
 pnpm test:db
 ```
 
-`pnpm test:e2e` needs a build first and is required only for UI changes. `pnpm test:db` needs Docker or a `DATABASE_URL`, and is required for changes under `supabase/`. Test levels and coverage rules are in [`AGENTS.md`](AGENTS.md) section 3; environment problems are in [`docs/reference/local-dev.md`](docs/reference/local-dev.md).
+`pnpm test:e2e` needs a build first; locally it is required only for UI changes. CI runs it on every code pull request: functional tests must pass to merge, and accessibility audits report separately without blocking. `pnpm test:db` needs Docker or a `DATABASE_URL`, and is required for changes under `supabase/`. Test levels and coverage rules are in [`AGENTS.md`](AGENTS.md) section 3; environment problems are in [`docs/reference/local-dev.md`](docs/reference/local-dev.md).
 
 ## 4. Pull requests
 

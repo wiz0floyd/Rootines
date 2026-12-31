@@ -405,7 +405,7 @@ test.describe("Storybook Drawn Style: flat crayon buttons, tap wiggle & paper-st
   });
 });
 
-test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", () => {
+test.describe("Phase 1 WCAG 2.1 Level AA 5-Surface Audits (AC-P1S4, AC-P1S5)", { tag: "@a11y-only" }, () => {
   const viewports = [
     { name: "compact-360px", width: 360, height: 800, fontScalePercent: 100 },
     { name: "iphone-375px", width: 375, height: 812, fontScalePercent: 100 },
