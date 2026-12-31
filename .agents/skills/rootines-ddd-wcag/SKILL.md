@@ -22,7 +22,9 @@ Follow these steps in order. `AGENTS.md` holds the project facts and the rules e
 2. Update `README.md` if user-facing capabilities changed.
 3. Commit the docs (`docs: ...`) before writing tests or production code.
 
-## 3. Write failing tests
+## 3. Write failing tests (functional changes only)
+Skip for minor edits that don't change behavior, unless one breaks an existing test (`AGENTS.md` section 3).
+
 1. Write tests for each acceptance criterion at the levels listed in `AGENTS.md` section 3.
 2. If a synced model changes, also work through the checklist in `AGENTS.md` section 4.
 3. Run the tests and confirm they fail for the expected reason.
