@@ -720,6 +720,7 @@ export function HomeScreen({
         type="button"
         className="home-drawing-card"
         data-pencil-color="lavender"
+        data-testid="home-drawing-button"
         onClick={onOpenDrawingSpace}
       >
         <span className="home-drawing-card-main">

@@ -1,29 +1,11 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { act } from "react";
 import { App } from "../App";
 import { resetVaultForTests } from "../data/indexedDbVault";
 import { ModalSheet } from "../components/ModalSheet";
 import { leaveViewEntry, showViewEntry } from "../navigation/viewHistory";
-
-class FakeCloseWatcher {
-  static active: FakeCloseWatcher[] = [];
-  onclose: (() => void) | null = null;
-  constructor() {
-    FakeCloseWatcher.active.push(this);
-  }
-  destroy() {
-    FakeCloseWatcher.active = FakeCloseWatcher.active.filter((w) => w !== this);
-  }
-  static requestClose() {
-    const top = FakeCloseWatcher.active.at(-1);
-    if (!top) return;
-    top.destroy();
-    act(() => top.onclose?.());
-  }
-}
 
 const currentView = () => (window.history.state as { rootinesView?: string } | null)?.rootinesView;
 
@@ -35,7 +17,6 @@ function stubActivation(isActive: boolean) {
 }
 
 beforeEach(async () => {
-  FakeCloseWatcher.active = [];
   window.localStorage.clear();
   window.history.replaceState(null, "");
   await resetVaultForTests();
@@ -47,45 +28,58 @@ afterEach(() => {
   Reflect.deleteProperty(window.navigator, "userActivation");
 });
 
-describe("AC-P1BACK1: Back closes the top overlay", () => {
-  beforeEach(() => vi.stubGlobal("CloseWatcher", FakeCloseWatcher));
+const depth = () =>
+  (window.history.state as { overlayDepth?: number } | null)?.overlayDepth ?? 0;
 
-  it("closes only the top sheet", () => {
+function Sheets({ lower, upper, open = 2 }: { lower: () => void; upper: () => void; open?: number }) {
+  return (
+    <>
+      <ModalSheet isOpen={open > 0} title="Lower" onClose={lower}>a</ModalSheet>
+      <ModalSheet isOpen={open > 1} title="Upper" onClose={upper}>b</ModalSheet>
+    </>
+  );
+}
+
+describe("AC-P1BACK1: Back closes the top overlay", () => {
+  it("closes only the top sheet", async () => {
     const lower = vi.fn();
     const upper = vi.fn();
-    render(
-      <>
-        <ModalSheet isOpen title="Lower" onClose={lower}>a</ModalSheet>
-        <ModalSheet isOpen title="Upper" onClose={upper}>b</ModalSheet>
-      </>
-    );
-    FakeCloseWatcher.requestClose();
-    expect(upper).toHaveBeenCalledTimes(1);
+    render(<Sheets lower={lower} upper={upper} />);
+    await waitFor(() => expect(depth()).toBe(2));
+    window.history.back();
+    await waitFor(() => expect(upper).toHaveBeenCalledTimes(1));
     expect(lower).not.toHaveBeenCalled();
   });
 
-  it("keeps handling close requests while a sheet refuses to close", () => {
+  it("returns to the sheet's entry when it refuses to close, and keeps handling Back", async () => {
     const onClose = vi.fn();
     render(<ModalSheet isOpen title="Dirty" onClose={onClose}>a</ModalSheet>);
-    FakeCloseWatcher.requestClose();
-    FakeCloseWatcher.requestClose();
-    expect(onClose).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(depth()).toBe(1));
+    window.history.back();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(depth()).toBe(1));
+    window.history.back();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
   });
 
-  it("releases the watcher when the sheet closes", () => {
-    const { rerender } = render(<ModalSheet isOpen title="S" onClose={() => {}}>a</ModalSheet>);
-    expect(FakeCloseWatcher.active).toHaveLength(1);
-    rerender(<ModalSheet isOpen={false} title="S" onClose={() => {}}>a</ModalSheet>);
-    expect(FakeCloseWatcher.active).toHaveLength(0);
+  it("removes the entry when the sheet is closed on screen", async () => {
+    const noop = () => {};
+    const { rerender } = render(<Sheets lower={noop} upper={noop} open={1} />);
+    await waitFor(() => expect(depth()).toBe(1));
+    rerender(<Sheets lower={noop} upper={noop} open={0} />);
+    await waitFor(() => expect(depth()).toBe(0));
   });
 
   it("closes the full-screen tree", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: /zoom in on/i }));
-    await screen.findByRole("dialog");
-    FakeCloseWatcher.requestClose();
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(await screen.findByTestId("home-tree-zoom-button"));
+    await screen.findByTestId("tree-fullscreen-viewer");
+    await waitFor(() => expect(depth()).toBe(1));
+    window.history.back();
+    await waitFor(() =>
+      expect(screen.queryByTestId("tree-fullscreen-viewer")).not.toBeInTheDocument()
+    );
   });
 });
 
@@ -95,9 +89,9 @@ describe("View history", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: /drawing space/i }));
     expect(currentView()).toBe("drawing");
-    const back = vi.spyOn(window.history, "back");
+    const go = vi.spyOn(window.history, "go");
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(back).toHaveBeenCalledTimes(1);
+    expect(go).toHaveBeenCalledWith(-1);
     await waitFor(() => expect(currentView()).toBe("home"));
     expect(screen.getByRole("heading", { level: 1, name: /rootines/i })).toBeInTheDocument();
   });

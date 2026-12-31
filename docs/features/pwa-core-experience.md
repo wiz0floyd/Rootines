@@ -39,7 +39,6 @@ Every screen across all four themes (*Daylight*, *Bedtime Dark*, *Christmas Dayl
   - On Home with nothing open, Back leaves Rootines.
   - Using an on-screen Back or Home button does not leave anything extra behind for the device Back button.
   - When Rootines reopens straight onto a running timer, Back returns to Home once you have tapped the screen. Before that first tap the browser may leave the app.
-  - Closing sheets with Back needs a browser with close requests (Chrome and other Chromium browsers). Elsewhere, use the Close button.
 - **Daily & One-Time routine cards:**
   - Home shows the selected child's routines plus the **All Kids** ones, every day, grouped into **Daily Routines** and **One-Time Adventures**. Each card supports 1-tap **Copy** (`duplicateRoutine`) alongside **Edit** and **Start**/**Resume**, and **+ One-Time** opens quick adventure templates (*Baking Cookies*, *Rainy Day Craft*, *Park Picnic*, *Custom Adventure*) with **Start Now**.
   - Assigned routines display assigned-child badges (e.g., `For Zoe`). A routine assigned only to other children is hidden until one of them is selected, here and in the Tree Progress Sheet's per-routine stars. Reordering never moves the hidden routines, and **Parents Corner** still lists every routine.
@@ -148,7 +147,7 @@ Every Home, Timer, Drawing Space, and Parents Corner view uses centralized theme
 - **AC-P1DRW6 (Search, Filter, Usage Warning & Icon Pack Transfer):** Given mixed drawings and photos exist, search and *All*/*Drawings*/*Photos* filters show only matching items; deleting an icon referenced by routines or steps warns with the exact usage count; importing/exporting `.json` icon packs transfers valid icons cleanly.
 
 ### Parents Corner
-- **AC-P1BACK1 (Back closes the top overlay):** Given a sheet, dialog, or the full-screen tree is open in a browser with `CloseWatcher`, when a close request arrives, then only the top one closes; a dirty drawing shows the discard confirmation and a further close request is still handled.
+- **AC-P1BACK1 (Back closes the top overlay):** Given a sheet, dialog, or the full-screen tree is open when the user presses device Back, then only the top one closes; a dirty drawing shows the discard confirmation and a further Back is still handled.
 - **AC-P1BACK2 (On-screen Back leaves no duplicate entry):** Given the timer, Drawing Space, or Parents Corner was opened from Home, when the user leaves with an on-screen Back or Home button, then the app is back on the original Home history entry.
 - **AC-P1BACK3 (One entry deep):** Given a view other than Home is showing, when another view replaces it, then device Back still returns to Home.
 - **AC-P1BACK4 (Restored timer):** Given a timer opens without a tap, when the user first taps, then the timer's history entry is added.
