@@ -132,7 +132,7 @@ describe("AC-P1SYNC8: catch-up after sleep and remotely ended runs", () => {
     const actor = userEvent.setup();
     liveSessions = [remoteSession()];
     render(<App />);
-    await actor.click((await screen.findAllByRole("button", { name: /resume/i }))[0]!);
+    await actor.click(await screen.findByTestId(`home-active-banner-open-${child.id}`));
     await waitFor(() => expect(screen.queryByRole("banner")).toBeNull());
 
     liveSessions = [];
@@ -145,7 +145,7 @@ describe("AC-P1SYNC8: catch-up after sleep and remotely ended runs", () => {
     const actor = userEvent.setup();
     liveSessions = [remoteSession()];
     render(<App />);
-    await actor.click((await screen.findAllByRole("button", { name: /resume/i }))[0]!);
+    await actor.click(await screen.findByTestId(`home-active-banner-open-${child.id}`));
     await actor.click(await screen.findByRole("button", { name: "End Early" }));
     await actor.click(await screen.findByRole("button", { name: /keep running/i }));
 
