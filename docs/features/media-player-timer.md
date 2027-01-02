@@ -53,7 +53,6 @@ The choice is saved on this device only. It works signed out, and **Media Player
 
 - A routine started on another device does not show a tile until you open it and tap. Because Step Overtime is off in this mode, this device gets no overtime alert for it.
 - If the phone closes Rootines to save battery, the tile goes with it.
-- On iPhone and iPad it has not been tried yet.
 
 ## Acceptance Criteria
 
