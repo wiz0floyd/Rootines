@@ -90,3 +90,55 @@ describe("Push subscription for this device (AC-RRN5)", () => {
     expect(result.current.pushPrefs.showCurrentStep).toBe(true);
   });
 });
+
+describe("Media Player choice (AC-MPT3, AC-MPT6, AC-MPT7)", () => {
+  beforeEach(async () => {
+    window.localStorage.clear();
+    await resetVaultForTests();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "serviceWorker");
+  });
+
+  it("turns the step notification and Step Overtime off on the server, then brings Step Overtime back", async () => {
+    window.localStorage.setItem("rootines.showCurrentStep", "true");
+    const { adapter, result } = setup({ browserHasSubscription: true });
+    adapter.getPushSubscription.mockResolvedValue({
+      startRemindersEnabled: false,
+      routineStartAlertsEnabled: false,
+      stepOvertimeEnabled: true
+    });
+    await waitFor(() => expect(result.current.pushPrefs.stepOvertime).toBe(true));
+    expect(result.current.currentStepMode).toBe("notification");
+
+    await act(() => result.current.setCurrentStepMode("media"));
+    expect(result.current.currentStepMode).toBe("media");
+    expect(result.current.pushPrefs.showCurrentStep).toBe(false);
+    expect(window.localStorage.getItem("rootines.mediaPlayer")).toBe("true");
+    expect(adapter.updatePushSubscriptionPreferences.mock.calls.at(-1)![1]).toMatchObject({
+      showCurrentStepEnabled: false,
+      stepOvertimeEnabled: false
+    });
+
+    await act(() => result.current.setCurrentStepMode("off"));
+    expect(result.current.currentStepMode).toBe("off");
+    expect(adapter.updatePushSubscriptionPreferences.mock.calls.at(-1)![1]).toMatchObject({
+      stepOvertimeEnabled: true
+    });
+  });
+
+  it("remembers Step Overtime across a restart while Media Player is chosen", async () => {
+    window.localStorage.setItem("rootines.mediaPlayer", "true");
+    window.localStorage.setItem("rootines.heldStepOvertime", "true");
+    const { adapter, result } = setup({ browserHasSubscription: true });
+    adapter.getPushSubscription.mockResolvedValue({
+      startRemindersEnabled: false,
+      routineStartAlertsEnabled: false,
+      stepOvertimeEnabled: false
+    });
+    await waitFor(() => expect(result.current.pushPrefs.stepOvertime).toBe(true));
+    expect(result.current.currentStepMode).toBe("media");
+  });
+});

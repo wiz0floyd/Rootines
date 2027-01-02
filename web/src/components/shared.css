@@ -1241,6 +1241,11 @@ select:focus-visible,
   gap: 0;
 }
 
+.settings-radio-dot {
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
 .settings-group-detail {
   padding: 0 0.875rem 0.625rem;
   display: flex;

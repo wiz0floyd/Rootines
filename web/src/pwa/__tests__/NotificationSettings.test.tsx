@@ -53,20 +53,29 @@ describe("Notification & Chime Settings + Deep-Link Launch (AC-SSR6, AC-SSR7)", 
     expect(screen.getByRole("button", { name: /Open Family Sync/i })).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: /Follow Other Devices/ })).toBeNull();
 
-    const step = screen.getByRole("switch", { name: /Show Current Step/ });
-    expect(step).not.toBeChecked();
+    const choices = screen.getByRole("radiogroup", { name: "Show Current Step" });
+    expect(within(choices).getByRole("radio", { name: /^Off/ })).toBeChecked();
+    const step = within(choices).getByRole("radio", { name: /^Notification/ });
     await user.click(step);
     await waitFor(() => expect(step).toBeChecked());
     expect(window.localStorage.getItem("rootines.showCurrentStep")).toBe("true");
   });
 
-  it("keeps the step switch off and says why when notifications are refused", async () => {
+  it("selects Notification for a device that had the switch on (AC-MPT2)", async () => {
+    window.localStorage.setItem("rootines.showCurrentStep", "true");
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Notification settings/i }));
+    expect(await screen.findByRole("radio", { name: /^Notification/ })).toBeChecked();
+  });
+
+  it("keeps the step choice off and says why when notifications are refused", async () => {
     stubNotifications("denied");
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: /Notification settings/i }));
     expect(await screen.findByTestId("push-state-blocked")).toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: /Show Current Step/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /^Notification/ })).toBeNull();
   });
 
   it("shows the current step on leaving the app and clears it on return (AC-RRN2, AC-RRN3, AC-RRN4)", async () => {
@@ -169,6 +178,9 @@ describe("Notification settings on one screen (AC-RRN1, AC-RRN16, AC-RSA2, AC-RS
     leadMinutes: 5,
     scheduled: [{ id: "r1", title: "Bedtime", clock: "6:55 PM" }],
     onToggleChimes: vi.fn(),
+    stepMode: "off",
+    mediaSupported: true,
+    onStepMode: vi.fn(),
     onToggle: vi.fn(),
     onSendTest: vi.fn(),
     onLeadChange: vi.fn(),
@@ -181,17 +193,55 @@ describe("Notification settings on one screen (AC-RRN1, AC-RRN16, AC-RSA2, AC-RS
     render(<NotificationSettings {...base} prefs={{ ...DEVICE_PUSH_OFF, stepOvertime: true }} onToggle={onToggle} />);
     const during = screen.getByRole("region", { name: "During a Routine" });
     expect(within(during).getAllByRole("switch").map((s) => s.querySelector(".switch-row-title")!.textContent)).toEqual([
-      "Gentle Chimes", "Show Current Step", "Follow Other Devices", "Step Overtime"
+      "Gentle Chimes", "Follow Other Devices", "Step Overtime"
     ]);
     expect(screen.getByRole("switch", { name: /Step Overtime/ })).toBeChecked();
     for (const [name, kind] of [
-      [/Show Current Step/, "showCurrentStep"],
       [/Follow Other Devices/, "routineStartAlerts"],
       [/Time to Start/, "startReminders"]
     ] as const) {
       await user.click(screen.getByRole("switch", { name }));
       expect(onToggle).toHaveBeenLastCalledWith(kind);
     }
+  });
+
+  it("offers Off, Notification, and Media Player as one choice (AC-MPT1, AC-MPT3)", async () => {
+    const user = userEvent.setup();
+    const onStepMode = vi.fn();
+    render(<NotificationSettings {...base} onStepMode={onStepMode} />);
+    const group = screen.getByRole("radiogroup", { name: "Show Current Step" });
+    expect(within(group).getAllByRole("radio").map((r) => r.querySelector(".switch-row-title")!.textContent)).toEqual([
+      "Off", "Notification", "Media Player"
+    ]);
+    expect(within(group).getByRole("radio", { name: /^Off/ })).toBeChecked();
+    await user.click(within(group).getByRole("radio", { name: /^Media Player/ }));
+    expect(onStepMode).toHaveBeenLastCalledWith("media");
+  });
+
+  it("moves between choices with the arrow keys", async () => {
+    const user = userEvent.setup();
+    const onStepMode = vi.fn();
+    render(<NotificationSettings {...base} onStepMode={onStepMode} />);
+    screen.getByRole("radio", { name: /^Off/ }).focus();
+    await user.keyboard("{ArrowDown}");
+    expect(onStepMode).toHaveBeenLastCalledWith("notification");
+  });
+
+  it("still offers Media Player when notifications are blocked (AC-MPT4)", () => {
+    render(<NotificationSettings {...base} pushState="blocked" localStep="blocked" />);
+    expect(screen.queryByRole("radio", { name: /^Notification/ })).toBeNull();
+    expect(screen.getByRole("radio", { name: /^Media Player/ })).toBeInTheDocument();
+  });
+
+  it("does not offer Media Player where media controls are missing (AC-MPT5)", () => {
+    render(<NotificationSettings {...base} mediaSupported={false} />);
+    expect(screen.queryByRole("radio", { name: /^Media Player/ })).toBeNull();
+  });
+
+  it("hides Step Overtime while Media Player is chosen (AC-MPT7)", () => {
+    render(<NotificationSettings {...base} stepMode="media" prefs={{ ...DEVICE_PUSH_OFF, stepOvertime: true }} />);
+    expect(screen.queryByRole("switch", { name: /Step Overtime/ })).toBeNull();
+    expect(screen.getByRole("switch", { name: /Follow Other Devices/ })).toBeInTheDocument();
   });
 
   it("shows the reminder time and schedule only while Time to Start is on", async () => {

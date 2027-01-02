@@ -71,6 +71,13 @@ import {
   type DevicePushPrefs
 } from "../pwa/devicePushPreferences";
 import { readShowCurrentStep, writeShowCurrentStep } from "../pwa/runningRoutineNotification";
+import type { CurrentStepMode } from "../components/CurrentStepChoice";
+import {
+  readHeldStepOvertime,
+  readMediaPlayerOn,
+  writeHeldStepOvertime,
+  writeMediaPlayerOn
+} from "../media/mediaPlayerPreferences";
 
 export type CloudSyncState = "local" | "synced" | "syncing" | "offline" | "error";
 
@@ -208,6 +215,9 @@ export interface RoutineStoreContextValue {
   pushBusy: boolean;
   pushError: string | null;
   toggleDevicePush(kind: DevicePushKind): Promise<void>;
+  /** How the running step is shown outside the app; one way at a time. */
+  currentStepMode: CurrentStepMode;
+  setCurrentStepMode(mode: CurrentStepMode): Promise<void>;
   sendTestPushReminder(): Promise<TestReminderResult>;
 }
 
@@ -220,11 +230,13 @@ function localPushPrefs(): DevicePushPrefs {
 }
 
 function toServerPushPrefs(prefs: DevicePushPrefs) {
+  // The media player replaces both the step notification and the overtime alert
+  const media = readMediaPlayerOn();
   return {
     startRemindersEnabled: prefs.startReminders,
     routineStartAlertsEnabled: prefs.routineStartAlerts,
-    showCurrentStepEnabled: prefs.showCurrentStep,
-    stepOvertimeEnabled: prefs.stepOvertime
+    showCurrentStepEnabled: prefs.showCurrentStep && !media,
+    stepOvertimeEnabled: prefs.stepOvertime && !media
   };
 }
 
@@ -1040,7 +1052,7 @@ export function RoutineStoreProvider({
           ...local,
           startReminders: serverSub.startRemindersEnabled,
           routineStartAlerts: serverSub.routineStartAlertsEnabled,
-          stepOvertime: serverSub.stepOvertimeEnabled
+          stepOvertime: readMediaPlayerOn() ? readHeldStepOvertime() : serverSub.stepOvertimeEnabled
         });
         const lead = settingsRef.current.defaultReminderLeadMinutes;
         if (
@@ -1120,6 +1132,66 @@ export function RoutineStoreProvider({
         setPushError(
           err instanceof Error ? err.message : "Could not update notification settings."
         );
+      } finally {
+        setPushBusy(false);
+      }
+    },
+    [adapter, authUser, deviceId, household, savePushSubscription]
+  );
+
+  const [mediaPlayerOn, setMediaPlayerOn] = useState(readMediaPlayerOn);
+  const currentStepMode: CurrentStepMode = mediaPlayerOn
+    ? "media"
+    : pushPrefs.showCurrentStep
+      ? "notification"
+      : "off";
+
+  const setCurrentStepMode = useCallback(
+    async (mode: CurrentStepMode) => {
+      const current = pushPrefsRef.current;
+      const show = mode === "notification";
+      const media = mode === "media";
+      setPushError(null);
+      if (show && !current.showCurrentStep) {
+        const permission =
+          Notification.permission === "default"
+            ? await Notification.requestPermission()
+            : Notification.permission;
+        if (permission !== "granted") {
+          setPushError("Allow notifications for Rootines to show the current step.");
+          return;
+        }
+      }
+      if (media && !readMediaPlayerOn()) writeHeldStepOvertime(current.stepOvertime);
+      writeMediaPlayerOn(media);
+      writeShowCurrentStep(show);
+      const next = { ...current, showCurrentStep: show };
+      pushPrefsRef.current = next;
+      setPushPrefs(next);
+      setMediaPlayerOn(media);
+
+      if (!authUser || !household) return;
+      setPushBusy(true);
+      try {
+        if (pushSubscribedRef.current) {
+          if (isAnyDevicePushOn(next)) {
+            await adapter.updatePushSubscriptionPreferences?.(deviceId, toServerPushPrefs(next));
+          } else {
+            await unsubscribeBrowserPush();
+            await adapter.deletePushSubscription?.(deviceId);
+            pushSubscribedRef.current = false;
+          }
+        } else if (show && getConfiguredVapidPublicKey()) {
+          const result = await subscribeBrowserPush(getConfiguredVapidPublicKey());
+          if (result.keys) await savePushSubscription(result.keys, next);
+        }
+      } catch (err) {
+        // The choice already works on this device; only the server copy failed
+        if (!show) {
+          setPushError(
+            err instanceof Error ? err.message : "Could not update notification settings."
+          );
+        }
       } finally {
         setPushBusy(false);
       }
@@ -2360,6 +2432,8 @@ export function RoutineStoreProvider({
       pushBusy,
       pushError,
       toggleDevicePush,
+      currentStepMode,
+      setCurrentStepMode,
       sendTestPushReminder
     }),
     [
@@ -2424,6 +2498,8 @@ export function RoutineStoreProvider({
       pushBusy,
       pushError,
       toggleDevicePush,
+      currentStepMode,
+      setCurrentStepMode,
       sendTestPushReminder
     ]
   );

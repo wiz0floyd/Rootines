@@ -24,6 +24,8 @@ import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import { useCrayonTapFeedback } from "./components/crayonTapFeedback";
 import { isAnyDevicePushOn } from "./pwa/devicePushPreferences";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
+import { isMediaPlayerSupported } from "./media/mediaStepPlayer";
+import { useMediaStepPlayer, type MediaCommand } from "./media/useMediaStepPlayer";
 import {
   detectPushReminderState,
   extractOpenTimerParam,
@@ -147,6 +149,8 @@ function RootinesAppContent() {
     pushBusy,
     pushError,
     toggleDevicePush,
+    currentStepMode,
+    setCurrentStepMode,
     sendTestPushReminder
   } = useRoutineStore();
 
@@ -359,6 +363,23 @@ function RootinesAppContent() {
     []
   );
 
+  const [mediaSupported] = useState(isMediaPlayerSupported);
+  const mediaPlayerOn = mediaSupported && currentStepMode === "media";
+  const [mediaCommand, setMediaCommand] = useState<{ action: MediaCommand } | null>(null);
+  const clearMediaCommand = useCallback(() => setMediaCommand(null), []);
+  // The timer screen acts on the tile, so that a finished run is recorded as usual
+  useMediaStepPlayer(
+    mediaPlayerOn ? activeTimerState : null,
+    { chimes: parentSettings.chimesEnabled, isChristmas: tokens.isChristmas },
+    (action) => {
+      setMediaCommand({ action });
+      if (viewRef.current !== "timer") {
+        showViewEntry("timer");
+        setView("timer");
+      }
+    }
+  );
+
   const handleStartRoutine = useCallback(
     (routine: Routine, overrideTargetEpochMillis?: number | null) => {
       // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
@@ -384,7 +405,7 @@ function RootinesAppContent() {
       if (firstSeg) {
         void playCue(firstSeg.soundCue, {
           isChristmas: tokens.isChristmas,
-          enabled: parentSettings.chimesEnabled
+          enabled: parentSettings.chimesEnabled && !mediaPlayerOn
         });
       }
       showViewEntry("timer");
@@ -394,6 +415,7 @@ function RootinesAppContent() {
       authUser?.displayName,
       children,
       deviceId,
+      mediaPlayerOn,
       parentSettings.chimesEnabled,
       publishLiveSession,
       selectedChild,
@@ -821,6 +843,9 @@ function RootinesAppContent() {
             onExitToHome={handleExitTimerToHome}
             onMinimizeToHome={handleMinimizeTimerToHome}
             onSwitchChildSession={handleResumeLiveSession}
+            mediaPlayerOn={mediaPlayerOn}
+            mediaCommand={mediaCommand}
+            onMediaCommandHandled={clearMediaCommand}
           />
         ) : view === "preview" && previewRoutine ? (
           <RoutinePreviewScreen
@@ -933,6 +958,13 @@ function RootinesAppContent() {
             if (pushBusy) return;
             setPushTestStatus(null);
             void toggleDevicePush(kind);
+          }}
+          stepMode={currentStepMode}
+          mediaSupported={mediaSupported}
+          onStepMode={(mode) => {
+            if (pushBusy) return;
+            setPushTestStatus(null);
+            void setCurrentStepMode(mode);
           }}
           onSendTest={() => {
             setPushTestStatus(null);

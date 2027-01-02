@@ -10,7 +10,7 @@ Start a routine, then leave the app. Your phone shows the child's name, the curr
 
 You can also follow a routine that is being run on another device, and get one gentle alert when a step runs past its time.
 
-Each choice is a separate switch on each device.
+Each choice is separate on each device. Instead of the notification you can show the step as a [media player tile](media-player-timer.md).
 
 ---
 
@@ -32,10 +32,11 @@ Open **Notification & Chime Settings** (the bell). Everything is on one screen, 
 
 **During a Routine**
 
+**Show Current Step** is a choice of one: **Off**, **Notification** (shows the current step when you leave Rootines during a routine), or [**Media Player**](media-player-timer.md). It needs no Family Sync.
+
 | Switch | What it does | Needs Family Sync |
 | :--- | :--- | :--- |
 | **Gentle Chimes** | Plays chimes while Rootines is open | No |
-| **Show Current Step** | Shows the current step when you leave Rootines during a routine | No |
 | **Follow Other Devices** | Tells you when a routine starts on another device, then shows its steps without sound | Yes |
 | **Step Overtime** | Sends one alert when a step runs past its time in the background | Yes |
 
@@ -45,7 +46,7 @@ Open **Notification & Chime Settings** (the bell). Everything is on one screen, 
 | :--- | :--- | :--- |
 | **Time to Start** | Sends [start-time reminders](server-side-reminders.md) for scheduled routines. While it is on, the default reminder time and the upcoming reminders appear below it | Yes |
 
-**Show Current Step**, **Follow Other Devices**, **Step Overtime**, and **Time to Start** are off until you turn them on. **Follow Other Devices** replaces **When Someone Starts a Routine**: a device that had that on keeps it on.
+**Show Current Step** is **Off**, and **Follow Other Devices**, **Step Overtime**, and **Time to Start** are off, until you turn them on. With **Media Player** chosen, **Step Overtime** is hidden and off. **Follow Other Devices** replaces **When Someone Starts a Routine**: a device that had that on keeps it on.
 
 ### What the notification says
 

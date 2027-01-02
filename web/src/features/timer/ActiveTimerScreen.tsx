@@ -38,6 +38,8 @@ import { TimerStepActionSheet } from "./TimerStepActionSheet";
 import "../../components/shared.css";
 import "./timer.css";
 
+import type { MediaCommand } from "../../media/useMediaStepPlayer";
+
 export interface ActiveTimerScreenProps {
   timerState: ActiveTimerState;
   isChristmas: boolean;
@@ -45,6 +47,11 @@ export interface ActiveTimerScreenProps {
   onExitToHome: () => void;
   onMinimizeToHome?: () => void;
   onSwitchChildSession?: (session: LiveRoutineSession) => void;
+  /** The media player is playing the step chimes, so this screen stays quiet. */
+  mediaPlayerOn?: boolean;
+  /** A button pressed on the media tile. */
+  mediaCommand?: { action: MediaCommand } | null;
+  onMediaCommandHandled?: () => void;
 }
 
 function formatTargetClock(epochMillis: number): string {
@@ -79,7 +86,10 @@ export function ActiveTimerScreen({
   onStateChange,
   onExitToHome,
   onMinimizeToHome,
-  onSwitchChildSession
+  onSwitchChildSession,
+  mediaPlayerOn = false,
+  mediaCommand = null,
+  onMediaCommandHandled
 }: ActiveTimerScreenProps) {
   const {
     authUser,
@@ -131,6 +141,9 @@ export function ActiveTimerScreen({
 
   const stateRef = useRef<ActiveTimerState>(timerState);
   stateRef.current = timerState;
+
+  // The media player plays the step chimes itself
+  const stepChimes = parentSettings.chimesEnabled && !mediaPlayerOn;
 
   const committedRunIdRef = useRef<string | null>(
     timerState.completionCommitted ? timerState.runId : null
@@ -276,7 +289,7 @@ export function ActiveTimerScreen({
         };
         void playCue("overtime", {
           isChristmas,
-          enabled: parentSettings.chimesEnabled
+          enabled: stepChimes
         });
         setAnnouncement(
           `${currentSeg.title} is now in gentle overtime. Take your time.`
@@ -300,7 +313,7 @@ export function ActiveTimerScreen({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [commitState, isChristmas, parentSettings.chimesEnabled, timerState.status]);
+  }, [commitState, isChristmas, stepChimes, timerState.status]);
 
   // Commit routine completion strictly ONCE when entering finished status (daily routines only)
   useEffect(() => {
@@ -438,7 +451,7 @@ export function ActiveTimerScreen({
       if (next.status === "finished") {
         void playCue(next.finishedOnTime ? "celebration" : "celebrationLate", {
           isChristmas,
-          enabled: parentSettings.chimesEnabled
+          enabled: stepChimes
         });
         setAnnouncement(`${next.routineSnapshot.title} complete!`);
         return;
@@ -446,13 +459,13 @@ export function ActiveTimerScreen({
       const nextSeg = next.routineSnapshot.segments[next.currentSegmentIndex];
       void playCue(completedStep ? "starPop" : nextSeg?.soundCue || "chime", {
         isChristmas,
-        enabled: parentSettings.chimesEnabled
+        enabled: stepChimes
       });
       if (nextSeg) {
         setAnnouncement(`Now on step ${next.currentSegmentIndex + 1}: ${nextSeg.title}.`);
       }
     },
-    [isChristmas, parentSettings.chimesEnabled]
+    [isChristmas, stepChimes]
   );
 
   const handleTogglePause = () => {
@@ -496,6 +509,17 @@ export function ActiveTimerScreen({
     commitState(next, true, now);
     playTransitionCue(next);
   };
+
+  // Play, Pause, and Next from the media tile
+  const handledCommandRef = useRef<object | null>(null);
+  useEffect(() => {
+    if (!mediaCommand || handledCommandRef.current === mediaCommand) return;
+    handledCommandRef.current = mediaCommand;
+    onMediaCommandHandled?.();
+    if (stateRef.current.status === "finished") return;
+    if (mediaCommand.action === "next") handleCompleteStep();
+    else handleTogglePause();
+  }, [mediaCommand]);
 
   const handleLiveReorder = (orderedIds: string[]) => {
     const now = Date.now();
