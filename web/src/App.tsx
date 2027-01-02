@@ -24,6 +24,7 @@ import { SketchbookBackdrop } from "./components/SketchbookBackdrop";
 import { useCrayonTapFeedback } from "./components/crayonTapFeedback";
 import { isAnyDevicePushOn } from "./pwa/devicePushPreferences";
 import { setSwReloadDeferred } from "./pwa/swUpdater";
+import { readTickLevel, writeTickLevel } from "./media/mediaPlayerPreferences";
 import { isMediaPlayerSupported } from "./media/mediaStepPlayer";
 import { useMediaStepPlayer, type MediaCommand } from "./media/useMediaStepPlayer";
 import {
@@ -365,12 +366,13 @@ function RootinesAppContent() {
 
   const [mediaSupported] = useState(isMediaPlayerSupported);
   const mediaPlayerOn = mediaSupported && currentStepMode === "media";
+  const [tickLevel, setTickLevel] = useState(readTickLevel);
   const [mediaCommand, setMediaCommand] = useState<{ action: MediaCommand } | null>(null);
   const clearMediaCommand = useCallback(() => setMediaCommand(null), []);
   // The timer screen acts on the tile, so that a finished run is recorded as usual
   useMediaStepPlayer(
     mediaPlayerOn ? activeTimerState : null,
-    { chimes: parentSettings.chimesEnabled, isChristmas: tokens.isChristmas },
+    { chimes: parentSettings.chimesEnabled, isChristmas: tokens.isChristmas, tickLevel },
     (action) => {
       setMediaCommand({ action });
       if (viewRef.current !== "timer") {
@@ -961,6 +963,11 @@ function RootinesAppContent() {
           }}
           stepMode={currentStepMode}
           mediaSupported={mediaSupported}
+          tickLevel={tickLevel}
+          onTickLevel={(level) => {
+            writeTickLevel(level);
+            setTickLevel(level);
+          }}
           onStepMode={(mode) => {
             if (pushBusy) return;
             setPushTestStatus(null);

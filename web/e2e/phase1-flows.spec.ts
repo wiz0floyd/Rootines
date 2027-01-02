@@ -1281,6 +1281,9 @@ test.describe("Phase 1 End-to-End User Flows", () => {
       await media.click();
       await expect(media).toHaveAttribute("aria-checked", "true");
       await expect(notification).toHaveAttribute("aria-checked", "false");
+      const tick = sheet.getByRole("slider", { name: "Tick Volume" });
+      await expect(tick).toHaveValue("5");
+      expect((await tick.boundingBox())!.height).toBeGreaterThanOrEqual(48);
       await assertWcagAndTargets(page, `Notification settings ${theme} 360x800`);
 
       await page.addStyleTag({ content: "html { font-size: 200% !important; }" });

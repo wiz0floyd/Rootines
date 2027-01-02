@@ -21,6 +21,9 @@ export interface NotificationSettingsProps {
   stepMode: CurrentStepMode;
   mediaSupported: boolean;
   onStepMode(mode: CurrentStepMode): void;
+  /** 0 (faintest) to 10, for the Media Player. */
+  tickLevel: number;
+  onTickLevel(level: number): void;
   onToggleChimes(): void;
   onToggle(kind: DevicePushKind): void;
   onSendTest(): void;
@@ -53,6 +56,8 @@ export function NotificationSettings({
   stepMode,
   mediaSupported,
   onStepMode,
+  tickLevel,
+  onTickLevel,
   onToggleChimes,
   onToggle,
   onSendTest,
@@ -108,6 +113,30 @@ export function NotificationSettings({
             offered={stepChoices}
             onChange={onStepMode}
           />
+          {stepMode === "media" ? (
+            <div className="settings-group settings-tick">
+              <label className="switch-row-title" htmlFor="settings-tick-volume">
+                Tick Volume
+              </label>
+              <span id="settings-tick-note" className="switch-row-desc">
+                A soft tick keeps the timer going when locked
+              </span>
+              <input
+                id="settings-tick-volume"
+                type="range"
+                min="0"
+                max="10"
+                step="1"
+                value={tickLevel}
+                aria-describedby="settings-tick-note"
+                onChange={(event) => onTickLevel(Number(event.target.value))}
+              />
+              <div className="switch-row-desc settings-tick-ends" aria-hidden="true">
+                <span>Quietest</span>
+                <span>Louder</span>
+              </div>
+            </div>
+          ) : null}
         </section>
       ) : null}
 

@@ -5,12 +5,15 @@ import {
   MEDIA_TAIL_SECONDS,
   buildStepWav,
   createMediaStepPlayer,
-  isMediaPlayerSupported
+  isMediaPlayerSupported,
+  tickAmplitude
 } from "../mediaStepPlayer";
 
 const NOW = Date.UTC(2027, 0, 2, 12, 0, 0);
 const RATE = 11025;
-const OPTIONS = { chimes: true, isChristmas: false };
+const OPTIONS = { chimes: true, isChristmas: false, tickLevel: 5 };
+/** Loudest a tick at this level can be, as a 16-bit sample. */
+const tickPeak = (level: number) => Math.ceil(tickAmplitude(level) * 0x7fff);
 
 function startRun(): ActiveTimerState {
   return startRoutineRun({
@@ -74,38 +77,42 @@ function setup() {
   const { session, handlers } = fakeSession();
   const onTogglePause = vi.fn();
   const onNext = vi.fn();
+  const files: Uint8Array[] = [];
   let urls = 0;
   const player = createMediaStepPlayer({
     audio,
     session: session as unknown as MediaSession,
-    createUrl: () => `blob:${++urls}`,
+    createUrl: (bytes) => {
+      files.push(bytes);
+      return `blob:${++urls}`;
+    },
     revokeUrl: vi.fn(),
     onTogglePause,
     onNext
   });
-  return { audio, session, handlers, onTogglePause, onNext, player };
+  return { audio, session, handlers, onTogglePause, onNext, player, files };
 }
 
 describe("Step track (AC-MPT8, AC-MPT9, AC-MPT13)", () => {
-  it("has the step chime, silence, then the overtime chime at the step's end", () => {
+  it("has the step chime, silence, only ticks, then the overtime chime at the step's end", () => {
     const wav = buildStepWav({ leadCue: "chime", remainingSeconds: 60, ...OPTIONS });
     expect(wav.length).toBe(44 + (60 + MEDIA_TAIL_SECONDS) * RATE * 2);
     expect(peak(wav, 0, 1)).toBeGreaterThan(1000);
-    expect(peak(wav, 2, 59.9)).toBe(0);
+    expect(peak(wav, 2, 59.9)).toBeLessThanOrEqual(tickPeak(5));
     expect(peak(wav, 60, 61)).toBeGreaterThan(1000);
-    expect(peak(wav, 62, 60 + MEDIA_TAIL_SECONDS)).toBe(0);
+    expect(peak(wav, 62, 60 + MEDIA_TAIL_SECONDS)).toBeLessThanOrEqual(tickPeak(5));
   });
 
   it("has no lead chime when resuming mid-step, and no overtime chime once past time", () => {
     const resumed = buildStepWav({ leadCue: null, remainingSeconds: 30, ...OPTIONS });
-    expect(peak(resumed, 0, 29.9)).toBe(0);
+    expect(peak(resumed, 0, 29.9)).toBeLessThanOrEqual(tickPeak(5));
     const late = buildStepWav({ leadCue: null, remainingSeconds: -5, ...OPTIONS });
-    expect(peak(late, 0, 10)).toBe(0);
+    expect(peak(late, 0, 10)).toBeLessThanOrEqual(tickPeak(5));
   });
 
-  it("is silent throughout with Gentle Chimes off", () => {
-    const wav = buildStepWav({ leadCue: "chime", remainingSeconds: 10, chimes: false, isChristmas: false });
-    expect(peak(wav, 0, 20)).toBe(0);
+  it("only ticks with Gentle Chimes off", () => {
+    const wav = buildStepWav({ ...OPTIONS, leadCue: "chime", remainingSeconds: 10, chimes: false });
+    expect(peak(wav, 0, 20)).toBeLessThanOrEqual(tickPeak(5));
   });
 });
 
@@ -169,6 +176,31 @@ describe("Media step player (AC-MPT8..AC-MPT12)", () => {
     expect(audio.src).not.toBe(first);
     expect(audio.loop).toBe(true);
     expect(audio.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps ticking after the step's audio runs out, but not in the finish sound (AC-MPT17)", () => {
+    const { audio, player, files } = setup();
+    let state = startRun();
+    player.sync(state, OPTIONS);
+    audio.onended!();
+    expect(peak(files.at(-1)!, 5, 5.015)).toBeGreaterThan(0);
+
+    while (state.status !== "finished") state = completeCurrentStep(state, NOW + 1000);
+    player.sync(state, OPTIONS);
+    const finish = files.at(-1)!;
+    const seconds = (finish.length - 44) / 2 / RATE;
+    // The celebration has faded by its last 10 ms, where a tick would not start anyway:
+    expect(peak(finish, seconds - 0.01, seconds)).toBeLessThan(tickPeak(5));
+  });
+
+  it("reloads the step at a new tick level without repeating its chime", () => {
+    const { player, files } = setup();
+    const state = startRun();
+    player.sync(state, OPTIONS);
+    player.sync(state, { ...OPTIONS, tickLevel: 10 });
+    expect(files).toHaveLength(2);
+    expect(peak(files[1]!, 0.1, 0.9)).toBe(0);
+    expect(peak(files[1]!, 5, 5.015)).toBeGreaterThan(tickPeak(5));
   });
 
   it("pauses with the routine and passes tile buttons on", () => {
@@ -245,5 +277,25 @@ describe("Media Player support (AC-MPT5)", () => {
     Object.defineProperty(navigator, "mediaSession", { configurable: true, value: {} });
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)");
     expect(isMediaPlayerSupported()).toBe(true);
+  });
+});
+
+describe("Tick (AC-MPT17, AC-MPT18)", () => {
+  it("puts the middle 20 dB and the bottom 60 dB below the top", () => {
+    expect(tickAmplitude(10)).toBeCloseTo(0.08, 6);
+    expect(tickAmplitude(5)).toBeCloseTo(0.008, 6);
+    expect(tickAmplitude(0)).toBeCloseTo(0.00008, 8);
+    for (let level = 1; level <= 10; level++) {
+      expect(tickAmplitude(level)).toBeGreaterThan(tickAmplitude(level - 1));
+    }
+  });
+
+  it.each([0, 5, 10])("ticks every second at level %i, before and after the step's end", (tickLevel) => {
+    const wav = buildStepWav({ ...OPTIONS, tickLevel, leadCue: null, remainingSeconds: 30 });
+    for (const second of [5, 6, 29, 40, 329]) {
+      expect(peak(wav, second, second + 0.015)).toBeGreaterThan(0);
+      expect(peak(wav, second, second + 0.015)).toBeLessThanOrEqual(tickPeak(tickLevel));
+      expect(peak(wav, second + 0.1, second + 0.9)).toBe(0);
+    }
   });
 });

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
@@ -181,6 +181,8 @@ describe("Notification settings on one screen (AC-RRN1, AC-RRN16, AC-RSA2, AC-RS
     stepMode: "off",
     mediaSupported: true,
     onStepMode: vi.fn(),
+    tickLevel: 5,
+    onTickLevel: vi.fn(),
     onToggle: vi.fn(),
     onSendTest: vi.fn(),
     onLeadChange: vi.fn(),
@@ -216,6 +218,20 @@ describe("Notification settings on one screen (AC-RRN1, AC-RRN16, AC-RSA2, AC-RS
     expect(within(group).getByRole("radio", { name: /^Off/ })).toBeChecked();
     await user.click(within(group).getByRole("radio", { name: /^Media Player/ }));
     expect(onStepMode).toHaveBeenLastCalledWith("media");
+  });
+
+  it("offers Tick Volume only with Media Player, set to the middle (AC-MPT15)", () => {
+    const onTickLevel = vi.fn();
+    const { rerender } = render(<NotificationSettings {...base} onTickLevel={onTickLevel} />);
+    expect(screen.queryByRole("slider", { name: "Tick Volume" })).toBeNull();
+
+    rerender(<NotificationSettings {...base} stepMode="media" onTickLevel={onTickLevel} />);
+    const slider = screen.getByRole("slider", { name: "Tick Volume" });
+    expect(slider).toHaveValue("5");
+    expect(slider).toHaveAttribute("min", "0");
+    expect(slider).toHaveAttribute("max", "10");
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(onTickLevel).toHaveBeenLastCalledWith(0);
   });
 
   it("moves between choices with the arrow keys", async () => {
