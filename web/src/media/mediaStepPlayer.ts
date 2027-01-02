@@ -9,14 +9,30 @@ export const MEDIA_TAIL_SECONDS = 300;
 /** Chrome shows a tile only for media of 5 seconds or more. */
 const SILENT_LOOP_SECONDS = 10;
 const ACTIONS = ["play", "pause", "nexttrack"] as const;
+/** Peak of the loudest tick, as a share of full scale. */
+const LOUDEST_TICK = 0.08;
+
+/**
+ * Phones can stop audio that is completely silent, so the step ticks once a second.
+ * Level 0..10 runs -60 dB to -20 dB at the middle, then up to 0 dB.
+ */
+export function tickAmplitude(level: number) {
+  const decibels = level <= 5 ? -60 + 8 * level : -20 + 4 * (level - 5);
+  return LOUDEST_TICK * 10 ** (decibels / 20);
+}
 
 export function isMediaPlayerSupported(): boolean {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return false;
   return typeof (globalThis as { MediaMetadata?: unknown }).MediaMetadata === "function";
 }
 
-/** A mono 16-bit WAV of silence with cues written into it. Silent samples are never touched. */
-function buildWav(seconds: number, cues: { cue: string; atSeconds: number }[], isChristmas: boolean) {
+/** A mono 16-bit WAV of silence with a tick each second (if any) and cues written over it. */
+function buildWav(
+  seconds: number,
+  cues: { cue: string; atSeconds: number }[],
+  isChristmas: boolean,
+  tick = 0
+) {
   const samples = Math.round(seconds * RATE);
   const bytes = new Uint8Array(44 + samples * 2);
   const view = new DataView(bytes.buffer);
@@ -37,6 +53,16 @@ function buildWav(seconds: number, cues: { cue: string; atSeconds: number }[], i
   ascii(36, "data");
   view.setUint32(40, samples * 2, true);
 
+  if (tick > 0) {
+    const length = Math.round(RATE * 0.015);
+    for (let second = 0; second < Math.floor(seconds); second++) {
+      for (let i = 0; i < length; i++) {
+        const value = tick * Math.exp((-6 * i) / length) * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+        view.setInt16(44 + (second * RATE + i) * 2, Math.round(value * 0x7fff), true);
+      }
+    }
+  }
+
   for (const { cue, atSeconds } of cues) {
     const pcm = synthesizeCuePcm(cue, isChristmas);
     const start = Math.round(atSeconds * RATE);
@@ -55,14 +81,15 @@ export interface StepWavInput {
   remainingSeconds: number;
   chimes: boolean;
   isChristmas: boolean;
+  tickLevel: number;
 }
 
-export function buildStepWav({ leadCue, remainingSeconds, chimes, isChristmas }: StepWavInput) {
+export function buildStepWav({ leadCue, remainingSeconds, chimes, isChristmas, tickLevel }: StepWavInput) {
   const remaining = Math.max(0, Math.ceil(remainingSeconds));
   const cues: { cue: string; atSeconds: number }[] = [];
   if (chimes && leadCue) cues.push({ cue: leadCue, atSeconds: 0 });
   if (chimes && remaining > 0) cues.push({ cue: "overtime", atSeconds: remaining });
-  return buildWav(remaining + MEDIA_TAIL_SECONDS, cues, isChristmas);
+  return buildWav(remaining + MEDIA_TAIL_SECONDS, cues, isChristmas, tickAmplitude(tickLevel));
 }
 
 export interface MediaAudio {
@@ -89,12 +116,13 @@ export interface MediaStepPlayerDeps {
 export interface MediaStepOptions {
   chimes: boolean;
   isChristmas: boolean;
+  tickLevel: number;
 }
 
 export function createMediaStepPlayer(deps: MediaStepPlayerDeps) {
   const { audio, session } = deps;
   let state: ActiveTimerState | null = null;
-  let options: MediaStepOptions = { chimes: true, isChristmas: false };
+  let options: MediaStepOptions = { chimes: true, isChristmas: false, tickLevel: 5 };
   let url: string | null = null;
   /** What the loaded audio was made for. */
   let trackKey: string | null = null;
@@ -161,9 +189,9 @@ export function createMediaStepPlayer(deps: MediaStepPlayerDeps) {
     if (!state) return;
     const remainingSeconds = (state.segmentEndEpochMillis - Date.now()) / 1000;
     load(buildStepWav({ leadCue, remainingSeconds, ...options }), false);
-    // When the file runs out, keep the tile with silence so that no chime repeats
+    // When the file runs out, keep the tile with ticks alone, so that no chime repeats
     audio.onended = () => {
-      load(buildWav(SILENT_LOOP_SECONDS, [], false), true);
+      load(buildWav(SILENT_LOOP_SECONDS, [], false, tickAmplitude(options.tickLevel)), true);
       start();
     };
     audio.ontimeupdate = () => {
@@ -224,7 +252,9 @@ export function createMediaStepPlayer(deps: MediaStepPlayerDeps) {
 
   function sync(next: ActiveTimerState | null, nextOptions: MediaStepOptions) {
     const optionsChanged =
-      options.chimes !== nextOptions.chimes || options.isChristmas !== nextOptions.isChristmas;
+      options.chimes !== nextOptions.chimes ||
+      options.isChristmas !== nextOptions.isChristmas ||
+      options.tickLevel !== nextOptions.tickLevel;
     options = nextOptions;
     if (!next) return stop();
     if (next.status === "finished") return finish(next);

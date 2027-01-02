@@ -7,7 +7,7 @@ export type MediaCommand = "next" | "togglePause";
 /** Keeps the media tile in step with the running routine. Pass a null state to remove it. */
 export function useMediaStepPlayer(
   state: ActiveTimerState | null,
-  { chimes, isChristmas }: MediaStepOptions,
+  { chimes, isChristmas, tickLevel }: MediaStepOptions,
   onCommand: (command: MediaCommand) => void
 ): void {
   const playerRef = useRef<ReturnType<typeof createMediaStepPlayer> | null>(null);
@@ -27,8 +27,8 @@ export function useMediaStepPlayer(
         onNext: () => onCommandRef.current("next")
       });
     }
-    playerRef.current.sync(state, { chimes, isChristmas });
-  }, [state, chimes, isChristmas]);
+    playerRef.current.sync(state, { chimes, isChristmas, tickLevel });
+  }, [state, chimes, isChristmas, tickLevel]);
 
   useEffect(() => () => playerRef.current?.stop(), []);
 }

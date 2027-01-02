@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
@@ -63,6 +63,19 @@ describe("Media Player during a routine (AC-MPT8, AC-MPT10, AC-MPT11, AC-MPT13)"
 
   const chimesHeardFromApp = (cue: { mock: { calls: unknown[][] } }) =>
     cue.mock.calls.filter(([, options]) => (options as { enabled?: boolean })?.enabled !== false);
+
+  it("keeps the Tick Volume after a reload (AC-MPT16)", async () => {
+    const user = userEvent.setup();
+    const openSlider = async () => {
+      await user.click(await screen.findByRole("button", { name: /Notification settings/i }));
+      return screen.findByRole("slider", { name: "Tick Volume" });
+    };
+    render(<App />);
+    fireEvent.change(await openSlider(), { target: { value: "2" } });
+    cleanup();
+    render(<App />);
+    expect(await openSlider()).toHaveValue("2");
+  });
 
   it("puts the step on the tile and leaves the chimes to the player", async () => {
     const { user, morning, cue } = await startMorning();
