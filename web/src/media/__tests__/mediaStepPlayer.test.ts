@@ -239,21 +239,11 @@ describe("Media Player support (AC-MPT5)", () => {
     Reflect.deleteProperty(navigator, "mediaSession");
   });
 
-  function stub(userAgent: string, maxTouchPoints = 0) {
+  it("is offered wherever the browser has media controls, iPhone included", () => {
+    expect(isMediaPlayerSupported()).toBe(false);
     vi.stubGlobal("MediaMetadata", class {});
     Object.defineProperty(navigator, "mediaSession", { configurable: true, value: {} });
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
-    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: maxTouchPoints });
-  }
-
-  it("is offered on Android, not on iPhone, iPad, or without media controls", () => {
-    expect(isMediaPlayerSupported()).toBe(false);
-    stub("Mozilla/5.0 (Linux; Android 16)");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)");
     expect(isMediaPlayerSupported()).toBe(true);
-    stub("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)");
-    expect(isMediaPlayerSupported()).toBe(false);
-    stub("Mozilla/5.0 (Macintosh; Intel Mac OS X)", 5);
-    expect(isMediaPlayerSupported()).toBe(false);
-    Reflect.deleteProperty(navigator, "maxTouchPoints");
   });
 });

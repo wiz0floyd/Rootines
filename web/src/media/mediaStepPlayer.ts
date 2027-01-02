@@ -12,11 +12,7 @@ const ACTIONS = ["play", "pause", "nexttrack"] as const;
 
 export function isMediaPlayerSupported(): boolean {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return false;
-  if (typeof (globalThis as { MediaMetadata?: unknown }).MediaMetadata !== "function") return false;
-  const ua = navigator.userAgent;
-  // iPadOS reports a Mac, but has a touch screen. Media playback there is untested.
-  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  return !ios;
+  return typeof (globalThis as { MediaMetadata?: unknown }).MediaMetadata === "function";
 }
 
 /** A mono 16-bit WAV of silence with cues written into it. Silent samples are never touched. */

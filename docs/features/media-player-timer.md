@@ -27,7 +27,7 @@ Open **Notification & Chime Settings**. Under **Show Current Step**, choose one:
 
 The choice is saved on this device only. It works signed out, and **Media Player** does not need notification permission. If this browser cannot show notifications, **Notification** is not offered.
 
-**Media Player** is not offered on iPhone or iPad, or in a browser without media controls.
+**Media Player** is not offered in a browser without media controls.
 
 ### While it is chosen
 
@@ -52,7 +52,8 @@ The choice is saved on this device only. It works signed out, and **Media Player
 ### Limits
 
 - A routine started on another device does not show a tile until you open it and tap. Because Step Overtime is off in this mode, this device gets no overtime alert for it.
-- If Android closes Rootines to save battery, the tile goes with it.
+- If the phone closes Rootines to save battery, the tile goes with it.
+- On iPhone and iPad it has not been tried yet.
 
 ## Acceptance Criteria
 
@@ -60,7 +61,7 @@ The choice is saved on this device only. It works signed out, and **Media Player
 - **AC-MPT2**: Given a device that had the Show Current Step switch on, when the settings sheet opens, then **Notification** is selected.
 - **AC-MPT3**: Given any choice, when another is selected, then only the new one is selected, and it is still selected after reloading.
 - **AC-MPT4**: Given notifications are blocked or unsupported, when the sheet opens, then Notification is not offered and Media Player still is.
-- **AC-MPT5**: Given an iPhone, an iPad, or a browser without media controls, when the sheet opens, then Media Player is not offered.
+- **AC-MPT5**: Given a browser without media controls, when the sheet opens, then Media Player is not offered.
 - **AC-MPT6**: Given Media Player is selected, when the app is left during a routine, then no current-step notification is shown.
 - **AC-MPT7**: Given Step Overtime is on, when Media Player is selected, then the Step Overtime switch is hidden and the saved subscription has it off; when another choice is selected, then it is on again.
 - **AC-MPT8**: Given Media Player is selected, when a routine is started, then the player plays that step's chime followed by silence, with the title, step number, routine name, and progress on the tile.
