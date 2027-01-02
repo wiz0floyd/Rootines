@@ -732,3 +732,33 @@ test("AC-RP2: Start stays on screen while the preview's steps scroll", async ({ 
   await page.getByRole("button", { name: /preview morning preschool/i }).click();
   await expect(page.getByTestId("routine-preview-start-btn")).toBeInViewport({ ratio: 1 });
 });
+
+for (const scale of [100, 200]) {
+  test(`AC-RP5: choosing a finish time moves nothing at ${scale}% text`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2027, 0, 4, 12, 0, 0));
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await page.evaluate((pct) => {
+      document.documentElement.style.fontSize = `${pct}%`;
+    }, scale);
+    await page.getByRole("button", { name: /preview morning preschool/i }).click();
+
+    const layout = () =>
+      page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".routine-preview-goal-btn, .routine-preview-step"
+          )
+        ).map((el) =>
+          // Layout box, so the tap animation on the pressed button is not counted.
+          [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].join(",")
+        )
+      );
+
+    const before = await layout();
+    for (const choice of ["none", "onTime"]) {
+      await page.getByTestId(`routine-preview-goal-${choice}`).click();
+      expect(await layout(), `layout after choosing ${choice}`).toEqual(before);
+    }
+  });
+}

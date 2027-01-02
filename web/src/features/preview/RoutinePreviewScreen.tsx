@@ -118,8 +118,11 @@ export function RoutinePreviewScreen({
         <p className="routine-preview-meta">
           For {childName} · {routine.segments.length} {stepWord} · {minutesLabel(totalSeconds)}
         </p>
-        {target !== null && (
-          <p className="routine-preview-meta">Done by {clockLabel(target)}</p>
+        {/* Keeps its line with no goal, so choosing one never moves the buttons. */}
+        {scheduled !== null && (
+          <p className="routine-preview-meta">
+            {target !== null ? `Done by ${clockLabel(target)}` : "No finish time"}
+          </p>
         )}
       </header>
 
@@ -135,7 +138,9 @@ export function RoutinePreviewScreen({
               aria-pressed={choice === option.value}
               onClick={() => setChoice(option.value)}
             >
-              {choice === option.value && <span aria-hidden="true">✓</span>}
+              <span className="routine-preview-goal-check" aria-hidden="true">
+                ✓
+              </span>
               <span>{option.label}</span>
             </button>
           ))}
