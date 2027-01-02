@@ -16,7 +16,7 @@ description: >-
    ```
 2. Confirm the newest `pwa-ci.yml` run on `main` passed and the live site serves it (version at the bottom of Parents Corner).
 3. Confirm Cloud has every migration the release needs (`rootines-ship-cloud`).
-4. Draft notes for families: **Fixed** / **New**, **Good to know** (include anything not yet checked on real phones), and **For developers** (PRs, migrations).
+4. Draft notes for families: **Fixed** / **New**, **Good to know** (behavior and limits families need; no test notes, because the user's OK means it was tested on real devices), and **For developers** (PRs, migrations).
 5. Show the version number and notes to the user and wait for approval.
 6. Publish (this creates the tag):
    ```powershell
