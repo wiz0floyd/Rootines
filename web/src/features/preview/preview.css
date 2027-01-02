@@ -1,0 +1,119 @@
+.routine-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+  /* Room for the fixed Start button below the last step. */
+  padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+}
+
+.routine-preview-back {
+  align-self: flex-start;
+}
+
+.routine-preview-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  text-align: center;
+}
+
+.routine-preview-medallion {
+  width: 6rem;
+  height: 6rem;
+  border-radius: 50%;
+  border: 3px solid var(--routine-border, var(--color-card-border));
+  background-color: #fffdf7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.routine-preview-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.routine-preview-meta {
+  margin: 0;
+  color: var(--color-ink);
+}
+
+.routine-preview-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.routine-preview-goal-hint {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--color-ink);
+}
+
+.routine-preview-goal-btn {
+  flex: 1 1 9rem;
+}
+
+.routine-preview-goal-btn[aria-pressed="true"] {
+  border-width: 4px;
+}
+
+.routine-preview-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.routine-preview-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 2px solid var(--color-card-border);
+  border-radius: var(--crayon-radius-btn);
+  background-color: var(--color-card);
+  color: var(--color-ink);
+}
+
+.routine-preview-step-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.routine-preview-step-title {
+  flex: 1 1 6rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+/* Fixed, not sticky: html and body clip overflow-x, which stops sticky from pinning. */
+.routine-preview-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
+  background-color: var(--color-paper-warm);
+}
+
+.routine-preview-start {
+  width: 100%;
+  min-height: 72px;
+  font-size: 1.5rem;
+}

@@ -727,6 +727,46 @@
   min-width: 0;
 }
 
+/* The picture and name open the preview: one button laid over both keeps the h3 a heading. */
+.home-routine-card .home-routine-info {
+  position: relative;
+}
+
+.home-routine-preview-btn {
+  position: absolute;
+  inset: 0;
+  min-height: 48px;
+  border: none;
+  border-radius: var(--crayon-radius-btn);
+  background: transparent;
+  cursor: pointer;
+}
+
+.home-routine-preview-btn:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+/* Badge on the picture's corner, so it takes no width from the title and step count. */
+.home-routine-preview-chevron {
+  position: absolute;
+  left: 2.9rem;
+  top: calc(50% + 0.75rem);
+  width: 1.5rem;
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid var(--routine-border, var(--color-card-border));
+  background-color: var(--color-card);
+  color: var(--color-ink);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .home-routine-icon-frame {
   width: 4.25rem;
   height: 4.25rem;

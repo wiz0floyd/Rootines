@@ -160,7 +160,7 @@ async function solveParentGate(page: Page) {
   await modal.getByRole("button", { name: String(answer), exact: true }).click();
 }
 
-type SurfaceId = "home" | "routine-editor" | "active-timer" | "drawing-space" | "parents-corner";
+type SurfaceId = "home" | "routine-editor" | "active-timer" | "drawing-space" | "parents-corner" | "routine-preview";
 
 const SURFACES: readonly { id: SurfaceId; label: string; open: (page: Page) => Promise<void> }[] = [
   {
@@ -168,6 +168,14 @@ const SURFACES: readonly { id: SurfaceId; label: string; open: (page: Page) => P
     label: "Home",
     async open() {
       // Already on hydrated Home view.
+    }
+  },
+  {
+    id: "routine-preview",
+    label: "Routine Preview",
+    async open(page) {
+      await page.getByRole("button", { name: /preview morning preschool/i }).click();
+      await expect(page.getByTestId("routine-preview-start-btn")).toBeVisible();
     }
   },
   {
@@ -716,4 +724,11 @@ test.describe("Paper surfaces & compact Home layout (AC-DS9..DS13)", () => {
       }
     });
   }
+});
+
+test("AC-RP2: Start stays on screen while the preview's steps scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /preview morning preschool/i }).click();
+  await expect(page.getByTestId("routine-preview-start-btn")).toBeInViewport({ ratio: 1 });
 });

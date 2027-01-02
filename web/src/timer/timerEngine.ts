@@ -137,6 +137,26 @@ export function resolveScheduledTargetEpochMillis(
   return target;
 }
 
+export type FinishChoice = "onTime" | "late" | "none";
+
+/** A scheduled finish time 1 minute to 3 hours ahead can be used without asking. */
+export function isInLaunchWindow(targetEpochMillis: number, nowEpochMillis: number): boolean {
+  const diff = targetEpochMillis - nowEpochMillis;
+  return diff >= 60_000 && diff <= 3 * 3_600_000;
+}
+
+/** Finish goal for a grown-up's choice, measured from the moment of the press. */
+export function finishChoiceTargetEpochMillis(
+  routine: Routine,
+  choice: FinishChoice,
+  nowEpochMillis: number
+): number | null {
+  if (choice === "none") return null;
+  const total = routine.segments.reduce((sum, seg) => sum + effectivePlannedSeconds(seg), 0);
+  const seconds = choice === "late" ? Math.max(120, total - 300) : total;
+  return nowEpochMillis + seconds * 1000;
+}
+
 function computeEffectiveTargetEpochMillis(
   routine: Routine,
   nowEpochMillis: number

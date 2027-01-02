@@ -17,7 +17,7 @@ import { SortableList, type SortableItemControls } from "../../components/Sortab
 import { useRoutineStore, type CloudSyncState } from "../../data/routineStore";
 import { ParentGateModal } from "../parents/ParentGateModal";
 import { StarCheck } from "../stars/StarCheck";
-import { resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
+import { isInLaunchWindow, resolveScheduledTargetEpochMillis } from "../../timer/timerEngine";
 import { ChildProfileSheet } from "./ChildProfileSheet";
 import {
   OneTimeStarterSheet,
@@ -41,6 +41,7 @@ export interface HomeScreenProps {
   onDismissInstall?: () => void;
   onStartRoutine: (routine: Routine, overrideTargetEpochMillis?: number | null) => void;
   onResumeLiveSession?: (session: LiveRoutineSession) => void;
+  onPreviewRoutine: (routine: Routine) => void;
   onOpenDrawingSpace: () => void;
   onOpenParentsCorner: () => void;
   onEditCustomIconFromPicker?: (iconId: string) => void;
@@ -77,7 +78,7 @@ function formatBannerTime(ms: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function findActiveSession(
+export function findActiveSession(
   routine: Routine,
   liveSessions: Record<string, LiveRoutineSession>,
   preferredChildId?: string
@@ -130,6 +131,7 @@ export function HomeScreen({
   onDismissInstall,
   onStartRoutine,
   onResumeLiveSession,
+  onPreviewRoutine,
   onOpenDrawingSpace,
   onOpenParentsCorner,
   onEditCustomIconFromPicker
@@ -190,8 +192,7 @@ export function HomeScreen({
       onStartRoutine(routine, null);
       return;
     }
-    const diffMs = scheduled - now;
-    if (diffMs >= 60_000 && diffMs <= 3 * 3_600_000) {
+    if (isInLaunchWindow(scheduled, now)) {
       onStartRoutine(routine, scheduled);
       return;
     }
@@ -383,6 +384,18 @@ export function HomeScreen({
                 {routine.segments.length} {stepWord} · {totalMinutes} min
               </p>
             </div>
+            {!active && (
+              <>
+                <span className="home-routine-preview-chevron" aria-hidden="true">›</span>
+                <button
+                  type="button"
+                  className="home-routine-preview-btn"
+                  data-testid={`home-routine-preview-btn-${routine.id}`}
+                  aria-label={`Preview ${routine.title}`}
+                  onClick={() => onPreviewRoutine(routine)}
+                />
+              </>
+            )}
           </div>
           {reorderControls ? reorderControls.renderDragHandle() : null}
         </div>

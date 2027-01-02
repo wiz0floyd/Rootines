@@ -1,9 +1,6 @@
 import { useMemo } from "react";
-import {
-  RoutineReminderCalculator,
-  effectivePlannedSeconds,
-  type Routine
-} from "@rootines/domain";
+import { RoutineReminderCalculator, type Routine } from "@rootines/domain";
+import { finishChoiceTargetEpochMillis } from "../../timer/timerEngine";
 import { ModalSheet } from "../../components/ModalSheet";
 import "../../components/shared.css";
 
@@ -30,14 +27,9 @@ export function StartDeadlinePromptSheet({
   const options = useMemo(() => {
     if (!routine) return null;
     const nowMillis = Date.now();
-    const totalSeconds = routine.segments.reduce(
-      (sum, seg) => sum + effectivePlannedSeconds(seg),
-      0
-    );
-    const exactFitMillis = nowMillis + totalSeconds * 1000;
+    const exactFitMillis = finishChoiceTargetEpochMillis(routine, "onTime", nowMillis)!;
     const hasFlexible = routine.segments.some((seg) => seg.flexible);
-    const lateTrimSeconds = Math.max(120, totalSeconds - 300);
-    const lateTrimMillis = nowMillis + lateTrimSeconds * 1000;
+    const lateTrimMillis = finishChoiceTargetEpochMillis(routine, "late", nowMillis)!;
     const usualGoal = RoutineReminderCalculator.formatClockTime(
       routine.targetHour,
       routine.targetMinute
