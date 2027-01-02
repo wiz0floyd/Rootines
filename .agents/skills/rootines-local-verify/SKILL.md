@@ -13,7 +13,7 @@ Read `docs/reference/local-dev.md` first; it covers the pnpm, port, and Docker t
 1. In a new worktree: `pnpm install --frozen-lockfile`.
 2. `pnpm typecheck`
 3. `pnpm test`
-4. `pnpm build` (Playwright serves `web/dist`, so build first).
+4. `pnpm build` (Playwright serves `web/dist`, so build first). Then save the local copy of the build: `node .agents/skills/rootines-ddd-wcag/capture-mockup.mjs`.
 5. UI changes only: set `E2E_PORT` to a free port, then `pnpm test:e2e`.
 6. Changes under `supabase/`: start Docker Desktop, then `pnpm test:db`.
 

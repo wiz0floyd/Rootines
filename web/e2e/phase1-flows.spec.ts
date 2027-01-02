@@ -1270,16 +1270,40 @@ test.describe("Phase 1 End-to-End User Flows", () => {
       const sheet = page.getByTestId("quick-notification-settings-sheet");
       await expect(sheet.getByTestId("push-state-local-only")).toBeVisible();
       await expect(sheet.getByRole("button", { name: /Open Family Sync/i })).toBeVisible();
-      const step = sheet.getByRole("switch", { name: /Show Current Step/i });
-      await expect(step).toHaveAttribute("aria-checked", "false");
-      await step.click();
-      await expect(step).toHaveAttribute("aria-checked", "true");
+      // AC-MPT1..3: one radio group, so the step is shown one way or not at all
+      const choices = sheet.getByRole("radiogroup", { name: "Show Current Step" });
+      const off = choices.getByRole("radio", { name: /^Off/ });
+      const notification = choices.getByRole("radio", { name: /^Notification/ });
+      const media = choices.getByRole("radio", { name: /^Media Player/ });
+      await expect(off).toHaveAttribute("aria-checked", "true");
+      await notification.click();
+      await expect(notification).toHaveAttribute("aria-checked", "true");
+      await media.click();
+      await expect(media).toHaveAttribute("aria-checked", "true");
+      await expect(notification).toHaveAttribute("aria-checked", "false");
       await assertWcagAndTargets(page, `Notification settings ${theme} 360x800`);
 
       await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
       await assertWcagAndTargets(page, `Notification settings ${theme} 360x800 @ 200% scale`);
     });
   }
+
+  test("AC-MPT8, AC-MPT10: Media Player shows the running step on the media tile", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("rootines.mediaPlayer", "true");
+    });
+    await page.goto("/");
+    await waitForHomeHydrated(page);
+    await page.getByRole("button", { name: "Start Morning Preschool" }).click();
+    await page.getByRole("button", { name: /Run Without Clock Goal/i }).click();
+
+    const title = () => page.evaluate(() => navigator.mediaSession.metadata?.title ?? "");
+    await expect.poll(title).not.toBe("");
+    const first = await title();
+    expect(await page.evaluate(() => navigator.mediaSession.playbackState)).toBe("playing");
+    await page.getByRole("button", { name: /Done Step/i }).click();
+    await expect.poll(title).not.toBe(first);
+  });
 
   for (const theme of ["daylight", "bedtime-dark", "christmas-daylight", "christmas-dark"]) {
     test(`AC-TG1..TG5, AC-TG7: ${theme}: parent sets a tree reward, child claims it through the Parent Gate, Grove survives reload, WCAG 2.1 AA at 360x800 & 200% scale`, { tag: "@a11y" }, async ({

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AccessibleSwitchRow } from "./AccessibleSwitchRow";
+import { CurrentStepChoice, type CurrentStepMode } from "./CurrentStepChoice";
 import type { DevicePushKind, DevicePushPrefs } from "../pwa/devicePushPreferences";
 import { isAnyDevicePushOn } from "../pwa/devicePushPreferences";
 import type { PushReminderDeviceState } from "../pwa/pushReminders";
@@ -17,6 +18,9 @@ export interface NotificationSettingsProps {
   error: string | null;
   leadMinutes: number;
   scheduled: { id: string; title: string; clock: string }[];
+  stepMode: CurrentStepMode;
+  mediaSupported: boolean;
+  onStepMode(mode: CurrentStepMode): void;
   onToggleChimes(): void;
   onToggle(kind: DevicePushKind): void;
   onSendTest(): void;
@@ -46,6 +50,9 @@ export function NotificationSettings({
   error,
   leadMinutes,
   scheduled,
+  stepMode,
+  mediaSupported,
+  onStepMode,
   onToggleChimes,
   onToggle,
   onSendTest,
@@ -55,6 +62,11 @@ export function NotificationSettings({
   const canPush = pushState === "enabled" || pushState === "ready-off";
   const isBlocked = pushState === "blocked" || localStep === "blocked";
   const showLocalStep = localStep === "available" && !isBlocked && pushState !== "ios-browser";
+  const stepChoices: CurrentStepMode[] = [
+    "off",
+    ...(showLocalStep ? (["notification"] as const) : []),
+    ...(mediaSupported ? (["media"] as const) : [])
+  ];
 
   return (
     <div className="form-stack" data-testid={canPush ? "push-state-ready" : undefined}>
@@ -65,14 +77,6 @@ export function NotificationSettings({
           checked={chimesEnabled}
           onToggle={onToggleChimes}
         />
-        {showLocalStep ? (
-          <AccessibleSwitchRow
-            title="Show Current Step"
-            description="When you leave Rootines"
-            checked={prefs.showCurrentStep}
-            onToggle={() => onToggle("showCurrentStep")}
-          />
-        ) : null}
         {canPush ? (
           <>
             <AccessibleSwitchRow
@@ -81,15 +85,31 @@ export function NotificationSettings({
               checked={prefs.routineStartAlerts}
               onToggle={() => onToggle("routineStartAlerts")}
             />
-            <AccessibleSwitchRow
-              title="Step Overtime"
-              description="One alert if a step runs over"
-              checked={prefs.stepOvertime}
-              onToggle={() => onToggle("stepOvertime")}
-            />
+            {stepMode !== "media" ? (
+              <AccessibleSwitchRow
+                title="Step Overtime"
+                description="One alert if a step runs over"
+                checked={prefs.stepOvertime}
+                onToggle={() => onToggle("stepOvertime")}
+              />
+            ) : null}
           </>
         ) : null}
       </SettingsGroup>
+
+      {stepChoices.length > 1 ? (
+        <section className="settings-group-section" aria-labelledby="settings-current-step">
+          <h3 id="settings-current-step" className="settings-group-title">
+            Show Current Step
+          </h3>
+          <CurrentStepChoice
+            labelledBy="settings-current-step"
+            value={stepMode}
+            offered={stepChoices}
+            onChange={onStepMode}
+          />
+        </section>
+      ) : null}
 
       {canPush ? (
         <SettingsGroup id="settings-starting-routine" title="Starting a Routine">
