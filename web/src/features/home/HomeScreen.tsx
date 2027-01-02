@@ -385,16 +385,13 @@ export function HomeScreen({
               </p>
             </div>
             {!active && (
-              <>
-                <span className="home-routine-preview-chevron" aria-hidden="true">›</span>
-                <button
-                  type="button"
-                  className="home-routine-preview-btn"
-                  data-testid={`home-routine-preview-btn-${routine.id}`}
-                  aria-label={`Preview ${routine.title}`}
-                  onClick={() => onPreviewRoutine(routine)}
-                />
-              </>
+              <button
+                type="button"
+                className="home-routine-preview-btn"
+                data-testid={`home-routine-preview-btn-${routine.id}`}
+                aria-label={`Preview ${routine.title}`}
+                onClick={() => onPreviewRoutine(routine)}
+              />
             )}
           </div>
           {reorderControls ? reorderControls.renderDragHandle() : null}
