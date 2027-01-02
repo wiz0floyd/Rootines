@@ -33,15 +33,21 @@ The choice is saved on this device only. It works signed out, and **Media Player
 
 - No current-step notification is shown.
 - **Step Overtime** is hidden and its alert is off on this device. Your Step Overtime setting comes back when you choose something else.
-- **Gentle Chimes** still decides whether there is any chime. With it off, the player is silent.
+- **Gentle Chimes** still decides whether there is any chime. With it off, the player plays only the tick.
 - Each chime is heard once: the player plays it, and the app does not play it again.
 - **Follow Other Devices** works as before.
+
+### Tick Volume
+
+While the routine's tile is playing, a short soft tick sounds once a second. Phones can stop audio that is completely silent, and with it the overtime chime and the title change.
+
+**Tick Volume** appears under **Show Current Step** while **Media Player** is chosen. The middle is the default. **Quietest** is very hard to hear, and some phones may treat it as silence: if the overtime chime goes missing, turn the tick up. The choice is saved on this device only.
 
 ### During a routine
 
 - The tile appears when you start a routine, or at your next tap on a running one (Done, resume, and so on). Browsers only let audio start from a tap.
 - It shows the child and step ("Ava · Brush Teeth"), the step number and routine ("Step 3 of 6 · Bedtime"), and the step's progress.
-- Each step starts with its chime, then stays quiet until time is up, when the overtime chime plays once. The tile's title then ends in "is taking extra time".
+- Each step starts with its chime, then only ticks until time is up, when the overtime chime plays once. The tile's title then ends in "is taking extra time".
 - **Pause** pauses the routine, and **Play** resumes it. The paused title ends in "paused".
 - **Next** is the same as **Done**.
 - After the last step the finish sound plays and the tile goes away. It also goes away when you end the routine.
@@ -68,5 +74,10 @@ The choice is saved on this device only. It works signed out, and **Media Player
 - **AC-MPT10**: Given a playing tile, when Pause then Play is pressed, then the routine pauses and resumes.
 - **AC-MPT11**: Given a playing tile, when Next is pressed, then the current step is completed and the tile shows the next one.
 - **AC-MPT12**: Given the last step, when it is completed, then the finish sound plays once and the tile is removed; ending the routine removes the tile at once.
-- **AC-MPT13**: Given Media Player is playing, when the app would play a step chime, then it stays silent; with Gentle Chimes off, the player is silent too.
+- **AC-MPT13**: Given Media Player is playing, when the app would play a step chime, then it stays silent; with Gentle Chimes off, the player plays only the tick.
 - **AC-MPT14**: Given Media Player is selected, when the sheet is shown on a 360px phone at 200% text in any of the 4 themes, then the choices fit without sideways scrolling, each is at least 48px tall, and the selected one is marked by shape as well as color.
+- **AC-MPT15**: Given Media Player is selected, when the sheet is shown, then a "Tick Volume" slider is set to the middle; with any other choice there is no slider.
+- **AC-MPT16**: Given the slider is moved, when the app is reloaded, then it keeps its position.
+- **AC-MPT17**: Given a playing step, then a tick sounds each second, before and after the overtime chime and after the step's audio runs out; the finish sound has no tick.
+- **AC-MPT18**: Given the slider, then its middle plays the tick 20 dB below the loudest setting and its lowest plays it 60 dB below.
+- **AC-MPT19**: Given a 360px phone at 200% text in any of the 4 themes, then the slider fits without sideways scrolling, is at least 48px tall, and its track has at least 3:1 contrast.
