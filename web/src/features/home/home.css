@@ -727,6 +727,26 @@
   min-width: 0;
 }
 
+/* The picture and name open the preview: one button laid over both keeps the h3 a heading. */
+.home-routine-card .home-routine-info {
+  position: relative;
+}
+
+.home-routine-preview-btn {
+  position: absolute;
+  inset: 0;
+  min-height: 48px;
+  border: none;
+  border-radius: var(--crayon-radius-btn);
+  background: transparent;
+  cursor: pointer;
+}
+
+.home-routine-preview-btn:focus-visible {
+  outline: 3px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
 .home-routine-icon-frame {
   width: 4.25rem;
   height: 4.25rem;

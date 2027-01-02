@@ -4,6 +4,7 @@ import {
   RoutineReminderCalculator,
   USE_DEFAULT_REMINDER_MINUTES,
   effectivePlannedSeconds,
+  type ChildProfile,
   type LiveRoutineSession,
   type Routine
 } from "@rootines/domain";
@@ -12,6 +13,8 @@ import { vault } from "./data/indexedDbVault";
 import { RoutineStoreProvider, useRoutineStore } from "./data/routineStore";
 import { DrawingSpaceScreen, SketchCanvasModal } from "./features/drawing";
 import { HomeScreen } from "./features/home";
+import { findActiveSession } from "./features/home/HomeScreen";
+import { RoutinePreviewScreen } from "./features/preview/RoutinePreviewScreen";
 import { ParentGateModal, ParentsCornerScreen } from "./features/parents";
 import { ActiveTimerScreen } from "./features/timer";
 import { useTheme } from "./theme/useTheme";
@@ -45,7 +48,27 @@ import {
 } from "./timer/timerEngine";
 import { leaveViewEntry, showViewEntry } from "./navigation/viewHistory";
 
-type AppView = "home" | "timer" | "drawing" | "parents";
+/** The child a routine runs for: the selected one, unless the routine is assigned elsewhere. */
+function resolveRoutineChild(
+  routine: Routine,
+  children: ChildProfile[],
+  selectedChild: ChildProfile | null | undefined
+): ChildProfile | null {
+  if (
+    routine.assignedChildIds.length > 0 &&
+    (!selectedChild || !routine.assignedChildIds.includes(selectedChild.id))
+  ) {
+    return (
+      children.find((c) => c.id === routine.assignedChildIds[0]) ??
+      selectedChild ??
+      children[0] ??
+      null
+    );
+  }
+  return selectedChild ?? children[0] ?? null;
+}
+
+type AppView = "home" | "timer" | "drawing" | "parents" | "preview";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -175,7 +198,7 @@ function RootinesAppContent() {
   hasActiveTimerRef.current = activeTimerState !== null;
 
   useEffect(() => {
-    setSwReloadDeferred(view === "timer");
+    setSwReloadDeferred(view === "timer" || view === "preview");
     return () => {
       setSwReloadDeferred(false);
     };
@@ -183,6 +206,9 @@ function RootinesAppContent() {
   const requireParentGateRef = useRef(parentSettings.requireParentGate);
   requireParentGateRef.current = parentSettings.requireParentGate;
   const parentGateUnlockedRef = useRef(false);
+  const [previewRoutineId, setPreviewRoutineId] = useState<string | null>(null);
+  const previewRoutineIdRef = useRef(previewRoutineId);
+  previewRoutineIdRef.current = previewRoutineId;
 
   // Return cleanly to Home on browser Back; re-enforce Parent Gate on browser Forward to Parents Corner.
   useEffect(() => {
@@ -208,6 +234,10 @@ function RootinesAppContent() {
       }
       if (targetView === "timer" && hasActiveTimerRef.current) {
         setView("timer");
+        return;
+      }
+      if (targetView === "preview" && previewRoutineIdRef.current) {
+        setView("preview");
         return;
       }
       setDrawingInitialEditIconId(null);
@@ -334,14 +364,7 @@ function RootinesAppContent() {
       // Unlock Web Audio inside the user gesture for iOS Safari / mobile autoplay rules.
       void unlockAudioContext();
       const now = Date.now();
-      const targetChild =
-        routine.assignedChildIds.length > 0 &&
-        (!selectedChild || !routine.assignedChildIds.includes(selectedChild.id))
-          ? (children.find((c) => c.id === routine.assignedChildIds[0]) ??
-              selectedChild ??
-              children[0] ??
-              null)
-          : (selectedChild ?? children[0] ?? null);
+      const targetChild = resolveRoutineChild(routine, children, selectedChild);
       const childId = targetChild?.id ?? routine.assignedChildIds[0] ?? "child_primary";
       const childName = targetChild?.name ?? "Kiddo";
       const next = startRoutineRun({
@@ -379,6 +402,27 @@ function RootinesAppContent() {
       tokens.isChristmas
     ]
   );
+
+  const handlePreviewRoutine = useCallback((routine: Routine) => {
+    setPreviewRoutineId(routine.id);
+    showViewEntry("preview");
+    setView("preview");
+  }, []);
+
+  const handleLeavePreview = useCallback(() => {
+    setView("home");
+    leaveViewEntry();
+  }, []);
+
+  const previewRoutine = routines.find((r) => r.id === previewRoutineId) ?? null;
+  const previewChild = previewRoutine
+    ? resolveRoutineChild(previewRoutine, children, selectedChild)
+    : null;
+
+  // A routine deleted on another device while it is previewed returns to Home.
+  useEffect(() => {
+    if (view === "preview" && !previewRoutine) handleLeavePreview();
+  }, [view, previewRoutine, handleLeavePreview]);
 
   const handleStartRoutineRef = useRef(handleStartRoutine);
   handleStartRoutineRef.current = handleStartRoutine;
@@ -778,6 +822,19 @@ function RootinesAppContent() {
             onMinimizeToHome={handleMinimizeTimerToHome}
             onSwitchChildSession={handleResumeLiveSession}
           />
+        ) : view === "preview" && previewRoutine ? (
+          <RoutinePreviewScreen
+            routine={previewRoutine}
+            childName={previewChild?.name ?? "Kiddo"}
+            customIcons={customIcons}
+            onBack={handleLeavePreview}
+            onStart={(target) => {
+              // Started elsewhere while previewing: join that run instead of restarting it.
+              const running = findActiveSession(previewRoutine, liveSessions, previewChild?.id);
+              if (running) handleResumeLiveSession(running);
+              else handleStartRoutine(previewRoutine, target);
+            }}
+          />
         ) : view === "drawing" ? (
           <DrawingSpaceScreen
             onBack={() => {
@@ -811,6 +868,7 @@ function RootinesAppContent() {
             onPromptInstall={() => void handlePromptInstall()}
             onDismissInstall={handleDismissInstall}
             onStartRoutine={handleStartRoutine}
+            onPreviewRoutine={handlePreviewRoutine}
             onResumeLiveSession={handleResumeLiveSession}
             onOpenDrawingSpace={handleOpenDrawingSpace}
             onOpenParentsCorner={handleOpenParentsCorner}

@@ -45,6 +45,7 @@ Living feature specifications are written in user-facing product-documentation f
 - [Parents Corner & Flexible Star Awards](docs/features/parents-corner.md)
 - [Tree Incentive Goals & Grove Restart](docs/features/tree-incentive-and-grove.md) — parent-configurable tree rewards & star targets, toddler-safe Claim & Plant New Tree flow, synced Grove trophy log, and prominent Active Timer step medallions.
 - [Stars That Always Agree (Run Log & Star Ledger)](docs/features/run-log.md) — every star counts once on every family phone, even after offline use; clashes are shown to a parent instead of being silently merged.
+- [Routine Preview](docs/features/routine-preview.md) — queue up a routine and let a child press Start.
 - [Live Routine Timer Sync & Epoch Watermark](docs/features/live-timer-sync.md)
 - [Drag-to-Reorder Stability](docs/features/drag-reorder.md)
 - [Scheduled Days & Start-Time Reminders](docs/features/scheduled-reminders-and-days.md)

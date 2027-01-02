@@ -178,6 +178,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={onStartRoutine}
           onOpenDrawingSpace={onOpenDrawingSpace}
           onOpenParentsCorner={onOpenParentsCorner}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -245,6 +246,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -317,6 +319,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={onOpenDrawingSpace}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -355,6 +358,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -403,6 +407,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -433,6 +438,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -563,6 +569,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -597,6 +604,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
           onEditCustomIconFromPicker={onEditCustomIconFromPicker}
         />
       </StoreWrapper>
@@ -625,6 +633,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -716,6 +725,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onResumeLiveSession={onResumeLiveSession}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -752,6 +762,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -858,6 +869,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onResumeLiveSession={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -937,6 +949,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onResumeLiveSession={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -979,6 +992,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onResumeLiveSession={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1032,6 +1046,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1108,6 +1123,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onResumeLiveSession={onResumeLiveSession}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1146,6 +1162,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={onOpenParentsCorner}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1181,6 +1198,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1249,6 +1267,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1323,6 +1342,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
@@ -1403,6 +1423,7 @@ describe("HomeScreen, TreeGardenProgressSheet & RoutineEditorSheet", () => {
           onStartRoutine={vi.fn()}
           onOpenDrawingSpace={vi.fn()}
           onOpenParentsCorner={vi.fn()}
+          onPreviewRoutine={vi.fn()}
         />
       </StoreWrapper>
     );
